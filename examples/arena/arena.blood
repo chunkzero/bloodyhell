@@ -1,6 +1,38 @@
 /// Fighting, eating, riding and changing worlds. Everything that happens to anyone here is decided below.
 namespace arena
 
+@derive(bloodyhell.Arg)
+enum Cmd {
+    World { @bloodyhell.Arg(max: 2) number: u32 }
+    Add { kind: mc.EntityKind }
+    Baby
+    Sheep
+    Dress
+    Display
+    Hide
+    Show
+    Fast
+    Slow
+    Absorb
+    Hunger
+    Die
+    Fly
+    Op
+    Level
+    Sleep
+    Wake
+    Totem
+    Drop
+    Orb
+    First
+    Up
+    Watch
+    Unwatch
+    Ping
+    Zoo
+    Clear
+}
+
 struct Game { worlds: Vec<bloodyhell.WorldId> }
 
 impl java.Tap for Game {}
@@ -9,6 +41,8 @@ impl bedrock.Tap for Game {}
 
 impl bloodyhell.Game for Game {
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
 }
 
 const CENTER: mc.Pos = mc.Pos { at: mc.Vec3 { x: 0.5, y: 1.0, z: 0.5 } }
@@ -68,7 +102,7 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
         },
         .Die { message, .. } => s.say(s.everyone(), message),
         .Command { player, line } => {
-            g.command(mut s, player, line.split(" "))
+            if s.parse<Cmd>(player, line) is .Some(c) { g.command(mut s, player, c) }
             return .Deny
         }
         .Keys { player, keys } => if keys.jump { s.say([player], mc.Text.of("boing")) },
@@ -82,56 +116,54 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
     .Allow
 }
 
-fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, words: Vec<str>) {
+fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, c: Cmd) {
     let .Some(e) = s.entities.get_view(me) else { return }
     let (world, here) = (e.world, e.pos)
     let beside = mc.Pos { at: here.at.add(mc.Vec3.new(1.5, 0.0, 0.0)) }
-    let what = if words.len() > 1 { words[1].clone() } else { "" }
-    match words[0] {
-        "world" => s.spawn(me, g.worlds[(std.num.parse_u64(what) ?? 0) % g.worlds.len()], CENTER),
-        "add" => if mc.EntityKind.find(what) is .Some(kind) { let _ = s.add_entity(kind, world, beside) },
-        "baby" => for id in s.near(world, here.at, 5.0) { if id != me { let _ = s.set_detail(id, .Baby(true)) } },
-        "sheep" => {
+    match c {
+        .World { number } => s.spawn(me, g.worlds[number.to_u64() % g.worlds.len()], CENTER),
+        .Add { kind } => { let _ = s.add_entity(kind, world, beside) },
+        .Baby => for id in s.near(world, here.at, 5.0) { if id != me { let _ = s.set_detail(id, .Baby(true)) } },
+        .Sheep => {
             let id = s.add_entity(mc.entity.SHEEP, world, beside)
             let _ = s.set_detail(id, .Color(mc.dye.PINK))
             s.leash(id, .Some(me))
         }
-        "dress" => for id in s.near(world, here.at, 5.0) { s.set_gear(id, bloodyhell.Gear { head: bloodyhell.Stack { item: mc.item.GOLDEN_HELMET, count: 1 } }) },
-        "display" => {
+        .Dress => for id in s.near(world, here.at, 5.0) { s.set_gear(id, bloodyhell.Gear { head: bloodyhell.Stack { item: mc.item.GOLDEN_HELMET, count: 1 } }) },
+        .Display => {
             let id = s.add_entity(mc.entity.BLOCK_DISPLAY, world, beside)
             let _ = s.set_detail(id, .Block(mc.block.GLASS))
             let id = s.add_entity(mc.entity.TEXT_DISPLAY, world, beside)
             let _ = s.set_detail(id, .Text(mc.Text.of("floating")))
         }
-        "hide" => s.show_to(me, .Only([])),
-        "show" => s.show_to(me, .Everyone),
-        "fast" => s.add_modifier(me, mc.attribute.MOVEMENT_SPEED, bloodyhell.Modifier { name: "arena:fast", amount: 0.5, how: .MultiplyBase }),
-        "slow" => s.remove_modifier(me, mc.attribute.MOVEMENT_SPEED, "arena:fast"),
-        "absorb" => s.set_absorption(me, 4.0),
-        "hunger" => s.set_food(me, 10, 0.0),
-        "die" => s.kill(mut g, me),
-        "fly" => s.set_abilities(me, bloodyhell.Abilities { may_fly: true, fly_speed: 0.1 }),
-        "op" => s.set_permission(me, 4),
-        "level" => s.set_level(me, 7, 0.5),
-        "sleep" => s.sleep(me, here.at.block()),
-        "wake" => s.wake(me),
-        "totem" => s.act(me, .Totem),
-        "drop" => { let _ = s.drop_item(world, here.at, bloodyhell.Stack { item: mc.item.DIAMOND, count: 3 }) }
-        "orb" => { let _ = s.drop_experience(world, here.at, 7) }
-        "first" => s.hold(me, 0),
-        "up" => s.look_at(me, here.at.add(mc.Vec3.new(0.0, 9.0, 0.0))),
-        "watch" => for id in s.everyone() { if id != me { s.spectate(me, .Some(id)) } },
-        "unwatch" => s.spectate(me, .None),
-        "ping" => if s.players.get_view(me) is .Some(p) { s.say([me], mc.Text.of("ping ${p.listing.latency}")) },
+        .Hide => s.show_to(me, .Only([])),
+        .Show => s.show_to(me, .Everyone),
+        .Fast => s.add_modifier(me, mc.attribute.MOVEMENT_SPEED, bloodyhell.Modifier { name: "arena:fast", amount: 0.5, how: .MultiplyBase }),
+        .Slow => s.remove_modifier(me, mc.attribute.MOVEMENT_SPEED, "arena:fast"),
+        .Absorb => s.set_absorption(me, 4.0),
+        .Hunger => s.set_food(me, 10, 0.0),
+        .Die => s.kill(mut g, me),
+        .Fly => s.set_abilities(me, bloodyhell.Abilities { may_fly: true, fly_speed: 0.1 }),
+        .Op => s.set_permission(me, 4),
+        .Level => s.set_level(me, 7, 0.5),
+        .Sleep => s.sleep(me, here.at.block()),
+        .Wake => s.wake(me),
+        .Totem => s.act(me, .Totem),
+        .Drop => { let _ = s.drop_item(world, here.at, bloodyhell.Stack { item: mc.item.DIAMOND, count: 3 }) }
+        .Orb => { let _ = s.drop_experience(world, here.at, 7) }
+        .First => s.hold(me, 0),
+        .Up => s.look_at(me, here.at.add(mc.Vec3.new(0.0, 9.0, 0.0))),
+        .Watch => for id in s.everyone() { if id != me { s.spectate(me, .Some(id)) } },
+        .Unwatch => s.spectate(me, .None),
+        .Ping => if s.players.get_view(me) is .Some(p) { s.say([me], mc.Text.of("ping ${p.listing.latency}")) },
         // Every kind of entity with everything any of them can have, to see that clients take it.
-        "zoo" => for raw in 0..mc.entity.NAMES.len() {
+        .Zoo => for raw in 0..mc.entity.NAMES.len() {
             let .Some(kind) = mc.EntityKind.from_id(raw.to_i64()) else { continue }
             if kind == mc.entity.PLAYER || kind == mc.entity.FISHING_BOBBER { continue }
             let id = s.add_entity(kind, world, beside)
             let _ = s.edit_entity(id) { e => for d in every_detail() { e.set(d) } }
         },
-        "clear" => for id in s.entities.keys() { if !s.players.contains(id) { s.remove_entity(id) } },
-        _ => (),
+        .Clear => for id in s.entities.keys() { if !s.players.contains(id) { s.remove_entity(id) } },
     }
 }
 

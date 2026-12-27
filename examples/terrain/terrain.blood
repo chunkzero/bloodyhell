@@ -1,6 +1,17 @@
 /// Hills that go on forever, with light, for both editions, and a tall dimension of its own. `just dev terrain`
 namespace terrain
 
+@derive(bloodyhell.Arg)
+enum Cmd {
+    Survival
+    Tall
+    Land
+    /// A lit room of stone.
+    Build
+    Undo
+    Sign
+}
+
 pub struct Game {
     land: bloodyhell.WorldId
     tall: bloodyhell.WorldId
@@ -25,6 +36,8 @@ impl bedrock.Tap for Game {}
 
 impl bloodyhell.Game for Game {
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
 }
 
 fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
@@ -41,7 +54,10 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             c.fill(0, 129, mc.block.END_STONE)
             s.set_chunk(world, at, c)
         },
-        .Command { player, line } => return g.command(mut s, player, line),
+        .Command { player, line } => {
+            if s.parse<Cmd>(player, line) is .Some(c) { g.command(mut s, player, c) }
+            return .Deny
+        }
         .Touch { player, at, .. } => s.say([player], mc.Text.of("You touched ${s.block(g.land, at).name()}")),
         .Pick { player, block, .. } => s.say([player], mc.Text.of("You picked ${block.name()}")),
         _ => (),
@@ -49,14 +65,14 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
     .Allow
 }
 
-fn Game.command(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, line: str) -> bloodyhell.Reply {
+fn Game.command(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, c: Cmd) {
     let at = mc.BlockPos.new(4, 100, 4)
-    match line {
-        "survival" => s.set_mode(player, .Survival),
-        "tall" => s.spawn(player, g.tall, mc.Pos.new(0.5, 1.0, 0.5)),
-        "land" => s.spawn(player, g.land, mc.Pos.new(0.5, 100.0, 0.5)),
+    match c {
+        .Survival => s.set_mode(player, .Survival),
+        .Tall => s.spawn(player, g.tall, mc.Pos.new(0.5, 1.0, 0.5)),
+        .Land => s.spawn(player, g.land, mc.Pos.new(0.5, 100.0, 0.5)),
         // A lit room of stone, all at once.
-        "build" => {
+        .Build => {
             let blocks: Vec<bloodyhell.BlockChange> = []
             for x in -3..=3i32 { for y in -1..=4i32 { for z in -3..=3i32 {
                 let wall = x.abs() == 3 || z.abs() == 3 || y == -1 || y == 4
@@ -65,15 +81,13 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.Entity
             blocks.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x, at.y + 3, at.z), block: mc.block.GLOWSTONE })
             g.undo = s.set_blocks(g.land, blocks)
         }
-        "undo" => { let _ = s.set_blocks(g.land, g.undo) }
-        "sign" => {
+        .Undo => { let _ = s.set_blocks(g.land, g.undo) }
+        .Sign => {
             let lines: mc.Nbt = .List([.Str("Hello"), .Str("from"), .Str("a sign"), .Str("")])
             let front: mc.Nbt = .Compound([("messages", lines), ("color", .Str("red")), ("has_glowing_text", .Byte(1))])
             let _ = s.set_block(g.land, at, mc.block.OAK_SIGN, .Compound([("front_text", front)]))
         }
-        _ => return .Allow,
     }
-    .Deny
 }
 
 /// Gives the chunks that were asked for.

@@ -1,6 +1,16 @@
 /// Inventories: a shop to click in, and one shared window of every kind. `just dev shop` runs it.
 namespace shop
 
+@derive(bloodyhell.Arg)
+enum Cmd {
+    Shop
+    /// Opens a window that everyone shares, such as `furnace`.
+    Open { kind: str }
+    Close
+    Creative
+    Kit
+}
+
 pub struct Game {
     spawn: bloodyhell.WorldId
     menu: bloodyhell.InventoryId
@@ -14,6 +24,8 @@ impl bedrock.Tap for Game {}
 
 impl bloodyhell.Game for Game {
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
 }
 
 fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
@@ -29,14 +41,13 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             s.set_chunk(world, at, c)
         }
         .Command { player, line } => {
-            let words = line.split(" ")
-            match words[0] {
-                "shop" => s.open(player, g.menu),
-                "open" => g.show(mut s, player, if words.len() > 1 { words[1].clone() } else { "" }),
-                "close" => s.close(player),
-                "creative" => s.set_mode(player, .Creative),
-                "kit" => s.set_slot(player, 2, kit()),
-                _ => return .Allow,
+            let .Some(c) = s.parse<Cmd>(player, line) else { return .Deny }
+            match c {
+                .Shop => s.open(player, g.menu),
+                .Open { kind } => g.show(mut s, player, kind),
+                .Close => s.close(player),
+                .Creative => s.set_mode(player, .Creative),
+                .Kit => s.set_slot(player, 2, kit()),
             }
             return .Deny
         }
