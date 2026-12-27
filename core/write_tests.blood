@@ -115,6 +115,14 @@ test "players craft what the server has recipes for" {
     let used: Vec<(bloodyhell.Slot, u8)> = [(.Own(bloodyhell.CRAFTING), 2), (.Own(bloodyhell.CRAFTING + 1), 2)]
     assert s.crafted(mut g, id, dust, 1, used) is .None && s.crafted(mut g, id, dust, 200, used) is .None
     assert s.crafted(mut g, id, dust, 2, used) == .Some(bloodyhell.Stack.of(mc.item.REDSTONE, 4)) && s.stack_at(id, .Own(bloodyhell.CRAFTING)).is_empty()
+    // Not without a table, nor from a window that isn't one.
+    s.set_slot(id, 9, bloodyhell.Stack.of(stick, 2))
+    s.set_slot(id, 10, bloodyhell.Stack.of(stone, 3))
+    assert s.crafted(mut g, id, axe, 1, [(.Own(9), 2), (.Own(10), 3)]) is .None
+    let shop = s.add_inventory(mc.menu.GENERIC_9X1, mc.Text {})
+    s.set_item(shop, 0, bloodyhell.Stack.of(stone))
+    s.open(id, shop)
+    assert s.crafted(mut g, id, dust, 1, [(.Window(0), 1), (.Own(9), 1)]) is .None
 }
 
 test "in adventure mode the item says what it breaks and where it goes" {

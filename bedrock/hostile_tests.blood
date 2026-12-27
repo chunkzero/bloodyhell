@@ -52,3 +52,19 @@ test "pieces asked of one pack aren't read from the next" {
     l.send_pieces(packs)
     assert l.out.len() == 2
 }
+
+test "what a grid shows isn't theirs before they take it" {
+    let (s, g, l, id) = seat()
+    let _ = s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG]], bloodyhell.Stack.of(mc.item.OAK_PLANKS, 4)))
+    let _ = s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_PLANKS], [mc.item.OAK_PLANKS]], bloodyhell.Stack.of(mc.item.STICK, 4)))
+    s.open(id, s.add_inventory(mc.menu.CRAFTING, mc.Text {}))
+    l.open(s, id)
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.OAK_LOG))
+    assert s.click(mut g, id, .Move { from: .Own(0), to: .Window(1), count: 1 }) && s.stack_at(id, .Window(0)).count == 4
+    play(mut l, mut s, mut g, id, ask([
+        .CraftRecipe { recipe: 2 }, .Consume { count: 2, from: spot(.VirtualContainer, 0) },
+        .Take { count: 4, from: spot(.CreatedOutput, 50), to: spot(.Cursor, 0) },
+    ]))
+    assert s.count(.Player(id), bloodyhell.Stack.of(mc.item.STICK)) == 0 && s.stack_at(id, .Own(bloodyhell.CURSOR)).is_empty()
+    assert s.stack_at(id, .Window(0)).count == 4
+}

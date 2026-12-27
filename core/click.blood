@@ -46,7 +46,7 @@ const HAND: Slot = .Own(CURSOR)
 pub fn Click.at(c: Click) -> Slot {
     match c {
         .Left { at } | .Right { at } | .Shift { at } | .Clone { at } => at,
-        .Swap { at, with } => if at == HAND { with } else { at },
+        .Swap { at, with } => if at == HAND || with is .Window(_) { with } else { at },
         .Drop { at, .. } | .Unpack { at, .. } | .Create { at, .. } | .Destroy { at, .. } => at,
         .Drag { over, .. } => over.get_cloned(0) ?? HAND,
         .Move { from, to, .. } => if from == HAND { to } else { from },
