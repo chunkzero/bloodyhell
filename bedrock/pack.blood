@@ -35,6 +35,7 @@ fn pack_stack(packs: Vec<Pack>, required: bool) -> bedrock.wire.packet.ResourceP
 
 /// The client lists the packs it doesn't have yet. It takes them one after the other.
 fn Link.queue_packs(mut l: Link, packs: Vec<Pack>, names: Vec<str>) {
+    l.pieces.clear()
     l.packs = [i for i in 0..packs.len() if names.contains(packs[i].name())]
     l.start_pack(packs)
 }

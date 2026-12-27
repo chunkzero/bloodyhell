@@ -64,8 +64,10 @@ priv fn input(i: u64, n: bloodyhell.Input) -> mc.Nbt {
 fn answer_form<G: bloodyhell.Game>(mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: java.wire.client.CustomClickAction) {
     if a.id != ANSWER { return }
     let (.Some(number), .Some(button)) = (whole(a.payload, "form"), whole(a.payload, "button")) else { return }
+    let .Some(p) = s.players.get_view(id) else { return }
+    let inputs = if p.form is .Some(f) { f.inputs.len() } else { return }
     let values: Vec<str> = []
-    while a.payload.get_view("i${values.len()}") is .Some(v) {
+    while values.len() < inputs && a.payload.get_view("i${values.len()}") is .Some(v) {
         values.push(match v {
             .Byte(b) => if b != 0 { "true" } else { "false" },
             .Float(n) => "$n",

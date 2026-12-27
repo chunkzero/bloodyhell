@@ -50,8 +50,10 @@ const WORK_LIMIT: u64 = 2_097_152
 
 const PACKET_COST: u64 = 4096
 
-/// A client whose messages pile up beyond this is flooding us.
+/// A client whose messages pile up beyond this many bytes is flooding us. Even an empty one counts as `MESSAGE_COST`.
 const READ_LIMIT: u64 = 16_777_216
+
+const MESSAGE_COST: u64 = 256
 
 pub struct Front {
     pub options: Options
@@ -94,7 +96,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
         let _ = f.links.modify(id) { l => asked = std.mem.take(mut l.asked) }
         if f.links.get_view(id) is .Some(l) && l.player is .Some(player) { for key in asked { s.cookie_answered(mut g, player, key, .None) } }
     }
-    f.net.receive()
+    let _ = f.net.receive()
     let events = std.mem.take(mut f.net.host.events)
     for e in move events {
         match move e {
@@ -106,7 +108,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             .Message(id, raw) => {
                 f.timing.bytes_in += raw.len()
                 let _ = f.links.modify(id) { l =>
-                    l.waiting += raw.len()
+                    l.waiting += MESSAGE_COST + raw.len()
                     if !l.closing { l.inbox.push(std.mem.take(mut raw)) }
                     if l.waiting > READ_LIMIT { l.closing = true }
                 }
@@ -125,7 +127,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
     let unix = std.sys.Clock.wall().ns / 1_000_000_000
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
-        l.work(f.options, f.accounts, unix, mut f.skins, mut s, mut g)
+        l.work(f.options, f.accounts, bloodyhell.turn_share(std.perf.now_ns() - from), unix, mut f.skins, mut s, mut g)
         if l.closing { f.part(mut l, mut s, mut g) }
         f.links.insert(id, l)
     }
@@ -139,8 +141,7 @@ pub fn Front.rest(mut f: Front, time: std.time.Duration) needs { std.sys.Net, st
     let now = std.perf.now_ns()
     let until = now + std.num.max(time.ns, 0).to_u64()
     while now < until {
-        std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 1_000_000)))
-        f.net.receive()
+        if !f.net.receive() { std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 1_000_000))) }
         now = std.perf.now_ns()
     }
 }

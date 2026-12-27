@@ -127,6 +127,8 @@ struct Link {
     /// Turns since the client last said something, and since it was last asked to.
     silent: u32 = 0
     age: u32 = 0
+    /// Nanoseconds its packets took lately, beyond its share of the turns since.
+    spent: u64 = 0
     /// When it was last asked, in nanoseconds, or 0 once it has answered.
     asked: u64 = 0
     /// Nothing more is read from it. It goes once it got what is in `output`.
@@ -203,7 +205,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
         f.timing.bytes_in += f.links[i].input.len() - had
         let ready = !f.links[i].closing && (f.links[i].stage != .Handshake || f.links[i].preface(f.options, s))
         if ready && f.links[i].proxied && f.links[i].stage is .Handshake && f.neighbors(i) > f.options.limits.per_address { f.links[i].closing = true }
-        if ready { f.work(i, mut s, mut g) }
+        if ready { f.work(i, bloodyhell.turn_share(std.perf.now_ns() - from), mut s, mut g) }
         f.links[i].settle(s)
         if f.links[i].ask is .Some(url) {
             f.asks.push((f.links[i].id, url.clone()))
@@ -220,10 +222,12 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
 }
 
 /// Handles the packets of one connection.
-priv fn Front.work<G: bloodyhell.Game + Tap>(mut f: Front, i: u64, mut s: bloodyhell.Server, mut g: G) {
+priv fn Front.work<G: bloodyhell.Game + Tap>(mut f: Front, i: u64, share: u64, mut s: bloodyhell.Server, mut g: G) {
     let used: u64 = 0
     let work: u64 = 0
-    while !f.links[i].closing && work < WORK_LIMIT {
+    let from = std.perf.now_ns()
+    f.links[i].spent = f.links[i].spent.saturating_sub(share)
+    while !f.links[i].closing && work < WORK_LIMIT && f.links[i].spent + std.perf.now_ns() - from < share {
         match next_frame(f.links[i].input, mut used, f.links[i].packs_in) {
             .More => break,
             .Broken => f.links[i].closing = true,
@@ -236,6 +240,7 @@ priv fn Front.work<G: bloodyhell.Game + Tap>(mut f: Front, i: u64, mut s: bloody
         }
     }
     f.links[i].input.consume(used)
+    f.links[i].spent = std.num.min(f.links[i].spent + std.perf.now_ns() - from, bloodyhell.TURN_DEBT)
 }
 
 /// Ends connections that failed last turn or this one. It is part of receiving, so that others get to see

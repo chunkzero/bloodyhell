@@ -5,7 +5,13 @@ namespace bedrock.net
 const MAX_CONNECTIONS: u64 = 256
 const REQUEST_PATIENCE: u64 = 10000
 
-struct Connection { fd: i32, since: u64, input: std.bytes.Bytes, output: std.bytes.Bytes, sent: u64 = 0 }
+/// An offer comes in a few parts, and each means reading its head again.
+const MAX_READS: u64 = 32
+
+/// Nanoseconds after which `Server.receive` leaves the rest for its next call, for requests and for datagrams.
+const RECEIVE_SHARE: u64 = 5_000_000
+
+struct Connection { fd: i32, since: u64, reads: u64 = 0, input: std.bytes.Bytes, output: std.bytes.Bytes, sent: u64 = 0 }
 
 /// Holds descriptors as numbers, so that it can be stored. `Server.close` releases them.
 pub struct Server {
@@ -43,21 +49,25 @@ priv fn clock() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 pub fn Server.port(s: Server) -> u16 { s.host.options.port }
 
-/// Takes in everything that arrived. `s.host.events` has what came of it.
-pub fn Server.receive(mut s: Server) needs { std.sys.Net, std.sys.Clock } {
+/// Takes in everything that arrived. `s.host.events` has what came of it. True if there were datagrams, so more may follow.
+pub fn Server.receive(mut s: Server) -> bool needs { std.sys.Net, std.sys.Clock } {
     let now = clock()
     s.accept(now)
     s.serve(now)
     let udp = std.os.from_raw(s.udp)
     let datagram = std.bytes.Bytes.with_capacity(2048)
+    let from = std.perf.now_ns()
+    let some = false
     // Bounded, so that a flood can't keep the caller from its other work.
-    for _ in 0..4096u64 {
+    while std.perf.now_ns() - from < RECEIVE_SHARE {
         datagram.clear()
         let info = std.sys.Net.recv_from(udp, mut datagram, 2048) catch { e => if e.kind == .WouldBlock { break } else { continue } }
+        some = true
         s.host.receive(info.addr, datagram, now)
     }
     s.udp = std.os.into_raw(move udp)
     s.write()
+    some
 }
 
 /// Sends what is due. Call it after sending messages, and at least every 50 ms.
@@ -89,7 +99,12 @@ priv fn Server.accept(mut s: Server, now: u64) needs { std.sys.Net } {
 /// Moves every HTTP connection along and closes those that are done.
 priv fn Server.serve(mut s: Server, now: u64) needs { std.sys.Net } {
     let all = std.mem.take(mut s.connections)
+    let from = std.perf.now_ns()
     for c in move all {
+        if std.perf.now_ns() - from > RECEIVE_SHARE {
+            s.connections.push(c)
+            continue
+        }
         let fd = std.os.from_raw(c.fd)
         if now - c.since < REQUEST_PATIENCE && c.step(fd, mut s.host, now) {
             c.fd = std.os.into_raw(move fd)
@@ -104,7 +119,8 @@ priv fn Server.serve(mut s: Server, now: u64) needs { std.sys.Net } {
 priv fn Connection.step(mut c: Connection, fd: std.os.Fd, mut host: Host, now: u64) -> bool needs { std.sys.Net } {
     while c.output.is_empty() {
         let read = std.sys.Net.recv_upto(fd, mut c.input, 16384) catch { e => return e.kind == .WouldBlock }
-        if read == 0 { return false }
+        c.reads += 1
+        if read == 0 || c.reads > MAX_READS { return false }
         let .Some(response) = host.request(c.input, now) else { continue }
         if response.is_empty() { return false }
         c.output.push_bytes(response)

@@ -36,6 +36,10 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
         l.pinged = std.perf.now_ns()
         l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: l.age.to_i64(), needs_response: true })
     }
+    if l.resend > 0 {
+        l.resend -= 1
+        l.window.forget(.Own(l.resend))
+    }
     l.show_slots(s, id)
 }
 

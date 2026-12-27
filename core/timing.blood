@@ -11,3 +11,16 @@ pub struct Timing {
     pub bytes_in: u64 = 0
     pub bytes_out: u64 = 0
 }
+
+/// How long a front end handles what one client sent in a turn, in nanoseconds. The rest waits, and one that took
+/// longer is taken off the next turns, so a client who sends too much only slows down itself.
+pub const TURN_SHARE: u64 = 5_000_000
+
+/// Once clients took this much of a turn together, the others get a tenth of their share. It is still more than players need.
+const TURN_ALL: u64 = 20_000_000
+
+/// What the next client gets of a turn, by how much of it is over.
+pub fn turn_share(used: u64) -> u64 { if used < TURN_ALL { TURN_SHARE } else { TURN_SHARE / 10 } }
+
+/// The most that is taken off later, so that nobody waits long after the whole machine was busy.
+pub const TURN_DEBT: u64 = 50_000_000

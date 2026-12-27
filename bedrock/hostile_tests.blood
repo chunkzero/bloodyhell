@@ -1,0 +1,109 @@
+/// What clients that aren't Minecraft may send.
+namespace bedrock
+
+struct Lobby { world: bloodyhell.WorldId }
+
+impl Tap for Lobby {}
+
+impl bloodyhell.Game for Lobby {
+    fn on(mut g: Lobby, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 64.0, 0.5)),
+            .NeedChunk { world, at } => s.set_chunk(world, at, bloodyhell.Chunk.blank()),
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+priv fn seat() -> (bloodyhell.Server, Lobby, Link, bloodyhell.EntityId) {
+    let s = bloodyhell.Server.new()
+    let g = Lobby { world: s.add_world(bloodyhell.World {}) }
+    let id = s.join(mut g, .Bedrock, "Eve", std.Uuid.nil()) catch { _ => bloodyhell.EntityId { raw: 0 } }
+    let l = Link.new()
+    l.stage = .Play
+    l.settled = true
+    l.entered = true
+    l.player = .Some(id)
+    (s, g, l, id)
+}
+
+priv fn spot(container: bedrock.wire.ContainerSlot, slot: u8, stack_id: i32 = 0) -> bedrock.wire.StackSlot {
+    bedrock.wire.StackSlot { container: bedrock.wire.ContainerName { slot: container }, slot, stack_id }
+}
+
+priv fn ask(move actions: Vec<bedrock.wire.StackAction>) -> bedrock.wire.packet.Any { .ItemStackRequest(bedrock.wire.packet.ItemStackRequest { requests: [bedrock.wire.StackRequest { id: -1, actions }] }) }
+
+test "what was never made can't be thrown away" {
+    let (s, g, l, id) = seat()
+    let nowhere = spot(.CreatedOutput, 50)
+    for a in [bedrock.wire.StackAction.Drop { count: 1, from: nowhere }, .Destroy { count: 1, from: nowhere }, .Take { count: 1, from: nowhere, to: nowhere }] {
+        play(mut l, mut s, mut g, id, ask([a.clone()]))
+    }
+    assert l.out.len() == 3 && s.players.contains(id)
+}
+
+test "pieces asked of one pack aren't read from the next" {
+    let l = Link.new()
+    let packs: Vec<Pack> = [Pack { id: mc.name_uuid("a"), data: Vec.filled(400_000, 1) }, Pack { id: mc.name_uuid("b"), data: Vec.filled(10, 1) }]
+    l.queue_packs(packs, ["${packs[0].id.text()}_1.0.0"])
+    assert l.ask_piece(packs, "${packs[0].id.text()}_1.0.0", 3)
+    l.queue_packs(packs, ["${packs[1].id.text()}_1.0.0"])
+    l.send_pieces(packs)
+    assert l.out.len() == 2
+}
+
+test "what a grid shows isn't theirs before they take it" {
+    let (s, g, l, id) = seat()
+    let _ = s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG]], bloodyhell.Stack.of(mc.item.OAK_PLANKS, 4)))
+    let _ = s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_PLANKS], [mc.item.OAK_PLANKS]], bloodyhell.Stack.of(mc.item.STICK, 4)))
+    s.open(id, s.add_inventory(mc.menu.CRAFTING, mc.Text {}))
+    l.open(s, id)
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.OAK_LOG))
+    assert s.click(mut g, id, .Move { from: .Own(0), to: .Window(1), count: 1 }) && s.stack_at(id, .Window(0)).count == 4
+    play(mut l, mut s, mut g, id, ask([
+        .CraftRecipe { recipe: 2 }, .Consume { count: 2, from: spot(.VirtualContainer, 0) },
+        .Take { count: 4, from: spot(.CreatedOutput, 50), to: spot(.Cursor, 0) },
+    ]))
+    assert s.count(.Player(id), bloodyhell.Stack.of(mc.item.STICK)) == 0 && s.stack_at(id, .Own(bloodyhell.CURSOR)).is_empty()
+    assert s.stack_at(id, .Window(0)).count == 4
+}
+
+priv fn Link.turn(mut l: Link, mut s: bloodyhell.Server, mut g: Lobby) { l.work(Options { identity: [1; 48] }, Accounts {}, bloodyhell.TURN_SHARE, 0, mut Map.new(), mut s, mut g) }
+
+test "who sends a lot in one message waits for it" {
+    let (s, g, l, id) = seat()
+    // Each takes as much of a turn as one that is on its own.
+    l.inbox = [bedrock.wire.batch(Vec.filled(800, std.slice.to_vec([0x7fu8, 1])), .Some(256))]
+    l.waiting = MESSAGE_COST + l.inbox[0].len()
+    l.turn(mut s, mut g)
+    assert l.packets.len() >= 800 - WORK_LIMIT / PACKET_COST && l.waiting == 0
+    // Time beyond its share is paid back first.
+    let left = l.packets.len()
+    l.spent = 3 * bloodyhell.TURN_SHARE
+    l.turn(mut s, mut g)
+    l.turn(mut s, mut g)
+    assert l.packets.len() == left
+    for _ in 0..200u64 { l.turn(mut s, mut g) }
+    assert l.packets.is_empty() && !l.closing && s.players.contains(id)
+}
+
+test "a packet with more requests than a player makes is dropped" {
+    let (s, g, l, id) = seat()
+    let one = bedrock.wire.StackRequest { id: -1, actions: [] }
+    play(mut l, mut s, mut g, id, .ItemStackRequest(bedrock.wire.packet.ItemStackRequest { requests: Vec.filled(100, one.clone()) }))
+    assert l.out.len() == 100
+    play(mut l, mut s, mut g, id, .ItemStackRequest(bedrock.wire.packet.ItemStackRequest { requests: Vec.filled(1000, one) }))
+    assert l.out.len() == 100
+}
+
+test "an inventory is sent again slot by slot" {
+    let (s, g, l, id) = seat()
+    for _ in 0..3u64 { play(mut l, mut s, mut g, id, .InventoryTransaction(bedrock.wire.packet.InventoryTransaction { transaction: .Mismatch {} })) }
+    assert l.window.dirty.is_empty() && l.resend == 36
+}
+
+test "a skin that is too large for everyone isn't taken" {
+    assert is_skin(plain_skin())
+    assert !is_skin(bedrock.wire.Skin { resource_patch: Vec.filled(1 << 20, 1), ..plain_skin() })
+}

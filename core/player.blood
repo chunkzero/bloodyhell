@@ -269,7 +269,7 @@ pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
     }
     s.post([id], .Slot { index })
     if worn {
-        s.post(s.viewers(id), .Worn { entity: id })
+        s.show_worn(id)
         s.geared(id)
     }
 }
