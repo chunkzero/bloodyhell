@@ -4,6 +4,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 **Stage** says when a new server needs it: **1** to stand in a world with someone, **2** to make a real game, **3** for parity.
 **✅** marks what works here for both editions and is tested with the clients in `test/`. A row stays unmarked while any part of it is missing.
+**➖** marks what this library does another way or leaves out, with the reason in its row.
 **Bedrock** is my expectation from general knowledge, not tested: **same** (the idea carries over), **differs** (possible, done another way), **none** (the client has nothing like it).
 
 ## 1. Server and process
@@ -12,11 +13,11 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 |---|---|---|---|
 | ✅ Server process | Everything hangs off one object: managers, registries, ticker, start and stop. Several can exist in one program | 1 | same |
 | ✅ Tick loop | 20 ticks a second (configurable), catch-up limit | 1 | same |
-| Threaded ticking | Chunks are partitions spread over tick threads by a pluggable `ThreadProvider` (per chunk, per instance, single) | 2 | same |
-| Acquirable | Safe access to an entity owned by another tick thread | 2 | same |
+| ➖ Threaded ticking | One thread ticks everything: 100 players take a small part of a tick, and work without the server, such as making chunks, goes to `std.tasks` | 2 | same |
+| ➖ Acquirable | Only needed with threaded ticking | 2 | same |
 | ✅ Schedulers | On the server, each instance, each entity. Delay, repeat, tick or time, next tick, end of tick, park, future | 1 | same |
-| Exception handler | One place for uncaught errors | 1 | same |
-| Snapshots | Immutable views of server, instance, chunk, entity and player for reading off-thread | 3 | same |
+| ➖ Exception handler | Blood's errors are values that the compiler makes you handle, and a trap ends the program | 1 | same |
+| ➖ Snapshots | `clone()` of any part is one | 3 | same |
 | ✅ Monitoring | Tick time, acquisition time, JFR events | 2 | same |
 | ✅ Server flags | About 50 settings: view distance, packet limits, buffers, timeouts | 2 | same |
 | ✅ Test kit | `Env` with a fake server, fake connections, event and packet collectors | 1 | same |
@@ -32,14 +33,14 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Packet sending | Grouped, cached, framed, bundled and per-viewer batched sending | 2 | differs |
 | ✅ Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same, through `Tap` |
 | ✅ Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | Microsoft's token; no proxies |
-| Player provider | Use your own player class | 1 | same |
+| ➖ Player provider | A game keeps what it knows of players in its own state, by id | 1 | same |
 | Server list | MOTD, icon, player sample, legacy pings, open to LAN | 1 | differs: one-line MOTD |
 | ✅ Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | none |
 | ✅ Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies always missing |
 | ✅ Plugin messages | Custom channels, login plugin requests | 2 | script messages, which only add-ons read |
 | ✅ Resource packs | Push, pop, several at once, status callbacks | 2 | differs: only offered at login |
-| Signed chat | Keys, sessions, signatures, last-seen checks | 3 | none |
-| Debug subscriptions | Send paths, goals, brains and the like to the client's debug renderers | 3 | none |
+| ➖ Signed chat | Needs Mojang's keys and checks of every message's chain, and chat works without | 3 | none |
+| ➖ Debug subscriptions | Can be sent as packets | 3 | none |
 
 ## 3. Worlds ("instances")
 
@@ -55,11 +56,11 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Chunk loaders | Interface plus Anvil load and save | 2 | same |
 | ✅ Lighting | Block and sky light with relighting | 2 | the client's own job |
 | ✅ World border | Size, center, movement, warning | 2 | not drawn, but it holds players in |
-| Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | same, timelines none |
+| ✅ Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | same, timelines none |
 | ✅ Weather | Rain and thunder, with transitions | 2 | same |
-| Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs; the custom biome is untested |
-| Game rules | Typed rules sent to the client | 3 | same |
-| Explosions | A hook and the packet; you decide what breaks | 2 | same |
+| ✅ Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs, biomes same |
+| ✅ Game rules | Typed rules sent to the client | 3 | same, where it has them |
+| ✅ Explosions | A hook and the packet; you decide what breaks | 2 | same, as a particle and a sound |
 | ✅ Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
 
 ## 4. Blocks
@@ -72,7 +73,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Break time | Computed from tool, enchantment-driven attributes and state | 1 | same, but custom tools dig at the item's own speed |
 | Collision shapes | Real shapes for every state, occlusion for light | 1 | same |
 | Block predicates and transformers, fluids, sound sets | Typed data | 3 | differs |
-| Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same, without potted plants |
+| ✅ Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same |
 
 ## 5. Entities
 
@@ -91,7 +92,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Passengers, leashes | Stacking, leash holders | 2 | same |
 | ✅ Attributes | All vanilla ones, with modifiers from code and items | 2 | seven of them |
 | ✅ Potion effects | Add, remove, time out, particles | 2 | same, a few don't exist |
-| Damage types | Custom types; entity, projectile and positional damage | 2 | same |
+| ✅ Damage types | Custom types; entity, projectile and positional damage | 2 | same |
 | ✅ Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same, custom boxes aren't shown |
 
 ## 6. Players
@@ -106,21 +107,21 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Spectate, camera, face a point | | 2 | the player is moved along |
 | ✅ Respawn, death place, portals | | 2 | same, by way of another dimension |
 | Settings | Language, view distance, hand, skin parts | 1 | language only |
-| Statistics | Shown in the client's screen | 3 | none |
+| ✅ Statistics | Shown in the client's screen | 3 | none |
 
 ## 7. Items and inventories
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | ✅ Item stack | Immutable, builder, amount, custom tags, NBT | 1 | same, ids mapped |
-| Data components | 123 typed components: name, lore, model, food, tool, weapon, equippable, dyes, fireworks, books, maps... | 2 | name, lore, enchantments, damage, color and glint; no food, tool or attributes |
+| ✅ Data components | 123 typed components: name, lore, model, food, tool, weapon, equippable, dyes, fireworks, books, maps... | 2 | most; no custom food or tools |
 | ✅ Inventories | Every window type, plus typed anvil, beacon, brewing, enchanting, furnace and villager | 1 | furnaces and brewing are real screens, the rest look like a chest |
 | ✅ Player inventory | Armor, offhand, crafting slots, cursor | 1 | same, without a crafting result |
 | ✅ Clicks | All of them: left, right, shift, drag, double, number keys, drop, bundle; before and after events | 1 | as requests of what moves where, without bundles |
 | ✅ Transactions | Add, take or replace with all-or-nothing options | 1 | same |
 | ✅ Shared and custom inventories | Several viewers, titles, properties | 1 | same, no font-drawn menus |
-| Enchantments, trims, patterns, instruments, songs | Custom ones through registries | 3 | differs |
-| Recipes | Recipe book and displays; you do the crafting | 3 | differs |
+| ✅ Enchantments, trims, patterns, instruments, songs | Custom ones through registries | 3 | none |
+| ✅ Recipes | Recipe book and displays; you do the crafting | 3 | same; for a slot that takes several items, only the first |
 
 ## 8. Events
 
@@ -128,9 +129,9 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Event nodes | A tree of listeners with priority, conditions and mapping to an object; attach and detach whole features | 1 | same |
-| Local nodes | Every instance, entity and inventory has its own node | 1 | same |
-| Listener options | Filter, handler, expire after a count or on a condition, ignore canceled | 1 | same |
+| ➖ Event nodes | A game matches on events in one function and calls its features in the order it wants | 1 | same |
+| ➖ Local nodes | The event says which world, entity or inventory it is about | 1 | same |
+| ➖ Listener options | Ordinary code in the match | 1 | same |
 | Event types | About 100: 57 for players, 18 for entities and projectiles, the rest for items, inventories, instances and the server | 1-3 | same |
 
 ## 9. Commands
@@ -139,7 +140,7 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 |---|---|---|---|
 | ✅ Command tree | Syntaxes, subcommands, aliases, conditions, default executor, sent to the client | 1 | same, as overloads and enums |
 | Arguments | Word, string, literal, group, loop, enum, numbers, ranges, time, UUID, color, NBT, component, item, block, entity selector, positions, particles, registries | 2 | same, but ranges aren't shown and loops are raw text |
-| Suggestions | Callbacks, tooltips, shared suggestion types | 2 | lists sent ahead, which the server can refresh |
+| ✅ Suggestions | Callbacks, tooltips, shared suggestion types | 2 | lists sent ahead, which the server can refresh, without tooltips |
 | ✅ Senders | Player, console, server | 1 | same |
 
 ## 10. What the player reads and sees
@@ -149,14 +150,14 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 | Text | Adventure components: colors, hover, click, translation, fonts, sprites; server-side click callbacks | 1 | formatting codes only |
 | Chat, action bar, titles | Chat types and decorations | 1 | same |
 | ✅ Boss bars | | 2 | same, without fog, dark sky and music |
-| Sidebar, below name, tab scores | Number formats, line by line updates | 2 | same, but lines are replaced whole |
+| ✅ Sidebar, below name, tab scores | Number formats, line by line updates | 2 | same, but lines are replaced whole |
 | ✅ Teams | Prefix, suffix, color, collision, name visibility | 2 | as name tags, without collision |
 | ✅ Tab header and footer | | 2 | none |
-| Dialogs | Native screens with bodies, inputs and buttons | 2 | forms; one with inputs has a single submit button |
-| Advancements and toasts | Custom tabs, notifications | 3 | toasts only |
-| Books | Open and edit | 3 | differs |
+| ✅ Dialogs | Native screens with bodies, inputs and buttons | 2 | forms; one with inputs has a single submit button, links show their text |
+| ✅ Advancements and toasts | Custom tabs, notifications | 3 | toasts only |
+| ✅ Books | Open and edit | 3 | a form to read, real editing |
 | ✅ Sounds, music, particles, world effects | Custom sound ids, all particle data | 1 | differs: the closest of its own, 32 particles at most |
-| Waypoints, server links, code of conduct, report details, post effects | Packets, with little on top | 3 | mostly none |
+| ✅ Waypoints, server links, code of conduct, report details, post effects | Packets, with little on top | 3 | waypoints same, the rest none |
 | ✅ Audiences | Send to a player, a world, everyone or your own group | 1 | same |
 
 ## 11. Data
@@ -166,7 +167,7 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 | Registries | 37 that can change, with keys, holders and tags; fixed ones for blocks, items, entities, sounds, particles, potions, attributes and more | 1 | differs |
 | ✅ Generated constants | Names for every vanilla entry, from data files | 1 | needs its own data |
 | Tags | Typed custom data on items, blocks, entities, instances and inventories; structures, views, transient values | 1 | same |
-| Codecs | One description for JSON, NBT and network | 1 | same |
+| ➖ Codecs | Blood derives JSON; NBT and the network have a schema | 1 | same |
 | NBT, ids, colors, UUIDs | | 1 | same |
 
 ## 12. Tools
