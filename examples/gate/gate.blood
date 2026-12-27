@@ -53,7 +53,7 @@ fn Game.knocked(mut g: Game, mut s: bloodyhell.Server, login: bloodyhell.EntityI
     let .Some(l) = s.logins.get_view(login) else { return .Deny }
     g.log.push("login ${l.name} ${l.uuid.text()} verified=${l.verified} from=${if l.address is .Some(a) { a.text() } else { "?" }} skin=${l.textures.is_some()}")
     match l.name.clone() {
-        "Eve" => s.refuse(login, mc.Text.of("Not you, Eve")),
+        "Eve" => s.turn_away(login, mc.Text.of("Not you, Eve")),
         "Slow" => {
             s.delay(login)
             g.late.insert(login, 20)
@@ -94,7 +94,7 @@ impl java.Tap for Game {
     fn answered(mut g: Game, mut s: bloodyhell.Server, login: bloodyhell.EntityId, question: i32, data: Option<Vec<u8>>) {
         if g.asked.get_cloned(login) != .Some(question) { return }
         let _ = g.asked.remove(login)
-        if data is .Some(d) && d == [3u8, 2, 1] { s.admit(login) } else { s.refuse(login, mc.Text.of("You need the gate mod")) }
+        if data is .Some(d) && d == [3u8, 2, 1] { s.admit(login) } else { s.turn_away(login, mc.Text.of("You need the gate mod")) }
     }
 }
 

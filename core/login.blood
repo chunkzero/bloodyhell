@@ -37,12 +37,12 @@ pub fn Server.log_in<G: Game>(mut s: Server, mut g: G, move l: Login) -> EntityI
     id
 }
 
-/// Lets someone wait until `admit` or `refuse`. Java clients give up after 30 seconds, Bedrock ones later.
+/// Lets someone wait until `admit` or `turn_away`. Java clients give up after 30 seconds, Bedrock ones later.
 pub fn Server.delay(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Waiting } }
 
 pub fn Server.admit(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Allowed } }
 
-pub fn Server.refuse(mut s: Server, login: EntityId, why: mc.Text) {
+pub fn Server.turn_away(mut s: Server, login: EntityId, why: mc.Text) {
     let _ = s.logins.modify(login) { l => l.answer = .Refused { why: why.clone() } }
 }
 

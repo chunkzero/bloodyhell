@@ -338,6 +338,12 @@ func (b *bot) handle(pk packet.Packet) error {
 			b.move(pk.EntityRuntimeID, mgl32.Vec3{or(pk.PositionX, e.x), or(pk.PositionY, e.y+eye), or(pk.PositionZ, e.z)},
 				or(pk.RotationY, e.yaw), or(pk.RotationX, e.pitch), or(pk.RotationYHead, e.hed), "teleported")
 		}
+	case *packet.SetActorMotion:
+		if b.entities[pk.EntityRuntimeID] == nil && pk.EntityRuntimeID != b.self {
+			warn("motion of unknown entity %d", pk.EntityRuntimeID)
+			return nil
+		}
+		emit("entity_velocity", fields{"id": pk.EntityRuntimeID, "x": pk.Velocity[0], "y": pk.Velocity[1], "z": pk.Velocity[2]})
 	case *packet.CorrectPlayerMovePrediction:
 		b.move(b.self, pk.Position, pk.Rotation[1], pk.Rotation[0], pk.Rotation[1], "corrected")
 
@@ -355,6 +361,12 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.Text:
 		types := []string{"raw", "chat", "translation", "popup", "jukebox_popup", "tip", "system", "whisper", "announcement", "object_whisper", "object", "object_announcement"}
 		emit("chat", fields{"type": types[pk.TextType], "source": pk.SourceName, "message": pk.Message, "parameters": pk.Parameters})
+	case *packet.AvailableCommands:
+		all, err := commandUsage(pk)
+		if err != nil {
+			return err
+		}
+		emit("commands", fields{"usage": all})
 	case *packet.CommandOutput:
 		messages := []fields{}
 		for _, m := range pk.OutputMessages {
@@ -363,6 +375,8 @@ func (b *bot) handle(pk packet.Packet) error {
 		emit("command_output", fields{"successCount": pk.SuccessCount, "messages": messages})
 	case *packet.ScriptMessage:
 		emit("message", fields{"channel": pk.Identifier, "data": string(pk.Data)})
+	case *packet.ClientBoundCloseForm:
+		emit("form_closed", nil)
 	case *packet.ModalFormRequest:
 		if !json.Valid(pk.FormData) {
 			return fmt.Errorf("ModalFormRequest: form %d is not valid JSON", pk.FormID)

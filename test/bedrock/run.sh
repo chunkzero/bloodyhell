@@ -21,5 +21,7 @@ if [ "${1-}" = reference ]; then
 	shift
 	source=$here/reference program=reference
 fi
-(cd "$source" && "$cache/go/go/bin/go" build -trimpath -o "$cache/bedrock-peer/$program" .)
-exec "$cache/bedrock-peer/$program" "$@"
+# Other checkouts share this folder, so each version of the client has its own.
+out=$cache/bedrock-peer/$program-$(cat "$source"/*.go "$source"/go.* | sha256sum | cut -c1-12)
+[ -x "$out" ] || (cd "$source" && "$cache/go/go/bin/go" build -trimpath -o "$out.$$" . && mv "$out.$$" "$out")
+exec "$out" "$@"

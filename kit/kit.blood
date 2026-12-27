@@ -78,7 +78,7 @@ impl bloodyhell.Game for Door {
             .Login { login } => {
                 let .Some(l) = s.logins.get_view(login) else { return .Deny }
                 match l.name.clone() {
-                    "Eve" => s.refuse(login, mc.Text.of("Not you")),
+                    "Eve" => s.turn_away(login, mc.Text.of("Not you")),
                     "Bob" => {
                         s.delay(login)
                         g.bob = .Some(login)

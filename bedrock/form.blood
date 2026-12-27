@@ -1,0 +1,64 @@
+/// Forms, which are JSON both ways.
+namespace bedrock
+
+fn form_json(f: bloodyhell.Form) -> str {
+    if f.inputs.is_empty() {
+        // A list of buttons has room for the one that leaves.
+        let buttons = f.buttons.clone()
+        if f.leave is .Some(b) { buttons.push(b.clone()) }
+        let body = [t.to_legacy() for t in f.body]
+        return "{\"type\":\"form\",\"title\":${styled(f.title)},\"content\":${std.json.encode(joined(body, "\n"))},\"buttons\":[${joined([element("button", b.label, "") for b in buttons], ",")}]}"
+    }
+    let content: Vec<str> = [element("label", t, "") for t in f.body]
+    for n in f.inputs { content.push(input(n)) }
+    if f.buttons.len() > 1 { content.push(dropdown(f.title, f.buttons, 0)) }
+    let submit = if f.buttons.len() == 1 { ",\"submit\":${styled(f.buttons[0].label)}" } else { "" }
+    "{\"type\":\"custom_form\",\"title\":${styled(f.title)},\"content\":[${joined(content, ",")}]$submit}"
+}
+
+priv fn input(n: bloodyhell.Input) -> str {
+    match n.kind {
+        .Toggle { on } => element("toggle", n.label, ",\"default\":$on"),
+        .Slider { min, max, step, value } =>
+            element("slider", n.label, ",\"min\":$min,\"max\":$max,\"step\":${if step > 0.0 { step } else { 0.01 }},\"default\":${std.num.clamp(value ?? min, min, max)}"),
+        .Choice { options, chosen } => dropdown(n.label, options, chosen),
+        .Text { value, .. } => element("input", n.label, ",\"placeholder\":\"\",\"default\":${std.json.encode(value)}"),
+    }
+}
+
+priv fn dropdown(label: mc.Text, options: Vec<bloodyhell.Button>, chosen: u64) -> str {
+    element("dropdown", label, ",\"options\":[${joined([styled(o.label) for o in options], ",")}],\"default\":$chosen")
+}
+
+priv fn element(kind: str, label: mc.Text, more: str) -> str { "{\"type\":\"$kind\",\"text\":${styled(label)}$more}" }
+
+priv fn styled(t: mc.Text) -> str { std.json.encode(t.to_legacy()) }
+
+priv fn joined(parts: Vec<str>, between: str) -> str {
+    let all = ""
+    for i in 0..parts.len() {
+        if i > 0 { all.push(between) }
+        all.push(parts[i])
+    }
+    all
+}
+
+fn answer_form<G: bloodyhell.Game>(mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, r: bedrock.wire.packet.ModalFormResponse) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some(f) = p.form.clone() else { return }
+    if p.forms != r.id { return }
+    // The chat was still open, as it is after a command: the client refuses until it is closed.
+    if r.canceled is .Some(.Busy) { return s.show_form(id, f) }
+    let given = if r.json is .Some(j) { (try std.json.Value.parse_bytes(j)).ok() ?? std.json.Value.Null } else { std.json.Value.Null }
+    let values: Vec<str> = []
+    let button = match given {
+        .Number(_) => given.as_u64() ?? f.buttons.len(),
+        .List(vs) => {
+            // Labels answer with null.
+            for i in 0..vs.len() { if !vs[i].is_null() { values.push(vs[i].as_str() ?? vs[i].encode()) } }
+            if f.buttons.len() > 1 { (try std.num.parse_u64(values.pop() ?? "")).ok() ?? f.buttons.len() } else { 0 }
+        }
+        _ => f.buttons.len(),
+    }
+    s.fill_form(mut g, id, r.id, button, values)
+}

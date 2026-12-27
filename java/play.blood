@@ -21,8 +21,10 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .Punch(_) => s.swing(id),
         .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
         .Chat(c) => s.chat(mut g, id, c.message),
-        .ChatCommand(c) => s.command(mut g, id, c.command),
-        .ChatCommandSigned(c) => s.command(mut g, id, c.command),
+        .ChatCommand(c) => { let _ = s.command(mut g, id, c.command) }
+        .ChatCommandSigned(c) => { let _ = s.command(mut g, id, c.command) }
+        .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
+        .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
             // What breaks at once is never said to be finished.
             let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }

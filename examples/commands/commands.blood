@@ -1,0 +1,178 @@
+/// Commands, timers and forms. `test/commands.sh` plays it with both editions.
+namespace commands
+
+@derive(bloodyhell.Arg)
+enum Cmd {
+    /// Gives items to players.
+    @bloodyhell.Arg(alias: "g", needs: "builder")
+    Give { to: bloodyhell.Players, item: mc.Item, @bloodyhell.Arg(min: 1, max: 64) count: u32 = 1 }
+    /// Changes blocks.
+    @bloodyhell.Arg(needs: "builder")
+    Set { at: mc.BlockPos, block: mc.Block }
+    /// Places to go to.
+    Warp(Warp)
+    /// Changes how you play.
+    Mode { mode: bloodyhell.GameMode, who: Option<bloodyhell.OnePlayer> }
+    /// Lets someone build, or no longer.
+    Trust { who: bloodyhell.OnePlayer, on: bool = true }
+    /// Counts down.
+    Countdown { from: bloodyhell.Ticks }
+    /// Picks one of some items.
+    Pick { items: Vec<mc.Item> }
+    /// Opens a form that gives items.
+    Shop
+    /// Lists the warps as buttons.
+    Menu
+    /// Closes everyone's form.
+    Close
+    /// Runs a command as the server.
+    Sudo { @bloodyhell.Arg(rest: true) line: str }
+}
+
+@derive(bloodyhell.Arg)
+enum Warp {
+    Add { name: str, at: Option<mc.Vec3> }
+    Go { @bloodyhell.Arg(ask: true) name: str }
+    @bloodyhell.Arg(alias: "delete")
+    Remove { @bloodyhell.Arg(ask: true) name: str }
+}
+
+/// What the forms say.
+@derive(bloodyhell.Arg)
+enum Picked {
+    Buy { item: mc.Item, count: u32, wrapped: bool, note: str }
+    Sell { item: mc.Item, count: u32, wrapped: bool, note: str }
+    Leave
+    Go { name: str }
+}
+
+enum Later { Count { player: bloodyhell.EntityId, left: u64 } }
+
+struct Game { spawn: bloodyhell.WorldId, warps: Map<str, mc.Pos>, timers: bloodyhell.Timers<Later> = bloodyhell.Timers {} }
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Tick => for l in g.timers.due(s) { match l { .Count { player, left } => g.count(mut s, player, left) } },
+        .Join { player } => s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5)),
+        .Quit { player } => g.timers.cancel_if { l => match l { .Count { player: p, .. } => p == player } },
+        .NeedChunk { world, at } => {
+            let c = bloodyhell.Chunk.blank()
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
+            s.set_chunk(world, at, c)
+        }
+        .Command { player, line } => {
+            if s.parse<Cmd>(player, line) is .Some(c) { g.run(mut s, player, c) }
+            return .Deny
+        }
+        .Form { player, line } => if s.parse<Picked>(player, line) is .Some(p) { g.picked(mut s, player, p) },
+        .Suggest { .. } => s.suggest(g.warps.keys()),
+        _ => (),
+    }
+    .Allow
+}
+
+fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: Cmd) {
+    match c {
+        .Give { to, item, count } => {
+            for id in to.ids { s.set_slot(id, 0, bloodyhell.Stack { item, count: count.to_u8() }) }
+            s.answer(who, mc.Text.of("Gave $count ${item.name()} to ${to.ids.len()}"))
+        }
+        .Set { at, block } => {
+            if !s.set_block(g.spawn, at, block) { return s.refuse(who, mc.Text.of("Nothing is loaded there")) }
+            s.answer(who, mc.Text.of("Set ${block.name()} at ${at.x} ${at.y} ${at.z}"))
+        }
+        .Warp(w) => g.warp(mut s, who, w),
+        .Mode { mode, who: other } => s.set_mode(if other is .Some(p) { p.id } else { who }, mode),
+        .Trust { who: p, on } => if on { s.allow(p.id, "builder") } else { s.disallow(p.id, "builder") },
+        .Countdown { from } => g.count(mut s, who, from.count.to_u64() / 20),
+        .Pick { items } => s.answer(who, mc.Text.of("Picked ${items[s.ticks % items.len()].name()} of ${items.len()}")),
+        .Shop => s.show_form(who, shop()),
+        .Menu => s.show_form(who, bloodyhell.Form {
+            title: mc.Text.of("Warps"), body: [mc.Text.of("Where to?")], buttons: [bloodyhell.Button.of(w, "go $w") for w in g.warps.keys()],
+        }),
+        .Close => for id in s.everyone() { s.close_form(id) },
+        .Sudo { line } => {
+            let out = s.command(mut g, bloodyhell.CONSOLE, line)
+            s.answer(who, mc.Text.of(if out.ok { "The server did it: ${out.answers.len()}" } else { "The server failed: ${out.answers.len()}" }))
+        }
+    }
+}
+
+fn Game.warp(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, w: Warp) {
+    match w {
+        .Add { name, at } => {
+            let here = if s.entities.get_view(who) is .Some(e) { e.pos } else { mc.Pos.new(0.5, -60.0, 0.5) }
+            g.warps.insert(name.clone(), mc.Pos { at: at ?? here.at, ..here })
+            // Bedrock was told the names ahead of time.
+            s.refresh_commands(s.everyone())
+            s.answer(who, mc.Text.of("Added $name"))
+        }
+        .Go { name } => {
+            let .Some(to) = g.warps.get_cloned(name) else { return s.refuse(who, mc.Text.of("There is no warp $name")) }
+            s.teleport(who, to)
+        }
+        .Remove { name } => {
+            let _ = g.warps.remove(name)
+            s.refresh_commands(s.everyone())
+        }
+    }
+}
+
+fn shop() -> bloodyhell.Form {
+    bloodyhell.Form {
+        title: mc.Text.of("Shop").colored(0x55ff55),
+        body: [mc.Text.of("What will it be?")],
+        inputs: [
+            bloodyhell.Input.of("Item", .Choice { options: [bloodyhell.Button.of("A stone", "stone"), bloodyhell.Button.of("A diamond", "diamond")], chosen: 1 }),
+            bloodyhell.Input.of("Count", .Slider { min: 1.0, max: 64.0, value: .Some(5.0) }),
+            bloodyhell.Input.of("Wrapped", .Toggle { on: true }),
+            bloodyhell.Input.of("Note", .Text { value: "for you", limit: 20 }),
+        ],
+        buttons: [bloodyhell.Button.of("Buy", "buy"), bloodyhell.Button.of("Sell", "sell")],
+        leave: .Some(bloodyhell.Button.of("Leave", "leave")),
+    }
+}
+
+fn Game.picked(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, p: Picked) {
+    match p {
+        .Go { name } => g.warp(mut s, who, .Go { name: name.clone() }),
+        .Buy { item, count, wrapped, note } => s.answer(who, mc.Text.of("Bought $count ${item.name()}, wrapped: $wrapped, note: $note")),
+        .Sell { item, count, .. } => s.answer(who, mc.Text.of("Sold $count ${item.name()}")),
+        .Leave => s.answer(who, mc.Text.of("Come back soon")),
+    }
+}
+
+fn Game.count(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, left: u64) {
+    if left == 0 { return s.say([player], mc.Text.of("Go!")) }
+    s.say([player], mc.Text.of("$left..."))
+    let _ = g.timers.after(s, .Ticks(20), .Count { player, left: left - 1 })
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25630) })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25631), identity: [1; 48] })?
+        let s = bloodyhell.Server.new()
+        let g = Game { spawn: s.add_world(bloodyhell.World {}), warps: Map.new() }
+        g.warps.insert("spawn", mc.Pos.new(0.5, -60.0, 0.5))
+        while true {
+            java.receive(mut s, mut g)
+            bedrock.receive(mut s, mut g)
+            s.tick(mut g)
+            java.flush(s, mut g)
+            bedrock.flush(s, mut g)
+            s.clear()
+            std.sys.Clock.sleep(s.rest())
+        }
+    }
+}

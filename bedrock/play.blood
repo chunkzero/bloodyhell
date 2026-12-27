@@ -20,7 +20,11 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) { s.use_block(mut g, id, u.pos, face) }
         },
         .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
-        .CommandRequest(c) => s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command }),
+        .CommandRequest(c) => {
+            l.origin = .Some(c.origin.clone())
+            let _ = s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command })
+        }
+        .ModalFormResponse(r) => answer_form(mut s, mut g, id, r),
         .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) },
         _ => (),
     }

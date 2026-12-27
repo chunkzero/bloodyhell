@@ -65,6 +65,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send(abilities(id, m))
         }
         .Slot { index } => l.slot(p, index),
+        .Answer { text, ok } => l.answer(text, ok),
         .Kick { why } => l.refuse(why),
         _ => (),
     }
@@ -103,14 +104,18 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
             let pos = if s.players.contains(entity) { eyes(to.at) } else { to.at }
             add(mut o, bedrock.wire.packet.MoveActorAbsolute { runtime_id: entity.raw.to_u64(), flags: if on_ground { 1 } else { 0 }, pos, pitch: to.pitch, yaw: to.yaw, head_yaw: to.yaw })
         }
+        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { add(mut o, bedrock.wire.packet.SetActorMotion { runtime_id: entity.raw.to_u64(), velocity: e.velocity }) },
         .Look { entity } => add(mut o, bedrock.wire.packet.SetActorData { runtime_id: entity.raw.to_u64(), metadata: looks(s, entity) }),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64() }),
         .Say { text } => add(mut o, bedrock.wire.packet.Text { body: .Message { message: text.to_legacy() } }),
         .ActionBar { text } => add(mut o, bedrock.wire.packet.Text { body: .Message { kind: .Tip, message: text.to_legacy() } }),
+        .Form { number, form } => add(mut o, bedrock.wire.packet.ModalFormRequest { id: number, json: std.bytes.of_str(form_json(form)).clone() }),
+        .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
+        .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
         .Message { channel, data } => add(mut o, bedrock.wire.packet.ScriptMessage { id: channel.clone(), data: data.clone() }),
-        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Kick { .. } => (),
+        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } => (),
     }
 }
 
@@ -146,7 +151,7 @@ priv fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.Ent
         if bedrock.data.ACTOR[e.kind.id].is_empty() { return }
         return add(mut o, bedrock.wire.packet.AddActor {
             unique_id: id.raw.to_i64(), runtime_id, kind: bedrock.data.ACTOR[e.kind.id].clone(), pos: at.at, pitch: at.pitch, yaw: at.yaw, head_yaw: at.yaw,
-            body_yaw: at.yaw, metadata,
+            body_yaw: at.yaw, metadata, velocity: e.velocity,
         })
     }
     add(mut o, bedrock.wire.packet.AddPlayer {

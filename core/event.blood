@@ -4,6 +4,9 @@ namespace bloodyhell
 pub trait Game {
     /// Called for everything that happens. `Deny` stops what can be stopped and is ignored otherwise.
     fn on(mut g: Self, mut s: Server, e: Event) -> Reply;
+
+    /// Which commands players are shown: `bloodyhell.commands<Cmd>()`. Asked every second, so new code can change them.
+    fn commands(g: Self) -> Shape { .Group([]) }
 }
 
 @derive(Copy, Eq)
@@ -12,15 +15,21 @@ pub enum Reply { Allow, Deny }
 pub enum Event {
     /// Twenty times a second.
     Tick
-    /// Someone wants to play. `Server.logins` has who. `Deny` or `refuse` turns them away, `delay` lets them wait.
+    /// Someone wants to play. `Server.logins` has who. `Deny` or `turn_away` turns them away, `delay` lets them wait.
     Login { login: EntityId }
     /// Someone logged in. They have to be given a place with `spawn` before this returns; `Deny` refuses them.
     Join { player: EntityId }
     /// Someone left. They are still there while this runs.
     Quit { player: EntityId }
     Chat { player: EntityId, text: str }
-    /// A line after `/`, without it.
+    /// A line after `/`, without it. `player` is `CONSOLE` for the server's own. Read it with `Server.parse`, or
+    /// yourself, and return `Deny` if it was a command.
     Command { player: EntityId, line: str }
+    /// A player is typing a value marked `ask`. Answer with `Server.suggest`. `line` is what they typed so far; for
+    /// Bedrock players, who are asked for ahead of time, it ends before the value.
+    Suggest { player: EntityId, field: str, line: str }
+    /// A form was answered with `line`. Read it like a command's; unlike one, they can't type it themselves.
+    Form { player: EntityId, line: str }
     /// Once a tick at most. `Deny` puts them back.
     Move { player: EntityId, from: mc.Pos, to: mc.Pos }
     Break { player: EntityId, at: mc.BlockPos, block: mc.Block }
@@ -30,6 +39,9 @@ pub enum Event {
     Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
     /// A client's mod or a proxy sent something on a channel. See `Server.message`.
     Message { player: EntityId, channel: str, data: Vec<u8> }
+    /// Something shot is about to hit a block or something living. It gets stuck in a block unless denied, and
+    /// goes on through an entity. Remove it, move it or change its velocity here for anything else.
+    Hit { shot: EntityId, hit: Hit }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
 }

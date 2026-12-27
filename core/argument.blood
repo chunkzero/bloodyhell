@@ -1,0 +1,387 @@
+/// The values commands can have, and how they are read. A game adds its own with `impl bloodyhell.Arg`.
+namespace bloodyhell
+
+/// A command that is being read.
+pub struct Line { pub text: str, pub who: EntityId, at: u64 = 0, from: u64 = 0 }
+
+/// Whether only spaces are left. Skips them.
+pub fn Line.is_end(mut r: Line) -> bool {
+    while r.at < r.text.len() && r.text.byte(r.at) == ' ' { r.at += 1 }
+    r.at == r.text.len()
+}
+
+/// The next word, or "" at the end. Spaces in quotes and brackets belong to it.
+pub fn Line.token(mut r: Line) -> str {
+    let _ = r.is_end()
+    r.from = r.at
+    let depth: u64 = 0
+    let quote: u8 = 0
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        if quote != 0 {
+            if c == '\\' && r.at + 1 < r.text.len() { r.at += 1 } else if c == quote { quote = 0 }
+        } else {
+            match c {
+                ' ' if depth == 0 => break,
+                // An apostrophe in the middle of a word is just that.
+                '"' | '\'' if depth > 0 || r.at == r.from => quote = c,
+                '[' | '{' => depth += 1,
+                ']' | '}' if depth > 0 => depth -= 1,
+                _ => (),
+            }
+        }
+        r.at += 1
+    }
+    r.text[r.from..r.at].clone()
+}
+
+pub fn Line.some_token(mut r: Line) -> str fails { BadCommand } {
+    let word = r.token()
+    if word.is_empty() { fail r.bad("Something is missing here") }
+    word
+}
+
+pub fn Line.rest(mut r: Line) -> str {
+    let _ = r.is_end()
+    r.from = r.at
+    r.at = r.text.len()
+    r.text[r.from..].clone()
+}
+
+/// An error about the word that was read last.
+pub fn Line.bad(r: Line, why: str) -> BadCommand { BadCommand { why: why.clone(), at: r.from } }
+
+impl Arg for bool {
+    fn shape(_o: Limits) -> Shape { .Value(.Bool) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> bool fails { BadCommand } {
+        match r.some_token()? { "true" => true, "false" => false, _ => fail r.bad("This has to be true or false") }
+    }
+}
+
+/// A whole number of a type that goes from `least` to `most`, within what the field allows.
+priv fn Line.whole(mut r: Line, o: Limits, least: i64, most: i64) -> i64 fails { BadCommand } {
+    let word = r.some_token()?
+    let .Some(n) = (try std.num.parse_i64(word)).ok() else { fail r.bad("This has to be a whole number") }
+    let (min, max) = (std.num.max(o.min, least), std.num.min(o.max, most))
+    if n < min || n > max { fail r.bad("This has to be from $min to $max") }
+    n
+}
+
+priv fn whole_shape(o: Limits, least: i64, most: i64) -> Shape { .Value(.Int { min: std.num.max(o.min, least), max: std.num.min(o.max, most) }) }
+
+impl Arg for i32 {
+    fn shape(o: Limits) -> Shape { whole_shape(o, -2147483648, 2147483647) }
+    fn read(mut r: Line, _s: Server, o: Limits) -> i32 fails { BadCommand } { r.whole(o, -2147483648, 2147483647)?.to_i32() }
+}
+
+impl Arg for u32 {
+    fn shape(o: Limits) -> Shape { whole_shape(o, 0, 4294967295) }
+    fn read(mut r: Line, _s: Server, o: Limits) -> u32 fails { BadCommand } { r.whole(o, 0, 4294967295)?.to_u32() }
+}
+
+impl Arg for i64 {
+    fn shape(o: Limits) -> Shape { whole_shape(o, std.i64.MIN, std.i64.MAX) }
+    fn read(mut r: Line, _s: Server, o: Limits) -> i64 fails { BadCommand } { r.whole(o, std.i64.MIN, std.i64.MAX)? }
+}
+
+fn Line.real(r: Line, word: str) -> f64 fails { BadCommand } {
+    if (try std.num.parse_f64(word)).ok() is .Some(n) { if n.is_finite() { return n } }
+    fail r.bad("This has to be a number")
+}
+
+impl Arg for f64 {
+    fn shape(o: Limits) -> Shape { .Value(.Float { min: o.min, max: o.max }) }
+    fn read(mut r: Line, _s: Server, o: Limits) -> f64 fails { BadCommand } {
+        let word = r.some_token()?
+        let n = r.real(word)?
+        if o.min != std.i64.MIN && n < o.min.to_f64() { fail r.bad("This can't be below ${o.min}") }
+        if o.max != std.i64.MAX && n > o.max.to_f64() { fail r.bad("This can't be above ${o.max}") }
+        n
+    }
+}
+
+impl Arg for f32 {
+    fn shape(o: Limits) -> Shape { Arg.shape<f64>(o) }
+    fn read(mut r: Line, s: Server, o: Limits) -> f32 fails { BadCommand } { Arg.read<f64>(mut r, s, o)?.to_f32() }
+}
+
+impl Arg for str {
+    fn shape(o: Limits) -> Shape { .Value(if o.rest { .Rest } else { .Text }) }
+    fn read(mut r: Line, _s: Server, o: Limits) -> str fails { BadCommand } {
+        let word = if o.rest { r.rest() } else { r.some_token()? }
+        if word.is_empty() { fail r.bad("Something is missing here") }
+        if o.rest { return word }
+        mc.unquote(word) ?? fail r.bad("These quotes don't close")
+    }
+}
+
+impl<T: Arg> Arg for Option<T> {
+    fn shape(o: Limits) -> Shape { Arg.shape<T>(o) }
+    fn read(mut r: Line, s: Server, o: Limits) -> Option<T> fails { BadCommand } {
+        if r.is_end() { .None } else { .Some(Arg.read<T>(mut r, s, o)?) }
+    }
+}
+
+impl<T: Arg> Arg for Vec<T> {
+    fn shape(o: Limits) -> Shape { .Many([Field { name: "values", shape: Arg.shape<T>(o) }]) }
+    fn read(mut r: Line, s: Server, o: Limits) -> Vec<T> fails { BadCommand } {
+        let out: Vec<T> = [Arg.read<T>(mut r, s, o)?]
+        while !r.is_end() { out.push(Arg.read<T>(mut r, s, o)?) }
+        out
+    }
+}
+
+/// Three coordinates: `1 64 -3.5`, `~ ~1 ~` from where the player stands, or `^ ^ ^5` along their view.
+priv fn Line.point(mut r: Line, s: Server) -> mc.Vec3 fails { BadCommand } {
+    let me = if s.entities.get_view(r.who) is .Some(e) { e.pos } else { mc.Pos.new(0.0, 0.0, 0.0) }
+    let base = [me.at.x, me.at.y, me.at.z]
+    let v: [f64; 3] = [0.0, 0.0, 0.0]
+    let local = false
+    for i in 0..3u64 {
+        let word = r.some_token()?
+        let c = word.byte(0)
+        if i > 0 && local != (c == '^') { fail r.bad("Coordinates with ^ can't be mixed with others") }
+        local = c == '^'
+        let near = c == '~' || local
+        v[i] = if near && word.len() == 1 { 0.0 } else { r.real(if near { word[1..].clone() } else { word })? }
+        if c == '~' { v[i] += base[i] }
+    }
+    let at = mc.Vec3.new(v[0], v[1], v[2])
+    if local {
+        let (sin_yaw, cos_yaw) = std.f64.sin_cos(me.yaw.to_f64() * RADIAN)
+        let (sin_pitch, cos_pitch) = std.f64.sin_cos(me.pitch.to_f64() * RADIAN)
+        let left = mc.Vec3.new(cos_yaw, 0.0, sin_yaw).scale(v[0])
+        let up = mc.Vec3.new(-sin_yaw * sin_pitch, cos_pitch, cos_yaw * sin_pitch).scale(v[1])
+        let ahead = mc.Vec3.new(-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch).scale(v[2])
+        at = me.at.add(left).add(up).add(ahead)
+    }
+    if !(mc.Pos { at }).is_sane() { fail r.bad("This is outside of the world") }
+    at
+}
+
+const RADIAN: f64 = 0.017453292519943295
+
+impl Arg for mc.Vec3 {
+    fn shape(_o: Limits) -> Shape { .Value(.Point) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> mc.Vec3 fails { BadCommand } { r.point(s)? }
+}
+
+impl Arg for mc.BlockPos {
+    fn shape(_o: Limits) -> Shape { .Value(.BlockPos) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> mc.BlockPos fails { BadCommand } { r.point(s)?.block() }
+}
+
+/// Where to look: `90 0`, or `~ ~-10` from where the player looks.
+@derive(Copy, Eq)
+pub struct Rotation { pub yaw: f32, pub pitch: f32 }
+
+impl Arg for Rotation {
+    fn shape(_o: Limits) -> Shape { .Value(.Rotation) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> Rotation fails { BadCommand } {
+        let me: [f32; 2] = if s.entities.get_view(r.who) is .Some(e) { [e.pos.yaw, e.pos.pitch] } else { [0.0, 0.0] }
+        let v: [f32; 2] = [0.0, 0.0]
+        for i in 0..2u64 {
+            let word = r.some_token()?
+            v[i] = if word == "~" { me[i] } else if word.starts_with("~") { me[i] + r.real(word[1..].clone())?.to_f32() } else { r.real(word)?.to_f32() }
+        }
+        Rotation { yaw: v[0], pitch: std.num.clamp(v[1], -90.0, 90.0) }
+    }
+}
+
+/// Takes `name[key=value,key=value]` apart. `None` if the brackets aren't right.
+fn with_options(word: str) -> Option<(str, Vec<(str, str)>)> {
+    let open = word.find("[") ?? return .Some((word.clone(), []))
+    if !word.ends_with("]") { return .None }
+    // Commas inside of values are kept by reading the inside as words between commas.
+    let out: Vec<(str, str)> = []
+    let inside = Line { text: word[open + 1..word.len() - 1].clone(), who: CONSOLE }
+    while inside.at < inside.text.len() {
+        let part = inside.option()
+        inside.at += 1
+        let eq = part.find("=") ?? return .None
+        out.push((part[..eq].clone().trim(), part[eq + 1..].clone().trim()))
+    }
+    .Some((word[..open].clone(), out))
+}
+
+/// Up to the next comma that isn't in quotes or brackets.
+priv fn Line.option(mut r: Line) -> str {
+    let from = r.at
+    let depth: u64 = 0
+    let quote: u8 = 0
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        if quote != 0 {
+            if c == '\\' && r.at + 1 < r.text.len() { r.at += 1 } else if c == quote { quote = 0 }
+        } else {
+            match c {
+                ',' if depth == 0 => break,
+                '"' | '\'' => quote = c,
+                '[' | '{' => depth += 1,
+                ']' | '}' if depth > 0 => depth -= 1,
+                _ => (),
+            }
+        }
+        r.at += 1
+    }
+    r.text[from..r.at].clone()
+}
+
+/// A block state: `oak_log` or `oak_log[axis=x]`.
+impl Arg for mc.Block {
+    fn shape(_o: Limits) -> Shape { .Value(.Block) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Block fails { BadCommand } {
+        let word = r.some_token()?
+        let .Some((name, options)) = with_options(word) else { fail r.bad("These block properties aren't complete") }
+        let block = mc.Block.find(name) ?? fail r.bad("There is no block called $name")
+        for (key, value) in options { block = block.with(key, value) ?? fail r.bad("$name can't have $key=$value") }
+        block
+    }
+}
+
+/// An item with data: `diamond_sword[damage=5,custom_name="Fang"]`. What the data means is up to the game.
+@derive(Eq)
+pub struct ItemData { pub item: mc.Item, pub data: Vec<(str, mc.Nbt)> = [] }
+
+impl Arg for ItemData {
+    fn shape(_o: Limits) -> Shape { .Value(.Item) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> ItemData fails { BadCommand } {
+        let word = r.some_token()?
+        let .Some((name, options)) = with_options(word) else { fail r.bad("This item's data isn't complete") }
+        let item = mc.Item.find(name) ?? fail r.bad("There is no item called $name")
+        let data: Vec<(str, mc.Nbt)> = []
+        for (key, value) in options { data.push((key.clone(), mc.parse_snbt(value) ?? fail r.bad("The value of $key can't be read"))) }
+        ItemData { item, data }
+    }
+}
+
+impl Arg for mc.Item {
+    fn shape(_o: Limits) -> Shape { .Value(.Item) }
+    fn read(mut r: Line, s: Server, o: Limits) -> mc.Item fails { BadCommand } {
+        let i = Arg.read<ItemData>(mut r, s, o)?
+        if !i.data.is_empty() { fail r.bad("The item can't have data here") }
+        i.item
+    }
+}
+
+impl Arg for mc.EntityKind {
+    fn shape(_o: Limits) -> Shape { .Value(.Entry("entity_type")) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.EntityKind fails { BadCommand } {
+        mc.EntityKind.find(r.some_token()?) ?? fail r.bad("There is no such entity")
+    }
+}
+
+impl Arg for mc.Effect {
+    fn shape(_o: Limits) -> Shape { .Value(.Entry("mob_effect")) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Effect fails { BadCommand } { mc.Effect.find(r.some_token()?) ?? fail r.bad("There is no such effect") }
+}
+
+impl Arg for mc.Particle {
+    fn shape(_o: Limits) -> Shape { .Value(.Entry("particle_type")) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Particle fails { BadCommand } { mc.Particle.find(r.some_token()?) ?? fail r.bad("There is no such particle") }
+}
+
+impl Arg for mc.Sound {
+    fn shape(_o: Limits) -> Shape { .Value(.Entry("sound_event")) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Sound fails { BadCommand } { mc.Sound.find(r.some_token()?) ?? fail r.bad("There is no such sound") }
+}
+
+impl Arg for mc.Attribute {
+    fn shape(_o: Limits) -> Shape { .Value(.Entry("attribute")) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Attribute fails { BadCommand } { mc.Attribute.find(r.some_token()?) ?? fail r.bad("There is no such attribute") }
+}
+
+impl Arg for mc.Potion {
+    fn shape(_o: Limits) -> Shape { .Value(.Entry("potion")) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Potion fails { BadCommand } { mc.Potion.find(r.some_token()?) ?? fail r.bad("There is no such potion") }
+}
+
+impl Arg for mc.Nbt {
+    fn shape(_o: Limits) -> Shape { .Value(.Nbt) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Nbt fails { BadCommand } { mc.parse_snbt(r.some_token()?) ?? fail r.bad("This NBT can't be read") }
+}
+
+/// Text with a look: `{text:"hi",color:red}`, or `"hi"`.
+impl Arg for mc.Text {
+    fn shape(_o: Limits) -> Shape { .Value(.Styled) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> mc.Text fails { BadCommand } { mc.Text.from_nbt(mc.parse_snbt(r.some_token()?) ?? fail r.bad("This text can't be read")) }
+}
+
+/// A time: `30` or `30t` in ticks, `1.5s` or `2d`, which is two days in the game.
+@derive(Copy, Eq)
+pub struct Ticks { pub count: u32 }
+
+impl Arg for Ticks {
+    fn shape(_o: Limits) -> Shape { .Value(.Ticks) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> Ticks fails { BadCommand } {
+        let word = r.some_token()?
+        let unit = match word.byte(word.len() - 1) { 't' => 1.0, 's' => 20.0, 'd' => 24000.0, _ => 0.0 }
+        let n = r.real(if unit == 0.0 { word } else { word[..word.len() - 1].clone() })? * std.num.max(unit, 1.0)
+        if n < 0.0 || n > 4294967295.0 { fail r.bad("This time can't be used") }
+        Ticks { count: std.f64.round(n).to_u32() }
+    }
+}
+
+impl Arg for std.Uuid {
+    fn shape(_o: Limits) -> Shape { .Value(.Uuid) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> std.Uuid fails { BadCommand } {
+        let word = r.some_token()?
+        (try std.Uuid.parse(word)).ok() ?? fail r.bad("This isn't a UUID")
+    }
+}
+
+/// A color by name or as `ff8800`.
+@derive(Copy, Eq)
+pub struct Color { pub rgb: u32 }
+
+impl Arg for Color {
+    fn shape(_o: Limits) -> Shape { .Value(.Color) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> Color fails { BadCommand } {
+        let word = r.some_token()?
+        for c in mc.COLORS { if c.0 == word { return Color { rgb: c.1 } } }
+        let hex = if word.starts_with("#") { word[1..].clone() } else { word }
+        if hex.len() == 6 { if (try std.num.parse_u64_radix(hex, 16)).ok() is .Some(rgb) { return Color { rgb: rgb.to_u32() } } }
+        fail r.bad("This isn't a color")
+    }
+}
+
+/// `5`, `1..5`, `1..` or `..5`.
+@derive(Copy, Eq)
+pub struct Range { pub min: Option<f64> = .None, pub max: Option<f64> = .None }
+
+pub fn Range.contains(r: Range, x: f64) -> bool { (r.min ?? x) <= x && (r.max ?? x) >= x }
+
+/// The same with whole numbers only.
+@derive(Copy, Eq)
+pub struct IntRange { pub min: Option<i32> = .None, pub max: Option<i32> = .None }
+
+fn Line.range(r: Line, word: str) -> Range fails { BadCommand } {
+    let .Some(at) = (try word.find("..")).ok() else {
+        let n = r.real(word)?
+        return Range { min: .Some(n), max: .Some(n) }
+    }
+    let (low, high) = (word[..at].clone(), word[at + 2..].clone())
+    if low.is_empty() && high.is_empty() { fail r.bad("This range has no ends") }
+    let min: Option<f64> = if low.is_empty() { .None } else { .Some(r.real(low)?) }
+    let max: Option<f64> = if high.is_empty() { .None } else { .Some(r.real(high)?) }
+    if (min ?? 0.0) > (max ?? min ?? 0.0) { fail r.bad("This range ends before it starts") }
+    Range { min, max }
+}
+
+impl Arg for Range {
+    fn shape(_o: Limits) -> Shape { .Value(.FloatRange) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> Range fails { BadCommand } {
+        let word = r.some_token()?
+        r.range(word)?
+    }
+}
+
+impl Arg for IntRange {
+    fn shape(_o: Limits) -> Shape { .Value(.IntRange) }
+    fn read(mut r: Line, _s: Server, _o: Limits) -> IntRange fails { BadCommand } {
+        let word = r.some_token()?
+        let x = r.range(word)?
+        for end in [x.min ?? 0.0, x.max ?? 0.0] { if end != std.f64.floor(end) || end.abs() > 2147483647.0 { fail r.bad("This range needs whole numbers") } }
+        IntRange { min: x.min.map { move n => n.to_i32() }, max: x.max.map { move n => n.to_i32() } }
+    }
+}

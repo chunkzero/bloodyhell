@@ -1,0 +1,99 @@
+namespace bloodyhell
+
+/// A screen with text, inputs and buttons: a dialog on Java, a form on Bedrock. What a player picks comes back as
+/// `Event.Form` with one line, the button's and then each input's value, which `Server.parse` reads like a command.
+///
+///     s.show_form(id, bloodyhell.Form {
+///         title: mc.Text.of("Shop"),
+///         inputs: [bloodyhell.Input.of("Count", .Slider { min: 1.0, max: 64.0 })],
+///         buttons: [bloodyhell.Button.of("Buy", "buy")],
+///     })
+///
+/// comes back as `buy 3`. On Bedrock, a form with inputs has one button, so more of them become a list above it.
+@derive(Eq)
+pub struct Form {
+    pub title: mc.Text
+    pub body: Vec<mc.Text> = []
+    pub inputs: Vec<Input> = []
+    pub buttons: Vec<Button> = []
+    /// What leaving without an answer does. Java shows it as a button at the bottom.
+    pub leave: Option<Button> = .None
+}
+
+/// What a player sees, and the text it adds to the line.
+@derive(Eq)
+pub struct Button { pub label: mc.Text, pub line: str }
+
+pub fn Button.of(label: str, line: str) -> Button { Button { label: mc.Text.of(label), line: line.clone() } }
+
+@derive(Eq)
+pub struct Input { pub label: mc.Text, pub kind: InputKind }
+
+pub fn Input.of(label: str, move kind: InputKind) -> Input { Input { label: mc.Text.of(label), kind } }
+
+@derive(Eq)
+pub enum InputKind {
+    /// `true` or `false`.
+    Toggle { on: bool = false }
+    /// A number, without a fraction if it is a whole one.
+    Slider { min: f64, max: f64, step: f64 = 1.0, value: Option<f64> = .None }
+    /// The line of one of `options`. `chosen` is its place in them.
+    Choice { options: Vec<Button>, chosen: u64 = 0 }
+    /// What they wrote, in quotes, at most `limit` characters.
+    Text { value: str = "", limit: u32 = 256 }
+}
+
+/// Shows a form instead of the one they may have open. Only the last one shown can be answered, and once.
+pub fn Server.show_form(mut s: Server, id: EntityId, form: Form) {
+    let number: u32 = 0
+    let _ = s.players.modify(id) { p =>
+        p.forms += 1
+        p.form = .Some(form.clone())
+        number = p.forms
+    }
+    s.post([id], .Form { number, form: form.clone() })
+}
+
+/// Takes their form away without an answer.
+pub fn Server.close_form(mut s: Server, id: EntityId) {
+    let _ = s.players.modify(id) { p => p.form = .None }
+    s.post([id], .CloseForm)
+}
+
+/// Front ends call this with an answer. `button` counts `buttons` and then `leave`; `values` has a text for each input,
+/// which for a choice is the place of the option. Answers the form doesn't allow are ignored.
+pub fn Server.fill_form<G: Game>(mut s: Server, mut g: G, id: EntityId, number: u32, button: u64, values: Vec<str>) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    if p.forms != number { return }
+    let .Some(f) = p.form.clone() else { return }
+    let _ = s.players.modify(id) { p => p.form = .None }
+    let .Some(line) = f.line(button, values) else { return }
+    let _ = g.on(mut s, .Form { player: id, line })
+}
+
+priv fn Form.line(f: Form, button: u64, values: Vec<str>) -> Option<str> {
+    if button == f.buttons.len() { return if f.leave is .Some(b) { .Some(b.line.clone()) } else { .None } }
+    if button > f.buttons.len() || values.len() != f.inputs.len() { return .None }
+    let line = f.buttons[button].line.clone()
+    for i in 0..values.len() { line.push(" ${f.inputs[i].kind.word(values[i])?}") }
+    .Some(line)
+}
+
+priv fn InputKind.word(k: InputKind, value: str) -> Option<str> {
+    match k {
+        .Toggle { .. } => if value == "true" || value == "false" { .Some(value.clone()) } else { .None },
+        .Slider { min, max, .. } => {
+            let n = (try std.num.parse_f64(value)).ok()?
+            if !(n >= min && n <= max) { return .None }
+            .Some(if n == n.floor() && n.abs() < 1e15 { "${n.to_i64()}" } else { "$n" })
+        }
+        .Choice { options, .. } => {
+            let i = (try std.num.parse_u64(value)).ok()?
+            if i < options.len() { .Some(options[i].line.clone()) } else { .None }
+        }
+        .Text { limit, .. } => {
+            if std.text.char_count(value) > limit.to_u64() { return .None }
+            .Some("\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        }
+    }
+}

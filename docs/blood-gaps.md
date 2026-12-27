@@ -15,3 +15,8 @@ Things this project had to work around. Nothing here has been reported to Blood.
 | 0.0.25 | `std.VecDeque` gives no mutable access to its elements | A `Vec` where elements change |
 | 0.0.25 | `x()??` before another match arm is read as the `??` operator, and the error points at the next arm | A `let` first |
 | 0.0.25 | A struct field default whose type leads back to the struct is refused (`unsupported construct: field_default`) | Plain lists on the struct |
+| 0.0.25 | An `@inline` function that takes a closure is refused when several places call it (`rejected block_expand`) | No `@inline` there |
+| 0.0.25 | `impl Ord` needs an `unordered` that the docs don't mention | Written out |
+| 0.0.25 | A build stops any other build in the same checkout (`source was superseded by a newer owner`) | Tests build first and run together afterwards |
+| 0.0.25 | An enum's payload can't be changed in place | Take the value out, build the new one |
+| 0.0.25 | `dbg` inside a test is refused (`unsupported construct: def_kind`) | Print, or compare strings |

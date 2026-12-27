@@ -222,7 +222,7 @@ func fuzz(address string, seconds, seed int) int {
 				if random.Intn(2) == 0 {
 					offer = fmt.Appendf(nil, "CONNECTREQUEST %d v=0\r\na=ice-ufrag:%x\r\na=candidate:%d 1 udp 1 127.0.0.1 %d typ host\r\na=identity:%x\r\n", random.Uint64(), noise(random, 9), random.Int(), random.Intn(70000), noise(random, 50))
 				}
-				if answer, err := http.Post("http://"+address+[]string{"/", "/offer", "/v1/join"}[random.Intn(3)], "text/plain", bytes.NewReader(offer)); err == nil {
+				if answer, err := http.Post("http://"+address+[]string{"/", "/v1/join", "/v1/join/1"}[random.Intn(3)], "text/plain", bytes.NewReader(offer)); err == nil {
 					_, _ = io.Copy(io.Discard, answer.Body)
 					_ = answer.Body.Close()
 				}

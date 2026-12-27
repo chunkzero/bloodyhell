@@ -1,0 +1,165 @@
+/// The cases of Minestom's pathfinder tests, walked to the end, and worlds that are in the way or change.
+namespace bloodyhell.path.tests
+
+struct Quiet {}
+
+impl bloodyhell.Game for Quiet {
+    fn on(mut g: Quiet, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { .Allow }
+}
+
+priv fn v(x: f64, y: f64, z: f64) -> mc.Vec3 { mc.Vec3.new(x, y, z) }
+
+/// Ground up to 40 with chunks from -3 to 3, and what a map drawn from above adds at 40 and up: `#` a wall two
+/// high, `1` a block, `s` a slab, `~` water two deep, `o` a hole, `L` lava. Its first character is at 0, 0.
+priv fn draw(map: [str]) -> (bloodyhell.Server, bloodyhell.WorldId) {
+    let s = bloodyhell.Server.new()
+    let w = s.add_world(bloodyhell.World { min_y: 0, sections: 4 })
+    for x in -3..4i32 { for z in -3..4i32 {
+        let c = bloodyhell.Chunk.blank(4)
+        for y in 30..40i32 { for i in 0..256i32 { c.set(i & 15, y, i >> 4, mc.block.STONE) } }
+        s.set_chunk(w, mc.ChunkPos { x, z }, c)
+    } }
+    for z in 0..map.len() { for x in 0..map[z].len() {
+        let c = map[z].byte(x)
+        let (from, to, block): (i32, i32, mc.Block) = if c == '#' { (40, 42, mc.block.STONE) } else if c == '1' { (40, 41, mc.block.STONE) } else if c == 's' { (40, 41, mc.block.STONE_SLAB) }
+            else if c == '~' { (38, 40, mc.block.WATER) } else if c == 'o' { (30, 40, mc.block.AIR) } else if c == 'L' { (39, 40, mc.block.LAVA) } else { continue }
+        for y in from..to { let _ = s.set_block(w, mc.BlockPos.new(x.to_i32(), y, z.to_i32()), block) }
+    } }
+    (s, w)
+}
+
+priv fn mob(mut s: bloodyhell.Server, w: bloodyhell.WorldId, kind: mc.EntityKind, at: mc.Vec3) -> bloodyhell.EntityId {
+    let id = s.add_entity(kind, w, mc.Pos { at })
+    let _ = s.entities.modify(id) { e =>
+        let m = bloodyhell.Motion.of(kind)
+        e.motion = .Some(if kind == mc.entity.ZOMBIE { m } else { bloodyhell.Motion { gravity: 0.0, ..m } })
+    }
+    id
+}
+
+priv fn at(s: bloodyhell.Server, id: bloodyhell.EntityId) -> mc.Vec3 { if s.entities.get_view(id) is .Some(e) { e.pos.at } else { mc.Vec3 {} } }
+
+/// Follows a path for up to `ticks`, and says how that ended and after how many.
+priv fn go(mut s: bloodyhell.Server, id: bloodyhell.EntityId, mut p: bloodyhell.Path, ticks: u64) -> (bloodyhell.Progress, u64) {
+    for i in 0..ticks {
+        let r = s.follow(id, mut p, 0.2)
+        if r is .Arrived | .Stuck { return (r, i) }
+        s.tick(mut Quiet {})
+    }
+    (.Going, ticks)
+}
+
+test "it arrives in the open, near and far, and from the air" {
+    for (from, to) in [(v(0.0, 40.0, 0.0), v(0.0, 40.0, 10.0)), (v(0.0, 40.0, 0.0), v(2.0, 40.0, 2.0)), (v(43.972731367054266, 40.00000000004, -39.89155139999369), v(43.5, 40.0, -41.5)), (v(0.0, 45.0, 0.0), v(30.0, 43.0, -20.0))] {
+        let (s, w) = draw([])
+        let id = mob(mut s, w, mc.entity.ZOMBIE, from)
+        let (r, ticks) = go(mut s, id, mut bloodyhell.Path { goal: to }, 400)
+        assert r is .Arrived && at(s, id).distance(v(to.x, 40.0, to.z)) < 1.0
+        assert ticks.to_f64() < from.distance(to) * 1.1 / 0.2 + 25.0
+    }
+}
+
+test "it goes around walls, through a maze and past the height of a giant" {
+    let (s, w) = draw([".......", "######.", ".......", ".######", ".......", "######.", "......."])
+    for x in -8..0i32 { for z in [1i32, 3, 5] { for y in 40..42i32 { let _ = s.set_block(w, mc.BlockPos.new(x, y, z), mc.block.STONE) } } }
+    for x in 7..16i32 { for z in [1i32, 3, 5] { for y in 40..42i32 { let _ = s.set_block(w, mc.BlockPos.new(x, y, z), mc.block.STONE) } } }
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(0.5, 40.0, 0.5))
+    assert go(mut s, id, mut bloodyhell.Path { goal: v(0.5, 40.0, 6.5) }, 400).0 is .Arrived
+    let (s, w) = draw([])
+    let _ = s.set_block(w, mc.BlockPos.new(1, 46, 7), mc.block.STONE)
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(0.0, 40.0, 0.0))
+    let _ = s.entities.modify(id) { e => e.size = .Some(mc.data.Size { width: 3.0, height: 6.5, eyes: 6.0 }) }
+    let p = bloodyhell.Path { goal: v(0.0, 40.0, 10.0) }
+    let _ = s.follow(id, mut p, 0.2)
+    assert p.ahead().len() >= 9 && p.ahead().any({ n => n.x > 3.0 || n.x < -0.4 })
+    assert go(mut s, id, mut p, 400).0 is .Arrived
+}
+
+test "it climbs steps and blocks, but not walls, and stays out of lava" {
+    let (s, w) = draw(["######", "...s1.", "######"])
+    let _ = s.set_block(w, mc.BlockPos.new(5, 40, 1), mc.block.STONE)
+    let _ = s.set_block(w, mc.BlockPos.new(5, 41, 1), mc.block.STONE)
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(0.5, 40.0, 1.5))
+    assert go(mut s, id, mut bloodyhell.Path { goal: v(5.5, 42.0, 1.5), near: 0.5 }, 400).0 is .Arrived
+    for _ in 0..20u64 { s.tick(mut Quiet {}) }
+    assert at(s, id).y == 42.0
+    let (s, w) = draw(["#######", "#..#..#", "#..#..#", "#######"])
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(1.5, 40.0, 1.5))
+    assert go(mut s, id, mut bloodyhell.Path { goal: v(5.5, 40.0, 1.5) }, 400).0 is .Stuck
+    assert at(s, id).x > 2.0
+    let (s, w) = draw(["....", ".LL.", ".LL.", "...."])
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(0.5, 40.0, 1.5))
+    let p = bloodyhell.Path { goal: v(3.5, 40.0, 1.5), near: 0.5 }
+    for _ in 0..200u64 {
+        if s.follow(id, mut p, 0.2) is .Arrived { break }
+        s.tick(mut Quiet {})
+        assert !s.block(w, at(s, id).add(v(0.0, -0.5, 0.0)).block()).same_kind(mc.block.LAVA)
+    }
+    assert at(s, id).x > 3.0
+}
+
+test "it looks again when the world changes" {
+    let (s, w) = draw(["#######", ".......", "######.", ".......", "######."])
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(0.5, 40.0, 1.5))
+    let p = bloodyhell.Path { goal: v(0.5, 40.0, 3.5), near: 0.8 }
+    assert go(mut s, id, mut p, 15).0 is .Going
+    // Its way is shut, and another opened.
+    for z in 1..4i32 { for y in 40..42i32 { let _ = s.set_block(w, mc.BlockPos.new(5, y, z), mc.block.STONE) } }
+    for y in 40..42i32 { let _ = s.set_block(w, mc.BlockPos.new(1, y, 2), mc.block.AIR) }
+    assert go(mut s, id, mut p, 200).0 is .Arrived
+}
+
+test "it stops where the world does, and goes on when more is loaded" {
+    let (s, w) = draw([])
+    let id = mob(mut s, w, mc.entity.ZOMBIE, v(60.0, 40.0, 0.5))
+    let p = bloodyhell.Path { goal: v(70.0, 40.0, 0.5) }
+    assert go(mut s, id, mut p, 200).0 is .Stuck
+    assert at(s, id).x > 62.0 && at(s, id).x < 64.0
+    let c = bloodyhell.Chunk.blank(4)
+    for i in 0..256i32 { c.set(i & 15, 39, i >> 4, mc.block.STONE) }
+    s.set_chunk(w, mc.ChunkPos { x: 4, z: 0 }, c)
+    for _ in 0..100u64 {
+        let _ = s.follow(id, mut p, 0.2)
+        s.tick(mut Quiet {})
+    }
+    assert at(s, id).x > 69.0
+}
+
+test "it swims and flies" {
+    let (s, w) = draw(["~~~", "o#~", "~~~", "~#o", "~~~"])
+    let id = mob(mut s, w, mc.entity.COD, v(0.5, 38.2, 0.5))
+    let p = bloodyhell.Path { goal: v(2.5, 38.0, 4.5), way: .Swim }
+    for _ in 0..300u64 {
+        if s.follow(id, mut p, 0.1) is .Arrived { break }
+        s.tick(mut Quiet {})
+        assert s.block(w, at(s, id).block()).has_fluid()
+    }
+    assert at(s, id).distance(p.goal) < 1.1
+    let (s, w) = draw(["#####", "#...#", "#####"])
+    for x in 0..5i32 { for z in 0..3i32 { if x != 1 { let _ = s.set_block(w, mc.BlockPos.new(x, 42, z), mc.block.STONE) } } }
+    let id = mob(mut s, w, mc.entity.BEE, v(3.5, 40.0, 1.5))
+    assert go(mut s, id, mut bloodyhell.Path { goal: v(8.5, 45.0, 1.5), way: .Fly }, 400).0 is .Arrived
+    assert at(s, id).y > 43.0
+}
+
+test "all paths together do a bounded amount of work in a tick" {
+    let (s, w) = draw(["########", "#......#", "########"])
+    let ids = [mob(mut s, w, mc.entity.ZOMBIE, v(20.0, 40.0, 20.0)) for _ in 0..50u64]
+    let paths: Vec<bloodyhell.Path> = [bloodyhell.Path { goal: v(3.5, 40.0, 1.5) } for _ in ids]
+    s.tick(mut Quiet {})
+    for i in 0..ids.len() { let _ = s.follow(ids[i], mut paths[i], 0.1) }
+    assert s.effort == 0
+}
+
+test "mobs find, see and near each other" {
+    let (s, w) = draw(["...#..."])
+    let a = mob(mut s, w, mc.entity.ZOMBIE, v(1.5, 40.0, 0.5))
+    let near = s.add_entity(mc.entity.COW, w, mc.Pos.new(5.5, 40.0, 0.5))
+    let far = s.add_entity(mc.entity.COW, w, mc.Pos.new(1.5, 40.0, 9.5))
+    assert (s.nearest(a, 16.0) { _ => true }) == .Some(near)
+    assert (s.nearest(a, 16.0) { e => s.sees(a, e.id) }) == .Some(far)
+    assert (s.nearest(a, 3.0) { _ => true }).is_none()
+    assert s.is_near(a, near, 3.4) && !s.is_near(a, near, 3.2)
+    s.look_at(a, v(-9.0, 41.74, 0.5))
+    assert s.entities.get(a)?.pos.yaw == 90.0
+}

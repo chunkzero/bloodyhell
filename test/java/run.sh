@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Builds the peer when a source is newer than the last build, then runs it.
+# Builds the peer once for each version of its source, then runs it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 vanilla=$root/.cache/vanilla
-out=$root/.cache/test-java
+# Other checkouts share this folder, so each version of the client has its own.
+out=$root/.cache/test-java/$(cat "$here"/*.java | sha256sum | cut -c1-12)
 [[ -d $vanilla/libraries ]] || { echo "missing $vanilla: unpack the 26.4.1 server bundle there first" >&2; exit 2; }
 cp=$(printf '%s:' "$vanilla"/versions/26.4.1/server-26.4.1.jar $(find "$vanilla/libraries" -name '*.jar' | sort))
 mkdir -p "$out"
 (
     flock 9
-    if [[ ! -e $out/built || -n $(find "$here" -name '*.java' -newer "$out/built") ]]; then
+    if [[ ! -e $out/built ]]; then
         rm -rf "$out/classes"
         javac -nowarn -proc:none -d "$out/classes" -cp "$cp" "$here"/*.java
         touch "$out/built"

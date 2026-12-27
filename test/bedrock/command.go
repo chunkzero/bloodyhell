@@ -121,16 +121,79 @@ func (b *bot) command(verb, rest string) error {
 		response := &packet.ModalFormResponse{FormID: uint32(form)}
 		if answer == "close" {
 			response.CancelReason = protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)
+		} else if answer == "busy" {
+			response.CancelReason = protocol.Option[uint8](packet.ModalFormCancelReasonUserBusy)
 		} else if json.Valid([]byte(answer)) {
 			response.ResponseData = protocol.Option([]byte(answer))
 		} else {
-			return errors.New("expected JSON or close")
+			return errors.New("expected JSON, close or busy")
 		}
 		b.send(response)
 	default:
 		return errors.New("unknown command")
 	}
 	return nil
+}
+
+// commandUsage lists every way to write the commands, with a list's values if they are few. A place outside of the packet's
+// lists crashes the real client.
+func commandUsage(pk *packet.AvailableCommands) ([]string, error) {
+	list := func(name string, values []string) string {
+		if len(values) > 8 {
+			return name
+		}
+		return strings.Join(values, "|")
+	}
+	fixed := func(i uint32) (string, error) {
+		if int(i) >= len(pk.Enums) {
+			return "", fmt.Errorf("AvailableCommands: there is no enum %d", i)
+		}
+		var values []string
+		for _, v := range pk.Enums[i].ValueIndices {
+			if int(v) >= len(pk.EnumValues) {
+				return "", fmt.Errorf("AvailableCommands: enum %q has no value %d", pk.Enums[i].Type, v)
+			}
+			values = append(values, pk.EnumValues[v])
+		}
+		return list(pk.Enums[i].Type, values), nil
+	}
+	all := []string{}
+	for _, c := range pk.Commands {
+		name := c.Name
+		if name != strings.ToLower(name) {
+			return nil, fmt.Errorf("AvailableCommands: %q is not in lower case", name)
+		}
+		if c.AliasesOffset != 0xffffffff {
+			var err error
+			if name, err = fixed(c.AliasesOffset); err != nil {
+				return nil, err
+			}
+		}
+		for _, o := range c.Overloads {
+			line := name
+			for _, p := range o.Parameters {
+				kind, i := strconv.Itoa(int(p.Type&0xfffff)), p.Type&0xfffff
+				if p.Type&protocol.CommandArgSoftEnum != 0 {
+					if int(i) >= len(pk.DynamicEnums) {
+						return nil, fmt.Errorf("AvailableCommands: there is no dynamic enum %d", i)
+					}
+					kind = list(pk.DynamicEnums[i].Type, pk.DynamicEnums[i].Values)
+				} else if p.Type&protocol.CommandArgEnum != 0 {
+					var err error
+					if kind, err = fixed(i); err != nil {
+						return nil, err
+					}
+				}
+				if p.Optional {
+					line += " [" + p.Name + ": " + kind + "]"
+				} else {
+					line += " (" + p.Name + ": " + kind + ")"
+				}
+			}
+			all = append(all, line)
+		}
+	}
+	return all, nil
 }
 
 func (b *bot) swing(source uint8) {
