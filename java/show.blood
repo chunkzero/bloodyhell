@@ -107,6 +107,8 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .Swing { entity } => put(mut o, java.wire.server.SwingAnimation { entity: entity.raw.to_i32() }),
         .Say { text } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
+        .Commands { words } => put(mut o, command_tree(words)),
+        .Answer { text, .. } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
         .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } => (),
