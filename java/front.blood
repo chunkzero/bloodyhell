@@ -1,0 +1,180 @@
+/// Lets Java 26.4.1 clients play on a `bloodyhell.Server`.
+///
+///     let front = java.open(java.Options {})?
+///     front.receive(mut server, mut game)
+///     server.tick(mut game)
+///     front.flush(mut server, mut game)
+///     server.clear()
+namespace java
+
+pub const VERSION: str = "26.4.1"
+
+pub const PROTOCOL: i32 = 779
+
+pub struct Options {
+    pub at: std.sys.SocketAddr = std.sys.SocketAddr.unspecified(25565)
+    /// Shown in the server list.
+    pub motd: mc.Text = mc.Text { text: "bloodyhell" }
+    pub max_players: u32 = 100
+}
+
+pub struct Front {
+    pub options: Options
+    listener: i32
+    links: Vec<Link>
+    /// Scratch space for `Section.palette`.
+    known: Vec<u16> = []
+}
+
+@derive(Copy, Eq)
+priv enum Stage { Handshake, Status, Login, Config, Play }
+
+struct Link {
+    fd: i32
+    stage: Stage = .Handshake
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The client starts to compress a packet later than the server does.
+    packs_in: bool = false
+    packs_out: bool = false
+    name: str = ""
+    uuid: std.Uuid = std.Uuid.nil()
+    /// How far the client wants to see, in chunks.
+    view: i32 = 8
+    player: Option<bloodyhell.EntityId> = .None
+    /// It got the packet that starts the game.
+    entered: bool = false
+    /// Block actions to confirm once their outcome was sent.
+    done: i32 = -1
+    /// Teleports sent and confirmed. Movement in between is from the old place.
+    sent_teleports: i32 = 0
+    teleports: i32 = 0
+    /// Turns since the client last said something, and since it was last asked to.
+    silent: u32 = 0
+    age: u32 = 0
+    closing: bool = false
+}
+
+/// A client may queue this much before its turn ends.
+const READ_LIMIT: u64 = 1_048_576
+
+/// A client that lets this much pile up is too slow to keep.
+const WRITE_LIMIT: u64 = 33_554_432
+
+const TIMEOUT: u32 = 600
+
+pub fn open(options: Options) -> Front needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(options.at, std.sys.ListenOptions {})?
+    std.sys.Net.set_nonblocking(fd, true) catch {
+        e => {
+            std.sys.Net.close_quiet(fd)
+            fail e
+        }
+    }
+    Front { options: options.clone(), listener: std.os.into_raw(fd), links: [] }
+}
+
+pub fn Front.close(mut f: Front) needs { std.sys.Net } {
+    for l in f.links { std.sys.Net.close_quiet(std.os.from_raw(l.fd)) }
+    f.links.clear()
+    std.sys.Net.close_quiet(std.os.from_raw(f.listener))
+}
+
+/// Takes in what clients did since the last turn.
+pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
+    f.accept()
+    for i in 0..f.links.len() {
+        if f.links[i].closing { continue }
+        if !read(mut f.links[i]) { f.links[i].closing = true }
+        while !f.links[i].closing {
+            match next_frame(mut f.links[i].input, f.links[i].packs_in) {
+                .More => break,
+                .Broken => f.links[i].closing = true,
+                .Packet(p) => {
+                    f.links[i].silent = 0
+                    if !handle(mut f.links[i], f.options, mut s, mut g, p) { f.links[i].closing = true }
+                }
+            }
+        }
+    }
+}
+
+/// Sends everyone their updates.
+pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
+    let cache = Cache {}
+    for i in 0..f.links.len() {
+        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, mut s, mut g) }
+        if !write(mut f.links[i]) { f.links[i].closing = true }
+    }
+    let i: u64 = 0
+    while i < f.links.len() {
+        if !f.links[i].closing {
+            i += 1
+            continue
+        }
+        if f.links[i].player is .Some(id) { s.leave(mut g, id) }
+        std.sys.Net.close_quiet(std.os.from_raw(f.links[i].fd))
+        let _ = try f.links.swap_remove(i)
+    }
+}
+
+priv fn Front.accept(mut f: Front) needs { std.sys.Net } {
+    let listener = std.os.from_raw(f.listener)
+    loop {
+        let fd = std.sys.Net.accept_nonblocking(listener) catch { _ => break }
+        f.links.push(Link { fd: std.os.into_raw(fd) })
+    }
+    let _ = std.os.into_raw(listener)
+}
+
+/// False once the connection is gone.
+priv fn read(mut l: Link) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(l.fd)
+    let open = true
+    while l.input.len() < READ_LIMIT {
+        let n = std.sys.Net.recv_upto(fd, mut l.input, 65536) catch {
+            std.sys.IoError { kind, .. } => {
+                open = kind is .WouldBlock
+                break
+            }
+        }
+        if n == 0 {
+            open = false
+            break
+        }
+    }
+    let _ = std.os.into_raw(fd)
+    l.silent += 1
+    open && l.silent < TIMEOUT
+}
+
+priv fn write(mut l: Link) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(l.fd)
+    let from: u64 = 0
+    let open = true
+    while from < l.output.len() {
+        from += std.sys.Net.send_from(fd, l.output, from) catch {
+            std.sys.IoError { kind, .. } => {
+                open = kind is .WouldBlock
+                break
+            }
+        }
+    }
+    let _ = std.os.into_raw(fd)
+    l.output.consume(from)
+    open && l.output.len() < WRITE_LIMIT
+}
+
+fn Link.send_status<P: java.wire.status.server.Packet>(mut l: Link, p: P) { l.put { o => p.encode(mut o) } }
+
+fn Link.send_login<P: java.wire.login.server.Packet>(mut l: Link, p: P) { l.put { o => p.encode(mut o) } }
+
+fn Link.send_config<P: java.wire.config.server.Packet>(mut l: Link, p: P) { l.put { o => p.encode(mut o) } }
+
+fn Link.send<P: java.wire.server.Packet>(mut l: Link, p: P) { l.put { o => p.encode(mut o) } }
+
+priv fn Link.put(mut l: Link, encode: (mut std.bytes.Bytes) -> ()) {
+    let o = std.bytes.Bytes.new()
+    encode(mut o)
+    put_frame(mut l.output, o, l.packs_out)
+}

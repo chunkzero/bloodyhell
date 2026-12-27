@@ -1,5 +1,5 @@
 Package {
     name: "java",
-    caps: [.Net, .Random],
+    caps: [.Net],
     deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java.wire" }],
 }

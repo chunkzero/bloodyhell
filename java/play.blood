@@ -1,0 +1,70 @@
+/// What a playing client does, as calls on the server.
+namespace java
+
+fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, p: java.wire.client.Any) {
+    match p {
+        .MovePlayerPos(m) => l.moved(mut s, id, .Some(mc.Vec3.new(m.x, m.y, m.z)), .None, m.flags.on_ground),
+        .MovePlayerPosRot(m) => l.moved(mut s, id, .Some(mc.Vec3.new(m.x, m.y, m.z)), .Some((m.yaw, m.pitch)), m.flags.on_ground),
+        .MovePlayerRot(m) => l.moved(mut s, id, .None, .Some((m.yaw, m.pitch)), m.flags.on_ground),
+        .MovePlayerStatusOnly(m) => l.moved(mut s, id, .None, .None, m.flags.on_ground),
+        .AcceptTeleportation(a) => l.teleports = std.num.max(l.teleports, std.num.min(a.teleport, l.sent_teleports)),
+        .PlayerInput(i) => s.posed(id, i.input.sneak, i.input.sprint),
+        .ClientInformation(c) => s.set_view(id, c.info.view_distance.to_i32()),
+        .Punch(_) => s.swing(id),
+        .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
+        .Chat(c) => s.chat(mut g, id, c.message),
+        .ChatCommand(c) => s.command(mut g, id, c.command),
+        .ChatCommandSigned(c) => s.command(mut g, id, c.command),
+        .PlayerAction(a) => {
+            // Creative players break at once and never say they finished.
+            let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
+            if a.action is .Finish || (a.action is .Start && creative) { s.dig(mut g, id, block_pos(a.pos)) }
+            l.done = std.num.max(l.done, a.sequence)
+        }
+        .UseItemOn(u) => {
+            if u.hand is .Main { s.use_block(mut g, id, block_pos(u.pos), face(u.face)) }
+            l.done = std.num.max(l.done, u.sequence)
+        }
+        .UseItem(u) => l.done = std.num.max(l.done, u.sequence),
+        .SetCreativeModeSlot(c) => {
+            let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
+            if creative && core_slot(c.slot.to_i32()) is .Some(i) { s.set_slot(id, i, stack(c.item)) }
+        }
+        _ => (),
+    }
+}
+
+priv fn Link.moved(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, at: Option<mc.Vec3>, look: Option<(f32, f32)>, on_ground: bool) {
+    if l.teleports != l.sent_teleports { return }
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (yaw, pitch) = look ?? (e.pos.yaw, e.pos.pitch)
+    s.moved(id, mc.Pos { at: at ?? e.pos.at, yaw, pitch }, on_ground)
+}
+
+priv fn face(f: java.wire.Face) -> mc.Face {
+    match f { .Down => .Down, .Up => .Up, .North => .North, .South => .South, .West => .West, .East => .East }
+}
+
+/// Java numbers a player's own window: armor from the helmet at 5, the inventory from 9, the hotbar at 36
+/// and the off hand at 45.
+fn core_slot(i: i32) -> Option<u32> {
+    let at = if i >= 36 && i < 45 { i - 36 } else if i >= 9 && i < 36 { i } else if i >= 5 && i < 9 { 44 - i } else if i == 45 { 40i32 } else { return .None }
+    .Some(at.to_u32())
+}
+
+fn window_slot(i: u32) -> i16 {
+    (if i < 9 { i + 36 } else if i < 36 { i } else if i < 40 { 44 - i } else { 45 }).to_i16()
+}
+
+fn stack(s: java.wire.Slot) -> bloodyhell.Stack {
+    let .Of(s) = s else { return bloodyhell.Stack {} }
+    match mc.Item.from_id(s.item.to_i64()) {
+        .Some(item) if s.count > 0 => bloodyhell.Stack { item, count: std.num.min(s.count, 99).to_u8() },
+        _ => bloodyhell.Stack {},
+    }
+}
+
+test "window slots go both ways" {
+    for i in 0..41u32 { assert core_slot(window_slot(i).to_i32()) == .Some(i) }
+    assert core_slot(5) == .Some(39) && core_slot(0) is .None && core_slot(-999) is .None
+}

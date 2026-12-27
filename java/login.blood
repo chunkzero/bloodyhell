@@ -1,0 +1,139 @@
+/// Everything before the game: the server list, logging in, and telling the client what exists.
+namespace java
+
+@derive(std.Json)
+priv struct Status { version: StatusVersion, players: StatusPlayers, description: str }
+
+@derive(std.Json)
+priv struct StatusVersion { name: str, protocol: i32 }
+
+@derive(std.Json)
+priv struct StatusPlayers { max: u32, online: u64 }
+
+/// Handles one packet. False ends the connection.
+fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, packet: [u8]) -> bool {
+    let r = std.bytes.Reader.new(packet)
+    match l.stage {
+        .Handshake => {
+            let .Some(p) = java.wire.handshake.client.Any.get(mut r) else { return false }
+            let .Intention(i) = p
+            l.stage = if i.next is .Status { .Status } else { .Login }
+            true
+        }
+        .Status => status(mut l, options, s, java.wire.status.client.Any.get(mut r)),
+        .Login => login(mut l, java.wire.login.client.Any.get(mut r)),
+        .Config => config(mut l, mut s, mut g, java.wire.config.client.Any.get(mut r)),
+        .Play => {
+            let .Some(p) = java.wire.client.Any.get(mut r) else { return false }
+            let .Some(id) = l.player else { return false }
+            if r.is_empty() && g.incoming(mut s, Player { id }, mut p) is .Allow { play(mut l, mut s, mut g, id, p) }
+            r.is_empty()
+        }
+    }
+}
+
+priv fn status(mut l: Link, options: Options, s: bloodyhell.Server, p: Option<java.wire.status.client.Any>) -> bool {
+    match p {
+        .Some(.StatusRequest(_)) => {
+            let json = std.json.encode(Status {
+                version: StatusVersion { name: VERSION, protocol: PROTOCOL },
+                players: StatusPlayers { max: options.max_players, online: s.players.len() },
+                description: options.motd.to_legacy(),
+            })
+            l.send_status(java.wire.status.server.StatusResponse { json })
+            true
+        }
+        .Some(.PingRequest(ping)) => {
+            l.send_status(java.wire.status.server.PongResponse { time: ping.time })
+            true
+        }
+        .None => false,
+    }
+}
+
+priv fn login(mut l: Link, p: Option<java.wire.login.client.Any>) -> bool {
+    match p {
+        .Some(.Hello(h)) => {
+            if !l.name.is_empty() || !is_name(h.name) { return false }
+            l.name = h.name.clone()
+            l.uuid = offline_uuid(h.name)
+            l.send_login(java.wire.login.server.SetupCompression { threshold: THRESHOLD.to_i32() })
+            l.send_login(java.wire.login.server.LoginFinished {
+                profile: java.wire.Profile { id: l.uuid, name: l.name.clone() },
+                session: std.Uuid.nil(),
+                options: java.wire.ConnectionOptions { compression: true },
+            })
+            l.packs_out = true
+            true
+        }
+        .Some(.LoginAcknowledged(_)) => {
+            if l.name.is_empty() { return false }
+            l.packs_in = true
+            l.stage = .Config
+            let brand = std.bytes.Bytes.new()
+            mc.put_string(mut brand, "bloodyhell")
+            l.send_config(java.wire.config.server.CustomPayload { channel: "minecraft:brand", data: brand.into_vec() })
+            l.send_config(java.wire.config.server.UpdateEnabledFeatures { features: ["minecraft:vanilla"] })
+            l.send_config(java.wire.config.server.SelectKnownPacks { packs: [java.wire.Pack { owner: "minecraft", id: "core", version: VERSION }] })
+            true
+        }
+        .Some(_) => false,
+        .None => false,
+    }
+}
+
+priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, p: Option<java.wire.config.client.Any>) -> bool {
+    match p {
+        // It has the same data pack, so it only needs to hear in which order things are numbered.
+        .Some(.SelectKnownPacks(have)) => {
+            if have.packs.is_empty() { return false }
+            for i in 0..java.registry.SYNCED.len() {
+                let entries = [java.wire.RegistryEntry { id: "minecraft:$e" } for e in java.registry.SYNCED[i].entries.split(" ")]
+                l.send_config(java.wire.config.server.RegistryData { registry: "minecraft:${java.registry.SYNCED[i].name}", entries })
+            }
+            let r = std.bytes.Reader.new(java.registry.TAGS)
+            if java.wire.config.server.UpdateTags.get(mut r) is .Some(tags) { l.send_config(tags) }
+            l.send_config(java.wire.config.server.FinishConfiguration {})
+            true
+        }
+        .Some(.FinishConfiguration(_)) => {
+            l.stage = .Play
+            for p in s.players.values_view() { if p.uuid == l.uuid { return false } }
+            l.player = .Some(s.join(mut g, .Java, l.name, l.uuid) catch {
+                bloodyhell.Refused { why } => {
+                    l.send(java.wire.server.Disconnect { reason: why })
+                    return false
+                }
+            })
+            if l.player is .Some(id) { s.set_view(id, l.view) }
+            true
+        }
+        .Some(.ClientInformation(c)) => {
+            l.view = c.info.view_distance.to_i32()
+            true
+        }
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 16 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return false }
+    }
+    true
+}
+
+/// The id vanilla gives a player it hasn't checked with Mojang.
+pub fn offline_uuid(name: str) -> std.Uuid {
+    let h = std.crypto.md5("OfflinePlayer:$name")
+    let r = std.bytes.Reader.new(h)
+    let (hi, lo) = (r.u64_be() ?? 0, r.u64_be() ?? 0)
+    std.Uuid { hi: hi & ~0xf000 | 0x3000, lo: lo & 0x3fff_ffff_ffff_ffff | 0x8000_0000_0000_0000 }
+}
+
+test "offline ids match vanilla" {
+    assert offline_uuid("Notch").text() == "b50ad385-829d-3141-a216-7e7d7539ba7f"
+}
