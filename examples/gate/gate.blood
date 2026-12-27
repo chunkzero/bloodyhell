@@ -1,0 +1,181 @@
+/// Who gets in and what goes over the wire: logins the game decides later, channels for mods, single packets
+/// changed or stopped, and what a turn costs. `gate.main JAVA_PORT BEDROCK_PORT [MODE ARGS]`:
+///
+///     offline | online SESSIONS ISSUER | velocity SECRET | bungee TOKEN | haproxy
+namespace gate
+
+pub struct Game {
+    spawn: bloodyhell.WorldId
+    /// Logins that wait, with the turns they have left or the question their client has yet to answer.
+    late: Map<bloodyhell.EntityId, u32> = Map.new()
+    asked: Map<bloodyhell.EntityId, i32> = Map.new()
+    /// Players whose packets we look at.
+    tapped: Vec<bloodyhell.EntityId> = []
+    log: Vec<str> = []
+}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Login { login } => return g.knocked(mut s, login),
+        .Tick => for id in g.late.keys() {
+            let left = g.late.get_cloned(id) ?? 0
+            if left > 0 { g.late.insert(id, left - 1) } else {
+                let _ = g.late.remove(id)
+                s.admit(id)
+            }
+        },
+        .Join { player } => s.spawn(player, g.spawn, mc.Pos.new(0.5, 1.0, 0.5)),
+        .NeedChunk { world, at } => {
+            let c = bloodyhell.Chunk.blank()
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+            s.set_chunk(world, at, c)
+        }
+        .Message { player, channel, data } => s.message([player], channel, data),
+        .Command { player, line } => {
+            match line {
+                "again" => if java.player(s, player) is .Some(p) { java.reconfigure(mut s, p) },
+                "tap" => g.tapped.push(player),
+                "kickme" => s.kick(player, mc.Text.of("As you wish")),
+                _ => return .Allow,
+            }
+            return .Deny
+        }
+        _ => (),
+    }
+    .Allow
+}
+
+fn Game.knocked(mut g: Game, mut s: bloodyhell.Server, login: bloodyhell.EntityId) -> bloodyhell.Reply {
+    let .Some(l) = s.logins.get_view(login) else { return .Deny }
+    g.log.push("login ${l.name} ${l.uuid.text()} verified=${l.verified} from=${if l.address is .Some(a) { a.text() } else { "?" }} skin=${!l.skin.textures.is_empty()}")
+    match l.name.clone() {
+        "Eve" => s.turn_away(login, mc.Text.of("Not you, Eve")),
+        "Slow" => {
+            s.delay(login)
+            g.late.insert(login, 20)
+        }
+        "Modded" => {
+            s.delay(login)
+            g.asked.insert(login, java.ask(mut s, login, "gate:version", [1, 2, 3]))
+        }
+        "Nick" => { let _ = s.logins.modify(login) { l =>
+            l.name = "Renamed"
+            l.uuid = mc.name_uuid("Renamed")
+            l.skin = bloodyhell.Skin { textures: "bm8gc2tpbg==" }
+        } }
+        _ => (),
+    }
+    .Allow
+}
+
+impl java.Tap for Game {
+    fn watches(g: Game, to: java.Player) -> bool { g.tapped.contains(to.id()) }
+
+    fn incoming(mut g: Game, mut s: bloodyhell.Server, from: java.Player, mut p: java.wire.client.Any) -> bloodyhell.Reply {
+        if g.tapped.contains(from.id()) && p is .Chat(c) {
+            if c.message == "stop" { return .Deny }
+            p = .Chat(java.wire.client.Chat { message: c.message.replace("cat", "dog"), time: c.time })
+        }
+        .Allow
+    }
+
+    fn outgoing(mut g: Game, s: bloodyhell.Server, to: java.Player, mut p: java.wire.server.Any) -> bloodyhell.Reply {
+        let .SystemChat(c) = p else { return .Allow }
+        let text = c.text.to_plain()
+        if text.contains("hidden") { return .Deny }
+        p = .SystemChat(java.wire.server.SystemChat { text: mc.Text.of("[tapped] $text") })
+        .Allow
+    }
+
+    fn answered(mut g: Game, mut s: bloodyhell.Server, login: bloodyhell.EntityId, question: i32, data: Option<Vec<u8>>) {
+        if g.asked.get_cloned(login) != .Some(question) { return }
+        let _ = g.asked.remove(login)
+        if data is .Some(d) && d == [3u8, 2, 1] { s.admit(login) } else { s.turn_away(login, mc.Text.of("You need the gate mod")) }
+    }
+}
+
+impl bedrock.Tap for Game {
+    fn watches(g: Game, to: bedrock.Player) -> bool { g.tapped.contains(to.id()) }
+
+    fn incoming(mut g: Game, mut s: bloodyhell.Server, from: bedrock.Player, mut p: bedrock.wire.packet.Any) -> bloodyhell.Reply {
+        if g.tapped.contains(from.id()) && p is .Text(t) && t.body is .Authored { kind, source, message } {
+            if message == "stop" { return .Deny }
+            p = .Text(bedrock.wire.packet.Text { body: .Authored { kind, source: source.clone(), message: message.replace("cat", "dog") } })
+        }
+        .Allow
+    }
+
+    fn outgoing(mut g: Game, s: bloodyhell.Server, to: bedrock.Player, mut p: bedrock.wire.packet.Any) -> bloodyhell.Reply {
+        if p is .Text(t) && t.body is .Message { message, .. } {
+            if message.contains("hidden") { return .Deny }
+            p = .Text(bedrock.wire.packet.Text { body: .Message { message: "[tapped] $message" } })
+        }
+        .Allow
+    }
+}
+
+struct App { server: bloodyhell.Server, game: Game, java: java.Front, bedrock: bedrock.Front, java_web: web.Web = web.Web {}, bedrock_web: web.Web = web.Web {}, sum: Sum = Sum {} }
+
+/// Turns since the last report, added up in nanoseconds.
+struct Sum { turns: u64 = 0, receive: u64 = 0, tick: u64 = 0, flush: u64 = 0, slowest: u64 = 0, sent: u64 = 0 }
+
+fn App.turn(mut a: App) needs { std.sys.Host, std.sys.Threads } {
+    for (id, body) in a.java_web.turn(a.java.take_asks()) { a.java.answer(id, body) }
+    for (id, body) in a.bedrock_web.turn(a.bedrock.take_asks()) { a.bedrock.answer(id, body) }
+    a.java.receive(mut a.server, mut a.game)
+    a.bedrock.receive(mut a.server, mut a.game)
+    a.server.tick(mut a.game)
+    a.java.flush(a.server, mut a.game)
+    a.bedrock.flush(a.server, mut a.game)
+    a.server.clear()
+    for line in std.mem.take(mut a.game.log) { std.sys.Stdio.eprintln(line) }
+    a.measure()
+    a.bedrock.rest(a.server.rest())
+}
+
+/// Says every five seconds what a turn costs.
+fn App.measure(mut a: App) needs { std.sys.Stdio } {
+    let (j, b) = (a.java.timing, a.bedrock.timing)
+    let (receive, flush) = (j.receive + b.receive, j.flush + b.flush)
+    a.sum.turns += 1
+    a.sum.receive += receive
+    a.sum.tick += a.server.tick_time
+    a.sum.flush += flush
+    a.sum.sent += j.bytes_out + b.bytes_out
+    a.sum.slowest = std.num.max(a.sum.slowest, receive + a.server.tick_time + flush)
+    if a.sum.turns < 100 { return }
+    std.sys.Stdio.eprintln("turns players=${a.server.players.len()} receive=${a.sum.receive / 100_000} tick=${a.sum.tick / 100_000} flush=${a.sum.flush / 100_000} slowest=${a.sum.slowest / 1000} us, ${a.sum.sent / 5} bytes/s")
+    a.sum = Sum {}
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let args = std.os.args()
+        while args.len() < 5 { args.push("") }
+        let mode = args[2].clone()
+        let j = java.Options { at: std.sys.SocketAddr.localhost(std.num.parse_u16(args[0]) ?? 0), max_players: 5000, proxy_protocol: mode == "haproxy" }
+        // A server for others makes a random key once and keeps it.
+        let b = bedrock.Options { at: std.sys.SocketAddr.localhost(std.num.parse_u16(args[1]) ?? 0), identity: [1; 48], max_players: 5000 }
+        b.limits.per_address = 1000
+        match mode {
+            "online" => {
+                j.login = .Online { sessions: args[3].clone() }
+                b.login = .Online { issuer: args[4].clone() }
+            }
+            "velocity" => j.login = .Velocity { secret: args[3].clone() },
+            "bungee" => j.login = .Bungee { tokens: [args[3].clone()] },
+            // Tight enough to run into: two players from one address, and two seconds to log in.
+            "haproxy" => j.limits = java.Limits { per_address: 2, login: 40 },
+            _ => (),
+        }
+        let server = bloodyhell.Server.new()
+        let spawn = server.add_world(bloodyhell.World {})
+        let app = App { server, game: Game { spawn }, java: java.open(j)?, bedrock: bedrock.open(b)? }
+        std.sys.Stdio.eprintln("open")
+        while true { app.turn() }
+    }
+}

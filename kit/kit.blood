@@ -1,0 +1,156 @@
+/// Plays a game in `blood test`, without sockets or waiting:
+///
+///     let k = bloodyhell.kit.start(server, game)
+///     let a = k.join("Alice")?
+///     k.server.chat(mut k.game, a, "hi")
+///     k.turn()
+///     assert k.got(a).any { u => u is .Say { .. } }
+namespace bloodyhell.kit
+
+pub struct Kit<G> {
+    pub server: bloodyhell.Server
+    pub game: Watched<G>
+    got: Map<bloodyhell.EntityId, Vec<bloodyhell.Update>> = Map.new()
+}
+
+/// Your game, and everything that happened to it.
+pub struct Watched<G> { pub game: G, pub events: Vec<bloodyhell.Event> = [] }
+
+impl<G: bloodyhell.Game> bloodyhell.Game for Watched<G> {
+    fn on(mut w: Watched<G>, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        if !(e is .Tick) { w.events.push(e.clone()) }
+        w.game.on(mut s, e)
+    }
+}
+
+pub fn start<G: bloodyhell.Game>(move server: bloodyhell.Server, move game: G) -> Kit<G> { Kit { server, game: Watched { game } } }
+
+/// Someone logs in, as through a front end. If the game lets them wait, so does this, for up to 600 turns.
+pub fn Kit.join<G: bloodyhell.Game>(mut k: Kit<G>, name: str, edition: bloodyhell.Edition = .Java) -> bloodyhell.EntityId fails { bloodyhell.Refused } {
+    let id = k.server.log_in(mut k.game, bloodyhell.Login { edition, name: name.clone(), uuid: mc.name_uuid(name) })
+    for _ in 0..600u32 {
+        let .Some(l) = k.server.logins.get_view(id) else { break }
+        match l.answer {
+            .Waiting => k.turn(),
+            .Allowed => {
+                k.server.enter(mut k.game, id)?
+                return id
+            }
+            .Refused { why } => {
+                let why = why.clone()
+                let _ = k.server.logins.remove(id)
+                fail bloodyhell.Refused { why }
+            }
+        }
+    }
+    fail bloodyhell.Refused { why: mc.Text.of("The game never answered") }
+}
+
+pub fn Kit.turn<G: bloodyhell.Game>(mut k: Kit<G>, times: u32 = 1) {
+    for _ in 0..times {
+        k.server.tick(mut k.game)
+        k.deliver()
+    }
+}
+
+/// What a player was sent since the last time you asked. Chunks come over several turns.
+pub fn Kit.got<G: bloodyhell.Game>(mut k: Kit<G>, id: bloodyhell.EntityId) -> Vec<bloodyhell.Update> {
+    k.deliver()
+    k.got.remove(id) ?? []
+}
+
+/// Takes the place of the front ends' `flush`.
+priv fn Kit.deliver<G: bloodyhell.Game>(mut k: Kit<G>) {
+    for p in k.server.players.values_view() {
+        let mine = k.got.remove(p.id) ?? []
+        for i in p.mail { mine.push(k.server.updates[i].clone()) }
+        k.got.insert(p.id, mine)
+    }
+    k.server.clear()
+}
+
+/// Lets nobody called Eve in, asks for time when Bob comes, and calls Carol something else.
+struct Door { world: bloodyhell.WorldId, bob: Option<bloodyhell.EntityId> = .None, waited: u32 = 0 }
+
+impl bloodyhell.Game for Door {
+    fn on(mut g: Door, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Login { login } => {
+                let .Some(l) = s.logins.get_view(login) else { return .Deny }
+                match l.name.clone() {
+                    "Eve" => s.turn_away(login, mc.Text.of("Not you")),
+                    "Bob" => {
+                        s.delay(login)
+                        g.bob = .Some(login)
+                    }
+                    "Carol" => { let _ = s.logins.modify(login) { l => l.name = "Caroline" } }
+                    _ => (),
+                }
+            }
+            .Tick => if g.bob is .Some(id) {
+                g.waited += 1
+                if g.waited == 3 { s.admit(id) }
+            },
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5)),
+            .NeedChunk { world, at } => s.set_chunk(world, at, bloodyhell.Chunk.blank()),
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+priv fn door() -> Kit<Door> {
+    let s = bloodyhell.Server.new()
+    let world = s.add_world(bloodyhell.World {})
+    start(s, Door { world })
+}
+
+test "a game lets people in now, later, under another name, or not at all" {
+    let k = door()
+    let a = k.join("Alice")?
+    assert (try k.join("Eve")) is .Err(r) && r.why.to_plain() == "Not you"
+    let b = k.join("Bob", .Bedrock)?
+    assert k.game.game.waited == 3
+    let c = k.join("Carol")?
+    assert k.server.players.get(c)?.name == "Caroline" && k.server.players.get(b)?.edition is .Bedrock
+    assert k.game.events.count { e => e is .Login { .. } } == 4 && k.game.events.count { e => e is .Join { .. } } == 3
+    assert k.server.logins.is_empty()
+    k.server.chat(mut k.game, a, "hi")
+    k.turn()
+    assert k.got(b).any { u => u is .Say { text } && text.to_plain() == "<Alice> hi" }
+    assert k.got(b).is_empty()
+}
+
+test "a second login is refused, unless the account is proven" {
+    let k = door()
+    let a = k.join("Alice")?
+    assert (try k.join("Alice")).is_err()
+    let l = bloodyhell.Login { edition: .Java, name: "Alice", uuid: mc.name_uuid("Alice"), verified: true }
+    let id = k.server.log_in(mut k.game, l)
+    k.server.enter(mut k.game, id)?
+    assert !k.server.players.contains(a) && k.server.players.contains(id) && k.server.parted.contains(a)
+    // The same name on another account doesn't throw anyone out.
+    let other = k.server.log_in(mut k.game, bloodyhell.Login { edition: .Bedrock, name: "Alice", uuid: mc.name_uuid("x"), verified: true })
+    assert (try k.server.enter(mut k.game, other)).is_err() && k.server.players.contains(id)
+}
+
+test "a player whose client is away sees everything again when it is back" {
+    let k = door()
+    let a = k.join("Alice")?
+    let b = k.join("Dave")?
+    let bar = k.server.add_bar(bloodyhell.BossBar { title: mc.Text.of("Lap 1") })
+    k.server.show_bar(bar, [a])
+    k.turn(40)
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.suspend(a)
+    k.server.chat(mut k.game, b, "hi")
+    k.turn(2)
+    assert k.got(a).is_empty() && k.got(b).any { u => u is .Say { .. } }
+    k.server.resume(a)
+    k.turn(40)
+    let seen = k.got(a)
+    assert seen[0] is .Enter { .. } && seen.count { u => u is .ListAdd { .. } } == 2 && seen.count { u => u is .Show { .. } } == 1
+    assert seen.count { u => u is .Chunk { .. } } == 17 * 17
+    assert seen.count { u => u is .Display(.Bar { part: .Show(_), .. }) } == 1
+    assert !k.got(b).any { u => u is .Hide { .. } | .Show { .. } | .ListAdd { .. } }
+}

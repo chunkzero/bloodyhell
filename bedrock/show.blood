@@ -2,7 +2,7 @@
 namespace bedrock
 
 /// An update looks the same to every Bedrock player, so it is encoded once a turn.
-struct Cache { packets: Map<u32, Vec<Vec<u8>>> = Map.new() }
+struct Cache { packets: Vec<Option<Vec<Vec<u8>>>> }
 
 /// Turns between two looks at how long messages take.
 const ASK: u32 = 200
@@ -10,17 +10,19 @@ const ASK: u32 = 200
 /// Queues a player's updates of this turn.
 fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, mut g: G) {
     let .Some(id) = l.player else { return }
+    if s.parted.get_cloned(id) is .Some(why) { return l.refuse(why) }
     let .Some(p) = s.players.get_view(id) else { return }
     let mail = p.mail.clone()
     let watched = g.watches(Player { id })
     for i in mail {
         own(mut l, s, id, s.updates[i])
-        if !cache.packets.contains(i) {
+        if cache.packets[i] is .None {
             let o: Vec<Vec<u8>> = []
             encode(mut o, skins, mut chunks, s, s.updates[i])
-            cache.packets.insert(i, o)
+            cache.packets[i] = .Some(o)
         }
-        for bytes in cache.packets.get_cloned(i) ?? [] {
+        let .Some(packets) = cache.packets[i] else { continue }
+        for bytes in packets {
             if !watched {
                 l.push(bytes.clone())
                 continue
@@ -30,7 +32,6 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
         }
         l.tag(s, id, s.updates[i])
     }
-    l.age += 1
     if l.age % ASK == 0 {
         l.pinged = std.perf.now_ns()
         l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: l.age.to_i64(), needs_response: true })
@@ -233,6 +234,7 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
+        .Message { channel, data } => add(mut o, bedrock.wire.packet.ScriptMessage { id: channel.clone(), data: data.clone() }),
         .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. }
             | .Item { .. } | .Status { .. } | .Correct { .. } | .Experience | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
     }

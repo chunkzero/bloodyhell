@@ -189,7 +189,7 @@ pub fn main() fails { std.sys.IoError } {
             java.flush(s, mut g)
             bedrock.flush(s, mut g)
             s.clear()
-            std.sys.Clock.sleep(s.rest())
+            bedrock.rest(s.rest())
         }
     }
 }

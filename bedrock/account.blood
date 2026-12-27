@@ -1,0 +1,74 @@
+/// Microsoft's word on who a player is: tokens signed by its authorization service.
+namespace bedrock
+
+pub enum LoginMode {
+    /// Everyone is who they say. For tests and closed networks.
+    Offline
+    /// The service at this address vouches for every player: `MICROSOFT`. The game has to run a `web.Web` with
+    /// this front end's `take_asks` each turn, or nobody gets in.
+    Online { issuer: str }
+}
+
+pub const MICROSOFT: str = "https://authorization.franchise.minecraft-services.net/"
+
+const AUDIENCE: str = "api://auth-minecraft-services/multiplayer"
+
+/// How long keys are good for and how soon we ask again for one we don't know, in turns.
+const KEYS_HOLD: u64 = 36000
+const KEYS_REST: u64 = 200
+
+struct Accounts {
+    keys: Vec<bedrock.net.Issuer> = []
+    /// When to ask again if someone needs a key we don't have, and when in any case.
+    retry_at: u64 = 0
+    stale_at: u64 = 0
+}
+
+fn Accounts.has(a: Accounts, id: str) -> bool { a.keys.any { k => k.id == id } }
+
+fn Accounts.refresh(mut a: Accounts, issuer: str, wanted: bool, now: u64, mut asks: Vec<(u64, str)>) {
+    if !wanted && now < a.stale_at || now < a.retry_at { return }
+    a.retry_at = now + KEYS_REST
+    a.stale_at = now + KEYS_HOLD
+    asks.push((1, "${bare(issuer)}/.well-known/openid-configuration"))
+}
+
+/// The service first says where its keys are.
+fn Accounts.answer(mut a: Accounts, id: u64, body: Option<Vec<u8>>, mut asks: Vec<(u64, str)>) {
+    let .Some(body) = body else { return }
+    let .Some(v) = json(body) else { return }
+    if id == 1 { asks.push((2, text(v, "jwks_uri"))) }
+    let .Some(list) = v.get_view("keys") else { return }
+    let keys: Vec<bedrock.net.Issuer> = []
+    let i: u64 = 0
+    while list.at_view(i) is .Some(k) {
+        i += 1
+        if text(k, "kty") == "RSA" { keys.push(bedrock.net.Issuer { id: text(k, "kid"), n: number_bytes(text(k, "n")), e: number_bytes(text(k, "e")) }) }
+    }
+    if !keys.is_empty() { a.keys = keys }
+}
+
+/// An address without the slash at its end.
+priv fn bare(url: str) -> str { if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url.clone() } }
+
+priv fn number_bytes(s: str) -> Vec<u8> { (try std.enc.base64_decode_vec(s, .UrlNoPad)).ok() ?? [] }
+
+/// Whether the service made this token for whoever holds `key`, and they signed `data`.
+fn Accounts.vouch(a: Accounts, issuer: str, token: str, data: str, key: [u8], unix: i64) -> bool {
+    let .Some(raw) = bedrock.net.read_rs256(token, a.keys) else { return false }
+    let .Some(c) = json(raw) else { return false }
+    let until = if c.get_view("exp") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+    let since = if c.get_view("nbf") is .Some(x) { x.as_i64() ?? unix } else { unix }
+    let meant = match c.get_view("aud") {
+        .Some(x) if x.is_array() => {
+            let found = false
+            for i in 0..x.len() { if x.at_view(i) is .Some(y) && y.as_str() == .Some(AUDIENCE) { found = true } }
+            found
+        }
+        _ => text(c, "aud") == AUDIENCE,
+    }
+    // Clocks differ a little.
+    bare(text(c, "iss")) == bare(issuer) && meant && unix < until + 60 && unix + 60 >= since
+        && !text(c, "xid").is_empty() && !key.is_empty() && bedrock.net.token_key(raw) == .Some(std.slice.to_vec(key))
+        && bedrock.net.read_es384(data, key).is_some()
+}

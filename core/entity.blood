@@ -255,15 +255,16 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
         let (from, to) = (seen.at.block().chunk(), now.at.block().chunk())
         let before = s.viewers(id)
         let _ = s.entities.modify(id) { x => x.seen = now }
-        if from != to {
-            s.file(id, world, from, false)
-            s.file(id, world, to, true)
+        let shown = Update.Move { entity: id, from: seen, to: now, on_ground }
+        if from == to {
+            s.post(before, shown)
+            continue
         }
+        s.file(id, world, from, false)
+        s.file(id, world, to, true)
         let after = s.viewers(id)
-        s.post(before.filter { v => after.contains(v) }, .Move { entity: id, from: seen, to: now, on_ground })
-        if from != to {
-            s.post(before.filter { v => !after.contains(v) }, .Hide { entity: id })
-            s.appear(after.filter { v => !before.contains(v) }, id)
-        }
+        s.post(before.filter { v => after.contains(v) }, shown)
+        s.post(before.filter { v => !after.contains(v) }, .Hide { entity: id })
+        s.appear(after.filter { v => !before.contains(v) }, id)
     }
 }

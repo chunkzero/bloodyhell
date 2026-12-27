@@ -14,7 +14,7 @@ import net.minecraft.commands.arguments.ArgumentSignatures;
 import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.commands.suggestions.SuggestionContext;
 import net.minecraft.core.*;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.*;
 import net.minecraft.network.chat.*;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.*;
@@ -62,6 +62,8 @@ final class Bot extends Link {
             ClientboundServerLinksPacket.class, ClientboundCustomReportDetailsPacket.class, ClientboundCodeOfConductPacket.class);
 
     private final String name;
+    /** What a mod, a proxy or an account would add; see README.md. */
+    private final Map<String, String> options;
     private final CountDownLatch spawned = new CountDownLatch(1);
     private boolean quitting;
 
@@ -97,12 +99,19 @@ final class Bot extends Link {
     private boolean skyLight;
     private Component heard;
 
-    Bot(String host, int port, String name) {
+    Bot(String host, int port, String name, Map<String, String> options) {
         super(host, port);
         this.name = name;
+        this.options = options;
+    }
+
+    @Override protected ServerConnectionDetails details() {
+        String token = options.get("bungee");
+        return token == null ? super.details() : new ServerConnectionDetails(Accounts.bungee(host, name, token), port, QueryProperties.EMPTY);
     }
 
     @Override protected void opened() {
+        if (options.containsKey("haproxy")) channel.pipeline().firstContext().writeAndFlush(Accounts.proxyHeader(options.get("haproxy")));
         initiateServerboundPlayConnection(details(), listener(ClientLoginPacketListener.class));
         send(new ServerboundHelloPacket(name, UUIDUtil.createOfflinePlayerUUID(name)));
         channel.eventLoop().scheduleAtFixedRate(() -> guarded(this::gameTick), 50, 50, TimeUnit.MILLISECONDS);
@@ -130,7 +139,16 @@ final class Bot extends Link {
             case ClientboundKeyPacket p -> exchangeKeys(p);
             case ClientboundSetupCompressionPacket p -> compressionThreshold = p.compressionThreshold();
             case ClientboundApplyOptionsPacket p -> applyOptions(p.options(), ServerboundOptionsAppliedPacket.INSTANCE);
-            case ClientboundCustomQueryPacket p -> send(new ServerboundCustomQueryAnswerPacket(p.transactionId(), null));
+            case ClientboundCustomQueryPacket p -> {
+                String channel = p.payload().id().toString();
+                byte[] answer = channel.equals("velocity:player_info") && options.containsKey("velocity") ? Accounts.velocity(name, options.get("velocity"))
+                        : options.containsKey(channel) ? HexFormat.of().parseHex(options.get(channel)) : null;
+                send(new ServerboundCustomQueryAnswerPacket(p.transactionId(), answer == null ? null : out -> out.writeBytes(answer)));
+            }
+            case ClientboundCustomPayloadPacket(BrandPayload p) -> {
+                Peer.emit("brand", "text", p.brand());
+                return;
+            }
             case ClientboundLoginDisconnectPacket p -> disconnect(p.reason());
             case ClientboundLoginFinishedPacket p -> {
                 setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, listener(ClientConfigurationPacketListener.class));
@@ -191,8 +209,9 @@ final class Bot extends Link {
 
     private void exchangeKeys(ClientboundKeyPacket p) {
         if (keys != null) throw new IllegalStateException("Second key packet");
-        if (p.shouldAuthenticate()) World.warn("server wants an account check, which the bot leaves out: a real server will refuse it");
+        if (p.shouldAuthenticate() && !options.containsKey("sessions")) World.warn("server wants an account check, which the bot leaves out: a real server will refuse it");
         keys = SessionKeyExchange.createClientSide(name, Peer.PROTOCOL, p.salt(), p.shouldAuthenticate()).createSessionKeys(new PublicPeerInfo(p.serverKey(), p.serverId()));
+        if (p.shouldAuthenticate() && options.containsKey("sessions")) Accounts.join(options.get("sessions"), name, keys.computeKeysAuthenticationDigest());
         byte[] signature = keys.computeIntegrityDigest();
         ivs = new StreamCryptoUtils.IVGenerator(signature).generatePair();
         send(new ServerboundKeyPacket(keys.peerInfo(SessionKeyExchange.DEFAULT_CLIENT_SIDE).publicKey(), signature));
@@ -322,7 +341,7 @@ final class Bot extends Link {
             case ClientboundPlayerInfoUpdatePacket p -> {
                 for (var entry : p.newEntries()) {
                     players.putIfAbsent(entry.profileId(), entry.profile());
-                    Peer.emit("player_listed", "uuid", entry.profileId().toString(), "name", entry.profile().name(), "gameMode", entry.gameMode().getName(), "listed", entry.listed());
+                    Peer.emit("player_listed", "uuid", entry.profileId().toString(), "name", entry.profile().name(), "properties", entry.profile().properties().size(), "gameMode", entry.gameMode().getName(), "listed", entry.listed());
                 }
                 return false;
             }
@@ -588,6 +607,7 @@ final class Bot extends Link {
                     send(new ServerboundChatPacket(rest, Instant.now(), ThreadLocalRandom.current().nextLong(), Optional.empty(), seen.update()));
                 }
                 case "command" -> sendCommand(rest);
+                case "brand" -> send(new ServerboundCustomPayloadPacket(new BrandPayload(rest)));
                 case "suggest" -> send(new ServerboundCommandSuggestionPacket(++sequence, "/" + rest));
                 case "check" -> Peer.emit("checked", "line", rest, "result", commands.verifyCommand(rest, suggestionContext(), suggestionContext()).name(),
                         "why", commands.parse(rest, suggestionContext()).parseResults().getExceptions().values().stream().map(Peer::causes).toList());

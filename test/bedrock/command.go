@@ -51,6 +51,9 @@ func (b *bot) command(verb, rest string) error {
 			CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()},
 			Version:       "latest",
 		})
+	case "message":
+		channel, data, _ := strings.Cut(rest, " ")
+		b.send(&packet.ScriptMessage{Identifier: channel, Data: []byte(data)})
 	case "break":
 		n, err := numbers(rest, 3, 4)
 		if err != nil {

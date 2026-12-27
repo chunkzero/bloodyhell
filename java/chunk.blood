@@ -7,14 +7,14 @@ struct Chunks { kept: Map<(bloodyhell.WorldId, mc.ChunkPos), (u64, Vec<u8>)> = M
 const MAX_KEPT: u64 = 1024
 
 /// The framed packet of a chunk. Nothing if it isn't loaded.
-fn Chunks.get(mut k: Chunks, s: bloodyhell.Server, world: bloodyhell.WorldId, at: mc.ChunkPos, mut o: std.bytes.Bytes) {
+fn Chunks.get(mut k: Chunks, s: bloodyhell.Server, world: bloodyhell.WorldId, at: mc.ChunkPos, packs: Option<u32>, mut o: std.bytes.Bytes) {
     let source = s.source(world)
     let .Some(c) = s.chunk(source, at) else { return }
     if k.kept.get_view((source, at)) is .Some(e) && e.0 == c.version() { return o.push_bytes(e.1) }
     let raw = std.bytes.Bytes.new()
     chunk_packet(s, source, at, c).encode(mut raw)
     let framed = std.bytes.Bytes.new()
-    put_frame(mut framed, raw, true)
+    put_frame(mut framed, raw, packs)
     o.push_bytes(framed)
     if k.kept.len() >= MAX_KEPT { k.kept.clear() }
     k.kept.insert((source, at), (c.version(), framed.into_vec()))

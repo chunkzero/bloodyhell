@@ -34,18 +34,29 @@ public final class Peer {
         Bootstrap.bootStrap();
         if (SharedConstants.getCurrentVersion().protocolVersion() != PROTOCOL) throw new IllegalStateException("Expected the 26.4.1 server classes");
         String mode = args.length == 0 ? "" : args[0];
-        int code = switch (mode + args.length) {
+        int code = switch (args.length > 3 ? mode : mode + args.length) {
             case "decode1" -> decode();
-            case "bot3" -> new Bot(host(args[1]), port(args[1]), args[2]).run();
+            case "bot3", "bot" -> new Bot(host(args[1]), port(args[1]), args[2], options(args)).run();
             case "status2" -> new StatusLink(host(args[1]), port(args[1]), true).run();
+            case "legacy2" -> Raw.legacy(host(args[1]), port(args[1]));
+            case "sessions2" -> Accounts.serve(port(args[1]));
+            case "load" -> Raw.load(host(args[1]), port(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+            case "fuzz" -> Raw.fuzz(host(args[1]), port(args[1]), Integer.parseInt(args[2]), Long.parseLong(args[3]));
             default -> {
-                System.err.println("usage: run.sh decode | bot <host:port> <name> | status <host:port>");
+                System.err.println("usage: run.sh decode | bot <host:port> <name> [option=value ...] | status <host:port> | legacy <host:port>"
+                        + " | sessions <host:port> | load <host:port> <players> <seconds> | fuzz <host:port> <seconds> <seed>");
                 yield 2;
             }
         };
         OUT.flush();
         // Skips the shutdown hooks of vanilla's thread pools; nothing here needs them.
         Runtime.getRuntime().halt(code);
+    }
+
+    private static Map<String, String> options(String[] args) {
+        Map<String, String> options = new HashMap<>();
+        for (String arg : Arrays.copyOfRange(args, 3, args.length)) options.put(arg.substring(0, arg.indexOf('=')), arg.substring(arg.indexOf('=') + 1));
+        return options;
     }
 
     private static String host(String address) {
@@ -139,7 +150,7 @@ public final class Peer {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static byte[] write(ProtocolInfo<?> protocol, Packet<?> packet) {
+    static byte[] write(ProtocolInfo<?> protocol, Packet<?> packet) {
         ByteBuf out = Unpooled.buffer();
         ((ProtocolInfo) protocol).codec().encode(out, packet);
         return ByteBufUtil.getBytes(out);

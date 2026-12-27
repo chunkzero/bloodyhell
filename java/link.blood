@@ -1,9 +1,6 @@
 /// Bytes to packets and back for one connection: lengths and compression.
 namespace java
 
-/// Packets at least this long are compressed.
-const THRESHOLD: u64 = 256
-
 /// The longest packet a client may send, before and after decompression.
 const LONGEST: u64 = 2_097_151
 
@@ -35,11 +32,10 @@ priv fn unpack(body: [u8]) -> Option<Vec<u8>> {
     if plain.len() == size.to_u64() { .Some(plain) } else { .None }
 }
 
-/// Appends one packet as it goes over the wire.
-fn put_frame(mut o: std.bytes.Bytes, packet: [u8], compressed: bool) {
-    if !compressed {
-        mc.put_bytes(mut o, packet)
-    } else if packet.len() < THRESHOLD {
+/// Appends one packet as it goes over the wire. `from` is the length to compress from, if any.
+fn put_frame(mut o: std.bytes.Bytes, packet: [u8], from: Option<u32>) {
+    let .Some(from) = from else { return mc.put_bytes(mut o, packet) }
+    if packet.len() < from.to_u64() {
         mc.put_varint(mut o, packet.len().to_i32() + 1)
         o.push_byte(0)
         o.push_bytes(packet)
@@ -55,8 +51,9 @@ test "packets come out of a stream one by one" {
     for compressed in [false, true] {
         let long: Vec<u8> = Vec.filled(5000, 7)
         let wire = std.bytes.Bytes.new()
-        put_frame(mut wire, [1u8, 2, 3], compressed)
-        put_frame(mut wire, long, compressed)
+        let from: Option<u32> = if compressed { .Some(256) } else { .None }
+        put_frame(mut wire, [1u8, 2, 3], from)
+        put_frame(mut wire, long, from)
         let input = std.bytes.Bytes.new()
         let got: Vec<u64> = []
         let at: u64 = 0

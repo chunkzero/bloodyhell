@@ -206,7 +206,7 @@ fn App.turn(mut a: App) needs { std.sys.Net, std.sys.Clock } {
     a.java.flush(a.server, mut a.game)
     a.bedrock.flush(a.server, mut a.game)
     a.server.clear()
-    std.sys.Clock.sleep(a.server.rest())
+    a.bedrock.rest(a.server.rest())
 }
 
 pub fn main() fails { std.sys.IoError } {

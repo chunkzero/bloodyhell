@@ -1,11 +1,12 @@
 Workspace {
     members: [
-        "mc", "data", "core", "save", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "dev",
+        "mc", "data", "core", "save", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "web", "kit", "dev",
         "examples/room",
         "examples/arena",
         "examples/shop",
         "examples/mobs",
         "examples/commands",
+        "examples/gate",
         "examples/terrain",
         "examples/show",
         "examples/extras",
@@ -14,4 +15,8 @@ Workspace {
         "test/save",
     ]
     toolchain: "0.0.25"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }

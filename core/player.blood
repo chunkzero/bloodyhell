@@ -42,6 +42,7 @@ pub struct Player {
     pub skin: Skin = Skin {}
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
+    pub suspended: bool = false
     /// The words in commands' `needs` they may use.
     allowed: Vec<str> = []
     /// Whether they were sent the commands they have now.
@@ -127,18 +128,22 @@ pub fn Server.set_pace(mut s: Server, id: EntityId, chunks: f32) {
 
 pub struct Refused { pub why: mc.Text }
 
-/// Front ends call this when someone has logged in.
+/// Lets someone in without `Event.Login`.
 pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> EntityId fails { Refused } {
-    for p in s.players.values_view() { if p.uuid == uuid || p.name == name { fail Refused { why: mc.Text.of("You are already playing here") } } }
-    let id = EntityId { raw: s.next }
-    s.next += 1
-    s.players.insert(id, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })
+    if s.find(name, uuid).is_some() { fail Refused { why: mc.Text.of("You are already playing here") } }
+    let id = s.next_id()
+    s.add_player(mut g, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })?
+    id
+}
+
+fn Server.add_player<G: Game>(mut s: Server, mut g: G, move p: Player) fails { Refused } {
+    let id = p.id
+    s.players.insert(id, p)
     if g.on(mut s, .Join { player: id }) is .Deny || !s.entities.contains(id) {
         let why = if s.players.get_view(id) is .Some(p) { p.refused.clone() } else { mc.Text {} }
         s.leave(mut g, id)
         fail Refused { why }
     }
-    id
 }
 
 /// Front ends call this when a connection is gone.
@@ -203,7 +208,12 @@ pub fn Server.say(mut s: Server, to: [EntityId], text: mc.Text) { s.post(to, .Sa
 
 /// The player is told why, and the front end then ends the connection.
 pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) {
-    let _ = s.players.modify(id) { p => p.refused = why.clone() }
+    let away = false
+    let _ = s.players.modify(id) { p =>
+        p.refused = why.clone()
+        away = p.suspended
+    }
+    if away { s.parted.insert(id, why.clone()) }
     s.post([id], .Kick { why: why.clone() })
 }
 

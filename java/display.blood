@@ -86,13 +86,8 @@ fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Displ
 const NEW: java.wire.PlayerParts = java.wire.PlayerParts { added: true, game_mode: true, listed: true, latency: true, display_name: true, list_order: true }
 
 fn put_info(mut o: std.bytes.Bytes, parts: java.wire.PlayerParts, id: std.Uuid, name: str, m: bloodyhell.GameMode, skin: bloodyhell.Skin, l: bloodyhell.Listing) {
-    let properties: Vec<java.wire.Property> = []
-    if !skin.textures.is_empty() {
-        let signature: Option<str> = if skin.signature.is_empty() { .None } else { .Some(skin.signature.clone()) }
-        properties.push(java.wire.Property { name: "textures", value: skin.textures.clone(), signature })
-    }
     put(mut o, java.wire.server.PlayerInfoUpdate { info: java.wire.PlayerInfo { parts, players: [java.wire.Player {
-        id, name: name.clone(), properties, game_mode: mode(m), listed: l.shown, latency: l.latency.to_i32(), display_name: l.name.clone(), list_order: l.order,
+        id, name: name.clone(), properties: textures(skin), game_mode: mode(m), listed: l.shown, latency: l.latency.to_i32(), display_name: l.name.clone(), list_order: l.order,
     }] } })
 }
 
