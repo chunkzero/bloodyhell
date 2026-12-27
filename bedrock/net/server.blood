@@ -49,22 +49,25 @@ priv fn clock() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 pub fn Server.port(s: Server) -> u16 { s.host.options.port }
 
-/// Takes in everything that arrived. `s.host.events` has what came of it.
-pub fn Server.receive(mut s: Server) needs { std.sys.Net, std.sys.Clock } {
+/// Takes in everything that arrived. `s.host.events` has what came of it. True if there were datagrams, so more may follow.
+pub fn Server.receive(mut s: Server) -> bool needs { std.sys.Net, std.sys.Clock } {
     let now = clock()
     s.accept(now)
     s.serve(now)
     let udp = std.os.from_raw(s.udp)
     let datagram = std.bytes.Bytes.with_capacity(2048)
     let from = std.perf.now_ns()
+    let some = false
     // Bounded, so that a flood can't keep the caller from its other work.
     while std.perf.now_ns() - from < RECEIVE_SHARE {
         datagram.clear()
         let info = std.sys.Net.recv_from(udp, mut datagram, 2048) catch { e => if e.kind == .WouldBlock { break } else { continue } }
+        some = true
         s.host.receive(info.addr, datagram, now)
     }
     s.udp = std.os.into_raw(move udp)
     s.write()
+    some
 }
 
 /// Sends what is due. Call it after sending messages, and at least every 50 ms.

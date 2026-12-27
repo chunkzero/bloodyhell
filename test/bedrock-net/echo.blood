@@ -22,7 +22,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Net, std.sys.Clock, std.sys.Random,
     let ready: Vec<std.sys.PollEvent> = []
     while true {
         let _ = std.sys.Poll.wait(mut poller, mut ready, .Some(10000000))?
-        s.receive()
+        let _ = s.receive()
         let events = std.mem.take(mut s.host.events)
         for e in move events {
             match e {

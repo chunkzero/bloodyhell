@@ -96,7 +96,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
         let _ = f.links.modify(id) { l => asked = std.mem.take(mut l.asked) }
         if f.links.get_view(id) is .Some(l) && l.player is .Some(player) { for key in asked { s.cookie_answered(mut g, player, key, .None) } }
     }
-    f.net.receive()
+    let _ = f.net.receive()
     let events = std.mem.take(mut f.net.host.events)
     for e in move events {
         match move e {
@@ -141,8 +141,7 @@ pub fn Front.rest(mut f: Front, time: std.time.Duration) needs { std.sys.Net, st
     let now = std.perf.now_ns()
     let until = now + std.num.max(time.ns, 0).to_u64()
     while now < until {
-        std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 1_000_000)))
-        f.net.receive()
+        if !f.net.receive() { std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 1_000_000))) }
         now = std.perf.now_ns()
     }
 }
