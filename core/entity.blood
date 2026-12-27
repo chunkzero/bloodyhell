@@ -219,7 +219,7 @@ pub fn Server.set_gear(mut s: Server, id: EntityId, gear: Gear) {
 
 pub fn Server.gear(s: Server, id: EntityId) -> Gear {
     if s.players.get_view(id) is .Some(p) {
-        return Gear { main: p.holding(), off: p.slots[40].clone(), head: p.slots[39].clone(), chest: p.slots[38].clone(), legs: p.slots[37].clone(), feet: p.slots[36].clone() }
+        return Gear { main: p.holding(), off: p.slots[OFF_HAND].clone(), head: p.slots[39].clone(), chest: p.slots[38].clone(), legs: p.slots[37].clone(), feet: p.slots[36].clone() }
     }
     if s.entities.get_view(id) is .Some(e) { e.worn.clone() } else { Gear {} }
 }

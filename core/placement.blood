@@ -119,7 +119,7 @@ priv fn hung(b: mc.Block) -> Option<mc.Block> {
     .None
 }
 
-priv fn radians(degrees: f32) -> f64 { degrees.to_f64() * 0.017453292519943295 }
+fn radians(degrees: f32) -> f64 { degrees.to_f64() * 0.017453292519943295 }
 
 /// The side a player with this yaw looks at.
 priv fn look(yaw: f32) -> mc.Face { [mc.Face.South, .West, .North, .East][(std.f64.floor(yaw.to_f64() / 90.0 + 0.5).to_i64() & 3).to_u64()] }
