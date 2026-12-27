@@ -36,7 +36,7 @@ Each may use only what is listed. The core knows neither edition, and the editio
 
 ## Rules
 
-- A turn is `front.receive`, `server.tick`, `front.flush`, `server.clear`. The core posts an `Update` once and players hold places in the list; a front end encodes each update once for all its players.
+- A turn is `front.receive`, `server.tick`, `front.flush`, `server.clear`. Rest with `bedrock.rest(server.rest())`: a plain sleep loses Bedrock datagrams. The core posts an `Update` once and players hold places in the list; a front end encodes each update once for all its players.
 - Events are matched, not registered: a running game's state has to be plain data (`std.Storable`), or it can't survive a reload.
 - Nothing from a client may trap, because a trap ends the server. Read with the `Option` readers, bound every count, and check indexes.
 - Unsafe code only in `dev/host.blood`. Say so in the report if that ever changes.
