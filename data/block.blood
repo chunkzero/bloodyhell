@@ -1,0 +1,133 @@
+namespace mc
+
+/// One state of a block, numbered the way Java 26.4.1 numbers them. `mc.block` names the default states.
+@derive(Copy, Eq, Hash)
+pub struct Block { pub id: u16 }
+
+pub fn Block.from_id(id: i64) -> Option<Block> {
+    if id >= 0 && id < mc.data.KIND.len().to_i64() { .Some(Block { id: id.to_u16() }) } else { .None }
+}
+
+/// The default state of `oak_stairs` or `minecraft:oak_stairs`.
+pub fn Block.find(name: str) -> Option<Block> {
+    let k = mc.data.find(mc.block.NAMES, mc.block.SORTED, name)?
+    .Some(Block { id: mc.data.KINDS[k].default })
+}
+
+/// What all states of this block have in common.
+pub fn Block.kind(b: Block) -> mc.data.Kind { mc.data.KINDS[mc.data.KIND[b.id]].clone() }
+
+pub fn Block.name(b: Block) -> str { mc.data.KINDS[mc.data.KIND[b.id]].name.clone() }
+
+/// Whether both are states of the same block.
+pub fn Block.same_kind(a: Block, b: Block) -> bool { mc.data.KIND[a.id] == mc.data.KIND[b.id] }
+
+pub fn Block.is_air(b: Block) -> bool { b == mc.block.AIR || b == mc.block.CAVE_AIR || b == mc.block.VOID_AIR }
+
+pub fn Block.is_solid(b: Block) -> bool { mc.data.FLAGS[b.id] & 1 != 0 }
+
+pub fn Block.has_fluid(b: Block) -> bool { mc.data.FLAGS[b.id] & 2 != 0 }
+
+/// Light it gives off, 0 to 15.
+pub fn Block.light(b: Block) -> u8 { mc.data.LIGHT[b.id] >> 4 }
+
+/// Light it takes from what passes through, 0 to 15.
+pub fn Block.opacity(b: Block) -> u8 { mc.data.LIGHT[b.id] & 15 }
+
+/// The value of `facing` or another property, if this block has it.
+pub fn Block.get(b: Block, property: str) -> Option<str> {
+    let kind = b.kind()
+    let at = b.id - kind.first
+    let out: Option<str> = .None
+    kind.each_property { name, values, step =>
+        if name == property { out = .Some(values[at.to_u64() / step % values.len()].clone()) }
+    }
+    out
+}
+
+/// The same block with one property changed; `None` if it has no such property or value.
+pub fn Block.with(b: Block, property: str, value: str) -> Option<Block> {
+    let kind = b.kind()
+    let at = (b.id - kind.first).to_u64()
+    let out: Option<Block> = .None
+    kind.each_property { name, values, step =>
+        if name == property {
+            for i in 0..values.len() {
+                if values[i] == value { out = .Some(Block { id: (b.id.to_u64() + i * step - at / step % values.len() * step).to_u16() }) }
+            }
+        }
+    }
+    out
+}
+
+namespace mc.data
+
+pub struct Kind {
+    pub name: str
+    /// Its states are numbered from here.
+    pub first: u16
+    pub count: u16
+    pub default: u16
+    /// `facing=north,south;lit=true,false`
+    pub props: str
+    /// Below zero when it can't be broken.
+    pub hardness: f32
+    pub resistance: f32
+    pub friction: f32
+    pub needs_tool: bool
+    pub replaceable: bool
+    pub map_color: u8
+}
+
+pub struct Size { pub width: f32, pub height: f32, pub eyes: f32 }
+
+/// Gives each property, its values, and how far apart in ids two neighboring values are.
+pub fn Kind.each_property(k: Kind, f: (str, Vec<str>, u64) -> ()) {
+    if k.props.is_empty() { return }
+    let step = k.count.to_u64()
+    for p in k.props.split(";") {
+        let at = p.find("=") ?? 0
+        let name = p[..at].clone()
+        let values = p[at + 1..].clone().split(",")
+        step /= values.len()
+        f(name, values, step)
+    }
+}
+
+/// Looks up a name, with or without `minecraft:`, in a registry's sorted ids.
+pub fn find(names: [str], sorted: [u16], name: str) -> Option<u16> {
+    let name = if name.starts_with("minecraft:") { name[10..] } else { name[..] }
+    let lo: u64 = 0
+    let hi = sorted.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        match names[sorted[mid]].cmp(name) {
+            .Less => lo = mid + 1,
+            .Greater => hi = mid,
+            .Equal => return .Some(sorted[mid]),
+        }
+    }
+    .None
+}
+
+test "properties move between states" {
+    let stairs = mc.block.OAK_STAIRS
+    assert stairs.name() == "oak_stairs"
+    assert stairs.get("facing") == .Some("north")
+    let turned = stairs.with("facing", "east") ?? mc.block.AIR
+    assert turned.get("facing") == .Some("east")
+    assert turned.get("half") == .Some("bottom")
+    assert turned.with("facing", "north") == .Some(stairs)
+    assert stairs.with("facing", "sideways") is .None
+    assert mc.Block.find("minecraft:oak_stairs") == .Some(stairs)
+    assert mc.Block.find("oak_stair") is .None
+}
+
+test "every name finds itself" {
+    for i in 0..mc.block.NAMES.len() {
+        assert find(mc.block.NAMES, mc.block.SORTED, mc.block.NAMES[i]) == .Some(i.to_u16())
+    }
+    for i in 0..mc.sound.NAMES.len() {
+        assert find(mc.sound.NAMES, mc.sound.SORTED, mc.sound.NAMES[i]) == .Some(i.to_u16())
+    }
+}

@@ -1,0 +1,109 @@
+namespace mc
+
+/// Reading returns `None` for anything a client could have sent wrong; nothing here traps.
+pub fn get_varint(mut r: std.bytes.Reader) -> Option<i32> {
+    let v: u32 = 0
+    for i in 0..5u32 {
+        let b = r.u8()?.to_u32()
+        v |= (b & 0x7f) << (i * 7)
+        if b < 0x80 { return .Some(v.to_i32()) }
+    }
+    .None
+}
+
+pub fn put_varint(mut o: std.bytes.Bytes, v: i32) {
+    let v = v.to_u32()
+    while v >= 0x80 {
+        o.push_byte((v | 0x80).to_u8())
+        v >>= 7
+    }
+    o.push_byte(v.to_u8())
+}
+
+pub fn get_varlong(mut r: std.bytes.Reader) -> Option<i64> {
+    let v: u64 = 0
+    for i in 0..10u64 {
+        let b = r.u8()?.to_u64()
+        v |= (b & 0x7f) << (i * 7)
+        if b < 0x80 { return .Some(v.to_i64()) }
+    }
+    .None
+}
+
+pub fn put_varlong(mut o: std.bytes.Bytes, v: i64) {
+    let v = v.to_u64()
+    while v >= 0x80 {
+        o.push_byte((v | 0x80).to_u8())
+        v >>= 7
+    }
+    o.push_byte(v.to_u8())
+}
+
+pub fn get_zigzag32(mut r: std.bytes.Reader) -> Option<i32> {
+    let v = get_varint(mut r)?.to_u32()
+    .Some((v >> 1).to_i32() ^ -((v & 1).to_i32()))
+}
+
+pub fn put_zigzag32(mut o: std.bytes.Bytes, v: i32) { put_varint(mut o, v << 1 ^ v >> 31) }
+
+pub fn get_zigzag64(mut r: std.bytes.Reader) -> Option<i64> {
+    let v = get_varlong(mut r)?.to_u64()
+    .Some((v >> 1).to_i64() ^ -((v & 1).to_i64()))
+}
+
+pub fn put_zigzag64(mut o: std.bytes.Bytes, v: i64) { put_varlong(mut o, v << 1 ^ v >> 63) }
+
+/// A varint length, then that many bytes of UTF-8.
+pub fn get_string(mut r: std.bytes.Reader) -> Option<str> {
+    let raw = get_bytes(mut r)?
+    (try std.text.from_utf8(raw)).ok()
+}
+
+pub fn put_string(mut o: std.bytes.Bytes, s: str) {
+    put_varint(mut o, s.len().to_i32())
+    o.push_str(s)
+}
+
+pub fn get_bytes(mut r: std.bytes.Reader) -> Option<Vec<u8>> {
+    let n = get_varint(mut r)?
+    if n < 0 { return .None }
+    .Some(std.slice.to_vec(r.take(n.to_u64())?))
+}
+
+pub fn put_bytes(mut o: std.bytes.Bytes, b: [u8]) {
+    put_varint(mut o, b.len().to_i32())
+    o.push_bytes(b)
+}
+
+pub fn get_rest(mut r: std.bytes.Reader) -> Option<Vec<u8>> { .Some(std.slice.to_vec(r.take(r.remaining())?)) }
+
+pub fn put_rest(mut o: std.bytes.Bytes, b: [u8]) { o.push_bytes(b) }
+
+pub fn get_bool(mut r: std.bytes.Reader) -> Option<bool> { .Some(r.u8()? != 0) }
+
+pub fn put_bool(mut o: std.bytes.Bytes, v: bool) { o.push_byte(if v { 1 } else { 0 }) }
+
+/// How many elements follow. `n` came from a client, and an element takes at least one byte, so a
+/// count larger than the rest of the packet is a lie.
+pub fn get_count(r: std.bytes.Reader, n: i64) -> Option<u64> {
+    if n < 0 || n.to_u64() > r.remaining() { .None } else { .Some(n.to_u64()) }
+}
+
+test "varints round trip at their edges" {
+    for v in [0i32, 1, 127, 128, 25565, 2147483647, -1, -2147483648] {
+        let o = std.bytes.Bytes.new()
+        put_varint(mut o, v)
+        let r = std.bytes.Reader.new(o)
+        assert get_varint(mut r) == .Some(v)
+    }
+}
+
+test "a length longer than the packet is refused" {
+    let o = std.bytes.Bytes.new()
+    put_varint(mut o, 2147483647)
+    o.push_byte(1)
+    let r = std.bytes.Reader.new(o)
+    assert get_string(mut r) is .None
+    let r = std.bytes.Reader.new(o)
+    assert get_count(r, 2147483647) is .None
+}

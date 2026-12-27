@@ -1,0 +1,15 @@
+namespace java.wire
+
+pub fn put_text(mut o: std.bytes.Bytes, t: mc.Text) { mc.put_nbt(mut o, t.to_nbt()) }
+
+pub fn get_text(mut r: std.bytes.Reader) -> Option<mc.Text> { .Some(mc.Text.from_nbt(mc.get_nbt(mut r)?)) }
+
+test "a packet comes back as it was sent" {
+    let o = std.bytes.Bytes.new()
+    java.wire.server.Packet.encode(java.wire.server.BossEvent { id: "x", action: .Add { title: mc.Text.of("hi"), health: 1.0, color: 2, overlay: 0, flags: 0 } }, mut o)
+    let r = std.bytes.Reader.new(o)
+    let .Some(p) = java.wire.server.Any.get(mut r) else { return }
+    let .BossEvent(b) = p else { return }
+    assert b.action is .Add { color, .. } && color == 2
+    assert r.is_empty()
+}

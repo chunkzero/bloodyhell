@@ -1,0 +1,1 @@
+Package { name: "mc.data", caps: [], deps: [Dep { name: "mc" }] }

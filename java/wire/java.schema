@@ -1,0 +1,21 @@
+namespace java.wire be
+prim mc varint=i32 varlong=i64 string=str bool=bool bytes=Vec<u8> rest=Vec<u8> nbt=mc.Nbt
+prim java.wire text=mc.Text
+
+type Property name:string value:string signature:?string
+
+packets java.wire.handshake.client handshake serverbound
+intention protocol:varint host:string port:u16 next:varint
+
+packets java.wire.server play clientbound
+set_health health:f32=20.0 food:varint=20 saturation:f32=5.0
+system_chat text:text overlay:bool=false
+boss_event id:string action:BossAction
+
+union BossAction varint
+  add title:text health:f32 color:varint overlay:varint flags:u8
+  remove
+  health health:f32
+
+packets java.wire.client play serverbound
+chat_command command:string

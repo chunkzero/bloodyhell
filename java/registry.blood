@@ -1,0 +1,4 @@
+namespace java.registry
+
+/// A registry and its entries, in the order that gives them their ids, separated by spaces.
+pub struct Registry { pub name: str, pub entries: str }

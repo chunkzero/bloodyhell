@@ -1,0 +1,259 @@
+namespace mc
+
+@derive(Eq)
+pub enum Nbt {
+    End
+    Byte(i8)
+    Short(i16)
+    Int(i32)
+    Long(i64)
+    Float(f32)
+    Double(f64)
+    Bytes(Vec<u8>)
+    Str(str)
+    List(Vec<Nbt>)
+    /// Entries keep the order they were written in.
+    Compound(Vec<(str, Nbt)>)
+    Ints(Vec<i32>)
+    Longs(Vec<i64>)
+}
+
+/// How numbers and lengths are written.
+@derive(Copy, Eq)
+pub enum NbtForm {
+    /// Big endian: Java, on the network and in files.
+    Big
+    /// Little endian: Bedrock files.
+    Little
+    /// Little endian with varints: Bedrock on the network.
+    Var
+}
+
+const NBT_DEPTH: u32 = 64
+
+pub fn Nbt.get_view(n: Nbt, key: str) -> Option<view Nbt> {
+    let .Compound(es) = n else { return .None }
+    for i in 0..es.len() { if es[i].0 == key { return .Some(es[i].1) } }
+    .None
+}
+
+pub fn Nbt.as_str(n: Nbt) -> Option<str> { if n is .Str(s) { .Some(s.clone()) } else { .None } }
+
+pub fn Nbt.tag(n: Nbt) -> u8 {
+    match n {
+        .End => 0, .Byte(_) => 1, .Short(_) => 2, .Int(_) => 3, .Long(_) => 4, .Float(_) => 5, .Double(_) => 6,
+        .Bytes(_) => 7, .Str(_) => 8, .List(_) => 9, .Compound(_) => 10, .Ints(_) => 11, .Longs(_) => 12,
+    }
+}
+
+/// Writes the value after its tag byte. Lists take the tag of their first element.
+pub fn Nbt.put_body(n: Nbt, mut o: std.bytes.Bytes, form: NbtForm) {
+    match n {
+        .End => (),
+        .Byte(v) => o.push_byte(v.to_u8()),
+        .Short(v) => if form is .Big { o.push_u16_be(v.to_u16()) } else { o.push_u16_le(v.to_u16()) },
+        .Int(v) => put_nbt_int(mut o, v, form),
+        .Long(v) => put_nbt_long(mut o, v, form),
+        .Float(v) => if form is .Big { o.push_u32_be(v.to_bits()) } else { o.push_u32_le(v.to_bits()) },
+        .Double(v) => if form is .Big { o.push_u64_be(v.to_bits()) } else { o.push_u64_le(v.to_bits()) },
+        .Bytes(v) => {
+            put_nbt_int(mut o, v.len().to_i32(), form)
+            o.push_bytes(v)
+        }
+        .Str(s) => put_nbt_str(mut o, s, form),
+        .List(xs) => {
+            o.push_byte(if xs.is_empty() { 0 } else { xs[0].tag() })
+            put_nbt_int(mut o, xs.len().to_i32(), form)
+            for x in xs { x.put_body(mut o, form) }
+        }
+        .Compound(es) => {
+            for i in 0..es.len() {
+                o.push_byte(es[i].1.tag())
+                put_nbt_str(mut o, es[i].0, form)
+                es[i].1.put_body(mut o, form)
+            }
+            o.push_byte(0)
+        }
+        .Ints(xs) => {
+            put_nbt_int(mut o, xs.len().to_i32(), form)
+            for x in xs { put_nbt_int(mut o, x, form) }
+        }
+        .Longs(xs) => {
+            put_nbt_int(mut o, xs.len().to_i32(), form)
+            for x in xs { put_nbt_long(mut o, x, form) }
+        }
+    }
+}
+
+pub fn get_nbt_body(mut r: std.bytes.Reader, tag: u8, form: NbtForm, depth: u32 = 0) -> Option<Nbt> {
+    if depth > NBT_DEPTH { return .None }
+    .Some(match tag {
+        0 => .End,
+        1 => .Byte(r.i8()?),
+        2 => .Short(if form is .Big { r.i16_be()? } else { r.i16_le()? }),
+        3 => .Int(get_nbt_int(mut r, form)?),
+        4 => .Long(get_nbt_long(mut r, form)?),
+        5 => .Float(f32.from_bits(if form is .Big { r.u32_be()? } else { r.u32_le()? })),
+        6 => .Double(f64.from_bits(if form is .Big { r.u64_be()? } else { r.u64_le()? })),
+        7 => {
+            let n = get_nbt_len(mut r, form)?
+            .Bytes(std.slice.to_vec(r.take(n)?))
+        }
+        8 => .Str(get_nbt_str(mut r, form)?),
+        9 => {
+            let of = r.u8()?
+            let n = get_nbt_len(mut r, form)?
+            if of == 0 && n > 0 { return .None }
+            let xs: Vec<Nbt> = []
+            for _ in 0..n { xs.push(get_nbt_body(mut r, of, form, depth + 1)?) }
+            .List(xs)
+        }
+        10 => {
+            let es: Vec<(str, Nbt)> = []
+            loop {
+                let of = r.u8()?
+                if of == 0 { break }
+                let name = get_nbt_str(mut r, form)?
+                es.push((name, get_nbt_body(mut r, of, form, depth + 1)?))
+            }
+            .Compound(es)
+        }
+        11 => {
+            let xs: Vec<i32> = []
+            for _ in 0..get_nbt_len(mut r, form)? { xs.push(get_nbt_int(mut r, form)?) }
+            .Ints(xs)
+        }
+        12 => {
+            let xs: Vec<i64> = []
+            for _ in 0..get_nbt_len(mut r, form)? { xs.push(get_nbt_long(mut r, form)?) }
+            .Longs(xs)
+        }
+        _ => return .None,
+    })
+}
+
+/// A whole value whose root has a name: files, and everything Bedrock sends.
+pub fn Nbt.put_named(n: Nbt, mut o: std.bytes.Bytes, form: NbtForm) {
+    o.push_byte(n.tag())
+    put_nbt_str(mut o, "", form)
+    n.put_body(mut o, form)
+}
+
+pub fn get_named_nbt(mut r: std.bytes.Reader, form: NbtForm) -> Option<Nbt> {
+    let tag = r.u8()?
+    if tag == 0 { return .Some(.End) }
+    let _ = get_nbt_str(mut r, form)?
+    get_nbt_body(mut r, tag, form)
+}
+
+/// The nameless root Java uses on the network.
+pub fn put_nbt(mut o: std.bytes.Bytes, n: Nbt) {
+    o.push_byte(n.tag())
+    n.put_body(mut o, .Big)
+}
+
+pub fn get_nbt(mut r: std.bytes.Reader) -> Option<Nbt> {
+    let tag = r.u8()?
+    get_nbt_body(mut r, tag, .Big)
+}
+
+priv fn put_nbt_int(mut o: std.bytes.Bytes, v: i32, form: NbtForm) {
+    match form { .Big => o.push_u32_be(v.to_u32()), .Little => o.push_u32_le(v.to_u32()), .Var => put_zigzag32(mut o, v) }
+}
+
+priv fn get_nbt_int(mut r: std.bytes.Reader, form: NbtForm) -> Option<i32> {
+    match form { .Big => r.i32_be(), .Little => r.i32_le(), .Var => get_zigzag32(mut r) }
+}
+
+priv fn put_nbt_long(mut o: std.bytes.Bytes, v: i64, form: NbtForm) {
+    match form { .Big => o.push_u64_be(v.to_u64()), .Little => o.push_u64_le(v.to_u64()), .Var => put_zigzag64(mut o, v) }
+}
+
+priv fn get_nbt_long(mut r: std.bytes.Reader, form: NbtForm) -> Option<i64> {
+    match form { .Big => r.i64_be(), .Little => r.i64_le(), .Var => get_zigzag64(mut r) }
+}
+
+priv fn get_nbt_len(mut r: std.bytes.Reader, form: NbtForm) -> Option<u64> {
+    let n = get_nbt_int(mut r, form)?
+    get_count(r, n.to_i64())
+}
+
+/// Java writes "modified UTF-8", which differs from UTF-8 only for NUL and characters past U+FFFF.
+priv fn put_nbt_str(mut o: std.bytes.Bytes, s: str, form: NbtForm) {
+    match form {
+        .Big => {
+            let raw = std.bytes.Bytes.new()
+            for c in s.chars() {
+                if c == 0 {
+                    raw.push_byte(0xc0)
+                    raw.push_byte(0x80)
+                } else if c > 0xffff {
+                    let c = c - 0x10000
+                    for half in [0xd800 + (c >> 10), 0xdc00 + (c & 0x3ff)] {
+                        raw.push_byte((0xe0 | half >> 12).to_u8())
+                        raw.push_byte((0x80 | (half >> 6 & 0x3f)).to_u8())
+                        raw.push_byte((0x80 | (half & 0x3f)).to_u8())
+                    }
+                } else { let _ = raw.push_scalar(c) }
+            }
+            o.push_u16_be(raw.len().to_u16())
+            o.push_bytes(raw)
+        }
+        .Little => {
+            o.push_u16_le(s.len().to_u16())
+            o.push_str(s)
+        }
+        .Var => put_string(mut o, s),
+    }
+}
+
+priv fn get_nbt_str(mut r: std.bytes.Reader, form: NbtForm) -> Option<str> {
+    if form is .Var { return get_string(mut r) }
+    let n = if form is .Big { r.u16_be()? } else { r.u16_le()? }
+    let raw = r.take(n.to_u64())?
+    if form is .Little { return (try std.text.from_utf8_slice(raw)).ok() }
+    let o = std.bytes.Bytes.new()
+    let b = std.bytes.Reader.new(raw)
+    while !b.is_empty() {
+        let c = get_modified_char(mut b)?
+        if c >> 10 == 0x36 {
+            let low = get_modified_char(mut b)?
+            if low >> 10 != 0x37 { return .None }
+            let _ = o.push_scalar(0x10000 + ((c & 0x3ff) << 10) + (low & 0x3ff))
+        } else { let _ = o.push_scalar(c) }
+    }
+    (try o.to_str()).ok()
+}
+
+priv fn get_modified_char(mut r: std.bytes.Reader) -> Option<u32> {
+    let a = r.u8()?.to_u32()
+    if a < 0x80 { return .Some(a) }
+    let b = r.u8()?.to_u32() & 0x3f
+    if a >> 5 == 6 { return .Some((a & 0x1f) << 6 | b) }
+    if a >> 4 != 14 { return .None }
+    let c = r.u8()?.to_u32() & 0x3f
+    .Some((a & 0xf) << 12 | b << 6 | c)
+}
+
+test "every tag survives each form" {
+    let n: Nbt = .Compound([
+        ("b", .Byte(-3)), ("s", .Short(-300)), ("i", .Int(-70000)), ("l", .Long(-5000000000)),
+        ("f", .Float(1.5)), ("d", .Double(-2.25)), ("raw", .Bytes([1, 2])), ("t", .Str("h\u{e9}\u{1f600}")),
+        ("list", .List([.Int(1), .Int(2)])), ("ints", .Ints([1, -1])), ("longs", .Longs([1, -1])),
+    ])
+    for form in [NbtForm.Big, .Little, .Var] {
+        let o = std.bytes.Bytes.new()
+        n.put_named(mut o, form)
+        let r = std.bytes.Reader.new(o)
+        assert get_named_nbt(mut r, form) == .Some(n.clone())
+        assert r.is_empty()
+    }
+}
+
+test "endless nesting is refused" {
+    let o = std.bytes.Bytes.new()
+    o.push_byte(9)
+    for _ in 0..1000u64 { o.push_bytes([9u8, 0, 0, 0, 1]) }
+    let r = std.bytes.Reader.new(o)
+    assert get_nbt(mut r) is .None
+}

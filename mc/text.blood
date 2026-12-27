@@ -1,0 +1,179 @@
+namespace mc
+
+/// Text with a look, as chat, titles, names and lore use it. `extra` follows it in the same look.
+@derive(Eq)
+pub struct Text {
+    pub text: str = ""
+    /// A key the client translates itself, with `args` filled in. Used instead of `text`.
+    pub translate: str = ""
+    pub args: Vec<Text> = []
+    /// `0xrrggbb`
+    pub color: Option<u32> = .None
+    pub bold: Option<bool> = .None
+    pub italic: Option<bool> = .None
+    pub underlined: Option<bool> = .None
+    pub strikethrough: Option<bool> = .None
+    pub obfuscated: Option<bool> = .None
+    /// Java only.
+    pub click: Option<Click> = .None
+    /// Shown while pointing at it. Java only.
+    pub hover: Vec<Text> = []
+    pub extra: Vec<Text> = []
+}
+
+@derive(Eq)
+pub enum Click {
+    Run(str)
+    Suggest(str)
+    Open(str)
+    Copy(str)
+}
+
+pub fn Text.of(text: str) -> Text { Text { text: text.clone() } }
+
+pub fn Text.translated(key: str, args: Vec<Text> = []) -> Text { Text { translate: key.clone(), args: args.clone() } }
+
+pub fn Text.colored(move t: Text, rgb: u32) -> Text { Text { color: .Some(rgb), ..t } }
+
+pub fn Text.bolded(move t: Text) -> Text { Text { bold: .Some(true), ..t } }
+
+/// This text, then another one.
+pub fn Text.then(move t: Text, move next: Text) -> Text {
+    t.extra.push(next)
+    t
+}
+
+pub fn Text.to_plain(t: Text) -> str {
+    let s = if t.translate.is_empty() { t.text.clone() } else { t.translate.clone() }
+    for x in t.extra { s.push(x.to_plain()) }
+    s
+}
+
+const STYLES: [str; 5] = ["bold", "italic", "underlined", "strikethrough", "obfuscated"]
+
+priv fn Text.styles(t: Text) -> [Option<bool>; 5] { [t.bold, t.italic, t.underlined, t.strikethrough, t.obfuscated] }
+
+/// The form Java uses on the network.
+pub fn Text.to_nbt(t: Text) -> Nbt {
+    let es: Vec<(str, Nbt)> = []
+    if t.translate.is_empty() { es.push(("text", .Str(t.text.clone()))) } else {
+        es.push(("translate", .Str(t.translate.clone())))
+        if !t.args.is_empty() { es.push(("with", texts_to_nbt(t.args))) }
+    }
+    if t.color is .Some(c) { es.push(("color", .Str(hex_color(c)))) }
+    let on = t.styles()
+    for i in 0..5u64 { if on[i] is .Some(b) { es.push((STYLES[i].clone(), .Byte(if b { 1 } else { 0 }))) } }
+    if t.click is .Some(c) {
+        let (action, key, value) = match c {
+            .Run(s) => ("run_command", "command", s.clone()),
+            .Suggest(s) => ("suggest_command", "command", s.clone()),
+            .Open(s) => ("open_url", "url", s.clone()),
+            .Copy(s) => ("copy_to_clipboard", "value", s.clone()),
+        }
+        es.push(("click_event", .Compound([("action", .Str(action)), (key, .Str(value))])))
+    }
+    if !t.hover.is_empty() { es.push(("hover_event", .Compound([("action", .Str("show_text")), ("value", t.hover[0].to_nbt())]))) }
+    if !t.extra.is_empty() { es.push(("extra", texts_to_nbt(t.extra))) }
+    if es.len() == 1 && t.translate.is_empty() { .Str(t.text.clone()) } else { .Compound(es) }
+}
+
+priv fn texts_to_nbt(ts: Vec<Text>) -> Nbt { .List([.Compound([("text", .Str("")), ("extra", .List([t.to_nbt()]))]) for t in ts]) }
+
+/// Keeps the parts `Text` can hold and drops the rest.
+pub fn Text.from_nbt(n: Nbt) -> Text {
+    let t = Text {}
+    match n {
+        .Str(s) => t.text = s.clone(),
+        .List(xs) => for x in xs { t.extra.push(Text.from_nbt(x)) },
+        .Compound(es) => for i in 0..es.len() {
+            let v = es[i].1.as_str() ?? ""
+            let on: Option<bool> = if es[i].1 is .Byte(b) { .Some(b != 0) } else { .None }
+            match es[i].0 {
+                "text" => t.text = v,
+                "translate" => t.translate = v,
+                "with" => t.args = Text.from_nbt(es[i].1).extra,
+                "extra" => t.extra = Text.from_nbt(es[i].1).extra,
+                "color" => t.color = parse_color(v),
+                "bold" => t.bold = on,
+                "italic" => t.italic = on,
+                "underlined" => t.underlined = on,
+                "strikethrough" => t.strikethrough = on,
+                "obfuscated" => t.obfuscated = on,
+                _ => (),
+            }
+        },
+        _ => (),
+    }
+    t
+}
+
+pub const COLORS: [(str, u32); 16] = [
+    ("black", 0x000000), ("dark_blue", 0x0000aa), ("dark_green", 0x00aa00), ("dark_aqua", 0x00aaaa),
+    ("dark_red", 0xaa0000), ("dark_purple", 0xaa00aa), ("gold", 0xffaa00), ("gray", 0xaaaaaa),
+    ("dark_gray", 0x555555), ("blue", 0x5555ff), ("green", 0x55ff55), ("aqua", 0x55ffff),
+    ("red", 0xff5555), ("light_purple", 0xff55ff), ("yellow", 0xffff55), ("white", 0xffffff),
+]
+
+priv fn hex_color(c: u32) -> str {
+    let o = std.bytes.Bytes.new()
+    o.push_byte('#')
+    o.push_hex(c.to_u64(), 6, .Lower)
+    o.into_str_lossy()
+}
+
+priv fn parse_color(s: str) -> Option<u32> {
+    for i in 0..COLORS.len() { if COLORS[i].0 == s { return .Some(COLORS[i].1) } }
+    if s.len() != 7 || s.byte(0) != '#' { return .None }
+    let c: u32 = 0
+    for i in 1..7u64 { c = c << 4 | std.enc.hex_nibble(s.byte(i))?.to_u32() }
+    .Some(c)
+}
+
+/// With section signs, for Bedrock and old places in Java. Colors become the nearest of the sixteen.
+pub fn Text.to_legacy(t: Text) -> str {
+    let s = ""
+    t.push_legacy("", mut s)
+    s
+}
+
+priv fn Text.push_legacy(t: Text, look: str, mut s: str) {
+    let look = look.clone()
+    if t.color is .Some(c) { look = "\u{a7}${nearest(c)}$look".replace("\u{a7}r", "") }
+    if t.bold == .Some(true) { look.push("\u{a7}l") }
+    if t.italic == .Some(true) { look.push("\u{a7}o") }
+    if t.obfuscated == .Some(true) { look.push("\u{a7}k") }
+    let words = if t.translate.is_empty() { t.text.clone() } else { "%${t.translate}" }
+    if !words.is_empty() {
+        if !s.is_empty() { s.push("\u{a7}r") }
+        s.push(look)
+        s.push(words)
+    }
+    for x in t.extra { x.push_legacy(look, mut s) }
+}
+
+priv fn nearest(c: u32) -> str {
+    let best: u64 = 0
+    let least = std.i64.MAX
+    for i in 0..COLORS.len() {
+        let off: i64 = 0
+        for shift in [0u32, 8, 16] {
+            let d = (c >> shift & 0xff).to_i64() - (COLORS[i].1 >> shift & 0xff).to_i64()
+            off += d * d
+        }
+        if off < least {
+            least = off
+            best = i
+        }
+    }
+    "0123456789abcdef"[best..best + 1].clone()
+}
+
+test "text survives nbt" {
+    let t = Text.of("hi ").colored(0xff5555).then(Text.of("you").bolded())
+    assert t.to_plain() == "hi you"
+    assert t.to_legacy() == "\u{a7}chi \u{a7}r\u{a7}c\u{a7}lyou"
+    let back = Text.from_nbt(t.to_nbt())
+    assert back.to_plain() == "hi you"
+    assert back.color == .Some(0xff5555)
+    assert Text.of("plain").to_nbt() == .Str("plain")
+}
