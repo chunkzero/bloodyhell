@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A Java and a Bedrock client watch arrows and a zombie in `examples/mobs`. Needs ports 25620 and 25621.
+# A Java and a Bedrock client watch arrows and mobs in `examples/mobs`. Needs ports 25620 and 25621.
 source "$(dirname "$0")/shared.bash"
 
 ${BLOOD:-blood} build mobs.main --dev -o .cache/bloodyhell-mobs >/dev/null
@@ -26,6 +26,18 @@ act java 'command shoot';  both '"entity_added".*"minecraft:arrow"'; both '"enti
 both '"entity_velocity".*"y":0\.[0-9]'
 both '"entity_moved".*"minecraft:zombie"'
 expect java 'The zombie strikes you'
+act java 'command clear';  both '"entity_removed".*"minecraft:zombie"'
+# One flies in the air, one stays in the water, one shoots and one comes along.
+act java 'command bat';    both '"entity_added".*"minecraft:bat"'; both '"entity_moved".*"minecraft:bat".*"y":-5[0-9]'
+act java 'command cod';    both '"entity_added".*"minecraft:cod"'; both '"entity_moved".*"minecraft:cod".*"y":-6[1-3]'
+act java 'command clear';  both '"entity_removed".*"minecraft:cod"'
+act java 'command skeleton'; both '"entity_added".*"minecraft:skeleton"'
+expect java '"bundle","parts":\["minecraft:skeleton",.*"set_equipment"'
+expect bedrock '"armor".*"helmet":"minecraft:iron_helmet"'
+both '"entity_added".*"minecraft:arrow"'; expect java 'The skeleton hits you'
+act java 'command clear';  both '"entity_removed".*"minecraft:skeleton"'
+act java 'command wolf';   both '"entity_added".*"minecraft:wolf"'
+act java 'move 1.5 -60 -9.5 0 0'; both '"entity_moved".*"minecraft:wolf".*"z":-[6-9]'
 act java 'quit';           expect bedrock '"entity_removed".*"Alice"'
 act bedrock 'quit'
 if grep -h '"warning"' "$work"/*.log; then echo "with warnings"; else echo "all passed"; fi
