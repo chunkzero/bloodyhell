@@ -1,0 +1,216 @@
+/// What players do to entities and with items, and what else their clients claim about them. As in
+/// action.blood, nothing here is trusted.
+namespace bloodyhell
+
+@derive(Copy, Eq)
+pub enum Hand { Main, Off }
+
+@derive(Copy, Eq)
+pub struct Using { pub hand: Hand, pub item: mc.Item, pub since: u64 }
+
+/// How far beyond their reach a player can be from something that moves, since they see where it was.
+const SLACK: f64 = 3.0
+
+/// Whether a player can touch an entity: alive, near, and seen by them.
+priv fn Server.touches(s: Server, id: EntityId, target: EntityId) -> bool {
+    let .Some(e) = s.entities.get_view(id) else { return false }
+    let .Some(t) = s.entities.get_view(target) else { return false }
+    if id == target || e.life.dead || t.world != e.world || !t.audience.includes(id) { return false }
+    // From the eyes to the nearest point of its box.
+    let (size, scale, eyes) = (mc.data.SIZES[t.kind.id], t.attribute(mc.attribute.SCALE), s.eyes(id))
+    let (half, tall) = (size.width.to_f64() * scale / 2.0, size.height.to_f64() * scale)
+    let at = mc.Vec3.new(
+        std.num.clamp(eyes.x, t.pos.at.x - half, t.pos.at.x + half), std.num.clamp(eyes.y, t.pos.at.y, t.pos.at.y + tall),
+        std.num.clamp(eyes.z, t.pos.at.z - half, t.pos.at.z + half),
+    )
+    eyes.distance(at) <= e.attribute(mc.attribute.ENTITY_INTERACTION_RANGE) + SLACK
+}
+
+/// Where something sees from.
+pub fn Server.eyes(s: Server, id: EntityId) -> mc.Vec3 {
+    let .Some(e) = s.entities.get_view(id) else { return mc.Vec3 {} }
+    let up = if e.kind == mc.entity.PLAYER { match e.shown_pose() { .Standing => 1.62, .Sneaking => 1.27, .Sleeping => 0.2, _ => 0.4 } } else { mc.data.SIZES[e.kind.id].eyes.to_f64() }
+    mc.Vec3.new(e.pos.at.x, e.pos.at.y + up * e.attribute(mc.attribute.SCALE), e.pos.at.z)
+}
+
+/// The way something looks, with a length of 1.
+pub fn mc.Pos.direction(p: mc.Pos) -> mc.Vec3 {
+    let (sin, cos) = std.f64.sin_cos(p.yaw.to_f64() * 0.017453292519943295)
+    let (up, flat) = std.f64.sin_cos(p.pitch.to_f64() * 0.017453292519943295)
+    mc.Vec3.new(-sin * flat, -up, cos * flat)
+}
+
+/// The player hit an entity. That does nothing but tell the game, except that spectators see through its eyes.
+pub fn Server.attack<G: Game>(mut s: Server, mut g: G, id: EntityId, target: EntityId) {
+    if !s.touches(id, target) { return }
+    let spectates = if s.players.get_view(id) is .Some(p) { p.mode is .Spectator } else { return }
+    if !spectates { let _ = g.on(mut s, .Attack { player: id, target }) } else if g.on(mut s, .Spectate { player: id, target: .Some(target) }) is .Allow { s.spectate(id, .Some(target)) }
+}
+
+/// The player clicked an entity. `at` is where, from its feet, if the client told.
+pub fn Server.interact<G: Game>(mut s: Server, mut g: G, id: EntityId, target: EntityId, hand: Hand, at: Option<mc.Vec3>) {
+    if s.touches(id, target) { let _ = g.on(mut s, .Interact { player: id, target, hand, at }) }
+}
+
+pub fn Player.in_hand(p: Player, hand: Hand) -> Stack { if hand is .Main { p.holding() } else { p.slots[40] } }
+
+/// The player used what they hold, on nothing in particular. Food, bows, shields and the like are then in use
+/// until `finish` or `release`.
+pub fn Server.use_item<G: Game>(mut s: Server, mut g: G, id: EntityId, hand: Hand) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (item, slot) = (p.in_hand(hand), if hand is .Main { p.held } else { 40 })
+    if e.life.dead || item.is_empty() || p.mode is .Spectator || p.using.is_some() { return }
+    let waits = p.cooldowns.position { c => c.0 == item.item && c.1 > s.ticks }.is_some()
+    if waits || g.on(mut s, .UseItem { player: id, hand, item }) is .Deny {
+        // The client may have started already.
+        s.post([id], .Slot { index: slot })
+        return s.post([id], .Look { entity: id })
+    }
+    let .Some(p) = s.players.get_view(id) else { return }
+    let ticks = mc.data.USE_TICKS[item.item.id]
+    let full = ticks & 0x4000 != 0 && ticks != 65535 && p.food >= 20 && !p.abilities.invulnerable
+    if ticks == 0 || full || p.in_hand(hand) != item { return }
+    let now = s.ticks
+    let _ = s.players.modify(id) { p => p.using = .Some(Using { hand, item: item.item, since: now }) }
+    s.post(s.viewers(id), .Look { entity: id })
+}
+
+/// The player let go of what they were using.
+pub fn Server.release<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(u) = s.stop_using(id) else { return }
+    let ticks = (s.ticks - u.since).to_u32()
+    let _ = g.on(mut s, .Release { player: id, hand: u.hand, item: u.item, ticks })
+}
+
+/// Ends the use of an item without its effect.
+pub fn Server.stop_using(mut s: Server, id: EntityId) -> Option<Using> {
+    let using: Option<Using> = .None
+    let _ = s.players.modify(id) { p =>
+        using = p.using
+        p.using = .None
+    }
+    if using.is_some() { s.post(s.viewers(id, true), .Look { entity: id }) }
+    using
+}
+
+/// Lets players finish what they eat and drink, and keeps cameras with what they follow.
+fn Server.busy<G: Game>(mut s: Server, mut g: G) {
+    for id in s.everyone() {
+        let .Some(p) = s.players.get_view(id) else { continue }
+        if p.camera is .Some(at) { s.follow(id, at) }
+        let .Some(p) = s.players.get_view(id) else { continue }
+        let .Some(u) = p.using else { continue }
+        let (item, slot, mode) = (p.in_hand(u.hand), if u.hand is .Main { p.held } else { 40 }, p.mode)
+        if item.item != u.item || item.is_empty() {
+            let _ = s.stop_using(id)
+            continue
+        }
+        let ticks = mc.data.USE_TICKS[u.item.id]
+        if ticks == 65535 || s.ticks - u.since < (ticks & 0x3fff).to_u64() { continue }
+        let _ = s.stop_using(id)
+        if g.on(mut s, .Consume { player: id, hand: u.hand, item }) is .Allow {
+            s.post([id], .Act { entity: id, act: .FinishUsing })
+            if mode is .Creative { continue }
+            // The game may have put something else there.
+            if s.players.get_view(id) is .Some(p) && p.slots[slot] == item { s.set_slot(id, slot, Stack { count: item.count - 1, ..item }) }
+        } else { s.post([id], .Slot { index: slot }) }
+    }
+}
+
+/// Keeps a player from using an item for some ticks, and shows them so. Bedrock only shows it for items that
+/// have a cooldown in vanilla.
+pub fn Server.cool_down(mut s: Server, id: EntityId, item: mc.Item, ticks: u32) {
+    let now = s.ticks
+    let _ = s.players.modify(id) { p =>
+        p.cooldowns.retain { c => c.0 != item && c.1 > now }
+        if ticks > 0 { p.cooldowns.push((item, now + ticks.to_u64())) }
+    }
+    s.post([id], .Cooldown { item, ticks })
+}
+
+/// Lays something down to sleep at a place, usually the head of a bed.
+pub fn Server.sleep(mut s: Server, id: EntityId, at: mc.BlockPos) {
+    s.dismount(id)
+    let _ = s.edit_entity(id) { e =>
+        e.bed = .Some(at)
+        e.pos = mc.Pos { at: mc.Vec3.new(at.x.to_f64() + 0.5, at.y.to_f64() + 0.6875, at.z.to_f64() + 0.5), ..e.pos }
+    }
+}
+
+pub fn Server.wake(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.bed.is_none() { return }
+    let pos = e.pos
+    let _ = s.edit_entity(id) { e => e.bed = .None }
+    s.post(s.viewers(id, true), .Wake { entity: id })
+    s.teleport(id, pos)
+}
+
+/// The player wants to get up.
+pub fn Server.leave_bed<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.bed.is_some() && g.on(mut s, .Wake { player: id }) is .Allow { s.wake(id) }
+}
+
+/// Lets a player see through something's eyes, or their own again. On Bedrock they are only kept where it is.
+pub fn Server.spectate(mut s: Server, id: EntityId, target: Option<EntityId>) {
+    let target = if target == .Some(id) { .None } else { target }
+    let _ = s.players.modify(id) { p => p.camera = target }
+    s.post([id], .Camera { entity: target ?? id })
+}
+
+priv fn Server.follow(mut s: Server, id: EntityId, target: EntityId) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let edition = p.edition
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let .Some(t) = s.entities.get_view(target) else { return s.spectate(id, .None) }
+    if t.world != e.world { return s.spectate(id, .None) }
+    if e.pos == t.pos { return }
+    let to = t.pos
+    if edition is .Bedrock { s.teleport(id, to) } else { let _ = s.entities.modify(id) { e => e.pos = to } }
+}
+
+/// The keys a player holds. Sneaking also gets them off what they ride and out of what they spectate.
+pub fn Server.pressed<G: Game>(mut s: Server, mut g: G, id: EntityId, keys: Keys) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    if p.keys == keys { return }
+    let (sneaks, watches) = (keys.sneak && !p.keys.sneak, p.camera.is_some())
+    let _ = s.players.modify(id) { p => p.keys = keys }
+    let _ = g.on(mut s, .Input { player: id, keys })
+    if sneaks { s.get_off(mut g, id) }
+    if sneaks && watches && g.on(mut s, .Spectate { player: id, target: .None }) is .Allow { s.spectate(id, .None) }
+}
+
+/// The player starts or stops flying.
+pub fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    if p.flying == on { return }
+    let allowed = (p.abilities.may_fly || !on) && !(p.mode is .Spectator)
+    if !allowed || g.on(mut s, .Fly { player: id, on }) is .Deny { return s.post([id], .Abilities) }
+    let _ = s.players.modify(id) { p => p.flying = on }
+}
+
+/// The player opens or closes their elytra.
+pub fn Server.glide<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.gliding == on { return }
+    let worn = s.gear(id).chest.item == mc.item.ELYTRA && !e.on_ground && e.vehicle.is_none()
+    let allowed = (worn || !on) && g.on(mut s, .Glide { player: id, on }) is .Allow
+    let _ = s.edit_entity(id) { e => if allowed { e.gliding = on } }
+}
+
+/// A client told what its player chose.
+pub fn Server.prefer<G: Game>(mut s: Server, mut g: G, id: EntityId, settings: Settings) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    if p.settings == settings { return }
+    let _ = s.players.modify(id) { p => p.settings = settings.clone() }
+    let _ = s.edit_entity(id) { e =>
+        e.set(.LeftHanded(settings.left_handed))
+        e.set(.SkinParts(settings.skin_parts))
+    }
+    let _ = g.on(mut s, .Settings { player: id })
+}
+
+/// How long the client took to answer.
+pub fn Server.measured(mut s: Server, id: EntityId, ms: u32) { let _ = s.players.modify(id) { p => p.latency = if p.latency == 0 { ms } else { (p.latency / 4).saturating_mul(3).saturating_add(ms / 4) } } }

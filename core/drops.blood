@@ -1,0 +1,88 @@
+/// Things that lie or fly around: items, experience and projectiles. How they move is not decided here.
+namespace bloodyhell
+
+/// Drops an item. `collect` doesn't pick it up in its first half second.
+pub fn Server.drop_item(mut s: Server, world: WorldId, at: mc.Vec3, stack: Stack, velocity: mc.Vec3 = mc.Vec3 {}) -> EntityId {
+    s.launch(mc.entity.ITEM, world, mc.Pos { at }, velocity, .None, .Some(.Item(stack)))
+}
+
+pub fn Server.drop_experience(mut s: Server, world: WorldId, at: mc.Vec3, points: u16) -> EntityId {
+    s.launch(mc.entity.EXPERIENCE_ORB, world, mc.Pos { at }, mc.Vec3 {}, .None, .Some(.Experience(points.to_i32())))
+}
+
+/// Lets something fly from an entity's eyes the way it looks. An arrow from a full bow has a speed of 3 blocks
+/// per tick, a snowball 1.5.
+pub fn Server.shoot(mut s: Server, by: EntityId, kind: mc.EntityKind, speed: f64) -> Option<EntityId> {
+    let e = s.entities.get_view(by)?
+    let (world, way, eyes) = (e.world, e.pos.direction(), s.eyes(by))
+    // Projectiles point the way they fly, which counts the other way around for them.
+    let pos = mc.Pos { at: mc.Vec3.new(eyes.x, eyes.y - 0.1, eyes.z), yaw: -e.pos.yaw, pitch: -e.pos.pitch }
+    .Some(s.launch(kind, world, pos, way.scale(speed), .Some(by), .None))
+}
+
+/// Adds an entity that is complete when it is first seen.
+priv fn Server.launch(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, velocity: mc.Vec3, owner: Option<EntityId>, detail: Option<Detail>) -> EntityId {
+    let id = EntityId { raw: s.next }
+    s.next += 1
+    s.insert_entity(Entity { id, kind, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity, owner, details: if detail is .Some(d) { [d.clone()] } else { [] }, born: s.ticks })
+    id
+}
+
+pub fn Entity.stack(e: Entity) -> Stack {
+    for d in e.details { if d is .Item(x) { return x } }
+    Stack {}
+}
+
+/// Puts items into a player's inventory, first where there are some of them. Returns what didn't fit.
+pub fn Server.give(mut s: Server, id: EntityId, stack: Stack) -> Stack {
+    let left = stack
+    for empty in [false, true] { for i in 0..36u32 {
+        let .Some(p) = s.players.get_view(id) else { return left }
+        let have = p.slots[i]
+        if left.is_empty() || have.is_empty() != empty || (!empty && Stack { count: left.count, ..have } != left) { continue }
+        let had = if empty { 0u8 } else { have.count }
+        let more = std.num.min(mc.data.STACK_SIZES[left.item.id].saturating_sub(had), left.count)
+        if more == 0 { continue }
+        s.set_slot(id, i, Stack { count: had + more, ..left })
+        left.count -= more
+    } }
+    left
+}
+
+/// Lets players pick up the items and experience next to them, as far as the game doesn't deny `.Pickup`.
+/// Call it every tick if you want that.
+pub fn Server.collect<G: Game>(mut s: Server, mut g: G) {
+    for id in s.everyone() {
+        let .Some(e) = s.entities.get_view(id) else { continue }
+        if e.life.dead || (s.players.get_view(id) is .Some(p) && p.mode is .Spectator) { continue }
+        for found in s.near(e.world, e.pos.at, 1.5) {
+            let .Some(x) = s.entities.get_view(found) else { continue }
+            let (stack, orb) = (x.stack(), x.kind == mc.entity.EXPERIENCE_ORB)
+            if (x.kind != mc.entity.ITEM && !orb) || !x.audience.includes(id) || s.ticks < x.born + 10 { continue }
+            let points = 0i32
+            for d in x.details { if d is .Experience(n) { points = n } }
+            if g.on(mut s, .Pickup { player: id, entity: found, item: stack }) is .Deny || !s.entities.contains(found) { continue }
+            let left = if orb { Stack {} } else { s.give(id, stack) }
+            if !orb && left == stack { continue }
+            if orb { s.give_experience(id, std.num.max(points, 0).to_u32()) }
+            s.post(s.viewers(found), .Taken { entity: found, by: id, count: if orb { 1 } else { stack.count - left.count } })
+            if left.is_empty() { s.remove_entity(found) } else { let _ = s.set_detail(found, .Item(left)) }
+        }
+    }
+}
+
+/// Puts equal items that lie together into one. Call it now and then if you want that.
+pub fn Server.merge_items(mut s: Server) {
+    for id in s.of_kind(mc.entity.ITEM) {
+        let .Some(e) = s.entities.get_view(id) else { continue }
+        for other in s.near(e.world, e.pos.at, 0.75) {
+            let .Some(a) = s.entities.get_view(id) else { break }
+            let .Some(b) = s.entities.get_view(other) else { continue }
+            let (x, y) = (a.stack(), b.stack())
+            let together = x.count.to_u32() + y.count.to_u32()
+            if other == id || b.kind != mc.entity.ITEM || Stack { count: x.count, ..y } != x || together > mc.data.STACK_SIZES[x.item.id].to_u32() { continue }
+            s.remove_entity(other)
+            let _ = s.set_detail(id, .Item(Stack { count: together.to_u8(), ..x }))
+        }
+    }
+}

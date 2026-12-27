@@ -1,0 +1,323 @@
+/// Health, damage and death, effects and attributes. The numbers are here, the rules are the game's: nothing
+/// hurts, heals or starves by itself.
+namespace bloodyhell
+
+pub struct Life {
+    /// Half hearts. Only living kinds have use for it.
+    pub health: f32 = 20.0
+    /// Yellow hearts, which go first.
+    pub absorption: f32 = 0.0
+    pub dead: bool = false
+    /// Until this tick nothing hurts it.
+    pub safe_until: u64 = 0
+    /// Since when it is dead.
+    died: u64 = 0
+    pub effects: Vec<ActiveEffect> = []
+    /// Those that differ, or once did, from what is usual for the kind.
+    pub attributes: Vec<Attribute> = []
+}
+
+/// Effects are only shown: what they do beyond what clients do by themselves is up to the game.
+@derive(Copy, Eq)
+pub struct ActiveEffect {
+    pub effect: mc.Effect
+    /// 0 is level I.
+    pub amplifier: u8 = 0
+    /// How long it lasts. `.None` is forever.
+    pub ticks: Option<u32> = .None
+    pub particles: bool = true
+    /// From a beacon or the like, with fainter particles.
+    pub ambient: bool = false
+    /// Java only.
+    pub icon: bool = true
+}
+
+pub struct Attribute {
+    pub kind: mc.Attribute
+    /// Instead of what is usual for the kind of entity.
+    pub base: Option<f64> = .None
+    pub modifiers: Vec<Modifier> = []
+}
+
+/// `name` is like `mygame:rage`, and a modifier replaces one of the same name.
+@derive(Eq)
+pub struct Modifier { pub name: str, pub amount: f64, pub how: Operation = .Add }
+
+/// `Add` to the base, add this share of the base, or multiply the total by one more than this, in this order.
+@derive(Copy, Eq)
+pub enum Operation { Add, AddShare, Multiply }
+
+@derive(Copy, Eq)
+pub struct Damage {
+    /// Decides the sound, how the view tilts and the words when it kills.
+    pub kind: mc.DamageType = mc.damage_type.GENERIC
+    /// Half hearts.
+    pub amount: f32
+    /// Who is to blame.
+    pub by: Option<EntityId> = .None
+    /// What hit, if not `by` itself, such as an arrow.
+    pub with: Option<EntityId> = .None
+    /// Where it came from, if from no entity.
+    pub from: Option<mc.Vec3> = .None
+}
+
+/// Things an entity can be seen doing. Those marked are for Java only.
+@derive(Copy, Eq)
+pub enum Act {
+    Totem, TamingSmoke, TamingHearts, LoveHearts, ShakeOffWater, EatGrass, GolemAttack, GolemOfferFlower, GolemHideFlower
+    VillagerHearts, VillagerAngry, VillagerHappy, WitchMagic, ZombieCured, FireworkExplode, RabbitJump, FinishUsing
+    /// Java only.
+    ShieldBreak
+    /// Java only.
+    Poof
+    /// Java only.
+    GuardianAttackSound
+}
+
+pub fn mc.EntityKind.is_living(k: mc.EntityKind) -> bool {
+    let c = mc.data.CLASS[k.id]
+    c >= mc.data.LIVING.0 && c <= mc.data.LIVING.1
+}
+
+/// What an attribute comes to, within its limits.
+pub fn Entity.attribute(e: Entity, kind: mc.Attribute) -> f64 {
+    let range = mc.data.RANGES[kind.id]
+    let v = e.base(kind)
+    for a in e.life.attributes {
+        if a.kind != kind { continue }
+        let base = v
+        for m in a.modifiers { if m.how is .Add { base += m.amount } }
+        v = base
+        for m in a.modifiers { if m.how is .AddShare { v += base * m.amount } }
+        for m in a.modifiers { if m.how is .Multiply { v *= 1.0 + m.amount } }
+    }
+    if v > range.max { range.max } else if v > range.min { v } else { range.min }
+}
+
+/// An attribute without its modifiers.
+pub fn Entity.base(e: Entity, kind: mc.Attribute) -> f64 {
+    for a in e.life.attributes { if a.kind == kind && a.base is .Some(b) { return b } }
+    for i in mc.data.BASE[e.kind.id]..mc.data.BASE[e.kind.id + 1] { if mc.data.BASES[i].0 == kind.id { return mc.data.BASES[i].1 } }
+    mc.data.RANGES[kind.id].usual
+}
+
+pub fn Server.attribute(s: Server, id: EntityId, kind: mc.Attribute) -> f64 { if s.entities.get_view(id) is .Some(e) { e.attribute(kind) } else { 0.0 } }
+
+/// Sets the base of an attribute, or puts it back to what is usual.
+pub fn Server.set_attribute(mut s: Server, id: EntityId, kind: mc.Attribute, base: Option<f64>) { s.edit_attribute(id, kind) { a => a.base = base } }
+
+pub fn Server.add_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, m: Modifier) {
+    s.edit_attribute(id, kind) { a =>
+        a.modifiers.retain { x => x.name != m.name }
+        a.modifiers.push(m.clone())
+    }
+}
+
+pub fn Server.remove_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, name: str) {
+    s.edit_attribute(id, kind) { a => a.modifiers.retain { x => x.name != name } }
+}
+
+priv fn Server.edit_attribute(mut s: Server, id: EntityId, kind: mc.Attribute, f: (mut Attribute) -> ()) {
+    let less = false
+    let found = s.entities.modify(id) { e =>
+        if e.life.attributes.position { a => a.kind == kind }.is_none() { e.life.attributes.push(Attribute { kind }) }
+        for a in mut e.life.attributes { if a.kind == kind { f(mut a) } }
+        let max = e.attribute(mc.attribute.MAX_HEALTH).to_f32()
+        less = e.life.health > max
+        if less { e.life.health = max }
+    }
+    if !found { return }
+    s.post(s.viewers(id, true), .Attribute { entity: id, kind })
+    if less { s.post(s.viewers(id, true), .Health { entity: id }) }
+}
+
+pub fn Entity.effect(e: Entity, effect: mc.Effect) -> Option<ActiveEffect> {
+    for x in e.life.effects { if x.effect == effect { return .Some(x) } }
+    .None
+}
+
+/// Gives an effect, instead of the same one it may have.
+pub fn Server.add_effect(mut s: Server, id: EntityId, x: ActiveEffect) {
+    let found = s.entities.modify(id) { e =>
+        e.life.effects.retain { had => had.effect != x.effect }
+        e.life.effects.push(x)
+    }
+    if found { s.post(s.viewers(id, true), .Effect { entity: id, effect: x.effect }) }
+}
+
+/// Takes an effect away. False if it didn't have it.
+pub fn Server.remove_effect(mut s: Server, id: EntityId, effect: mc.Effect) -> bool {
+    let had = false
+    let _ = s.entities.modify(id) { e =>
+        had = e.effect(effect).is_some()
+        e.life.effects.retain { x => x.effect != effect }
+    }
+    if had { s.post(s.viewers(id, true), .Effect { entity: id, effect }) }
+    had
+}
+
+/// Heals or harms without any sign of damage, up to the most it can have. At 0 it stays alive with half a
+/// heart: to kill, use `kill`.
+pub fn Server.set_health(mut s: Server, id: EntityId, health: f32) {
+    let found = s.entities.modify(id) { e => if !e.life.dead { e.life.health = std.num.clamp(health, 1.0, e.attribute(mc.attribute.MAX_HEALTH).to_f32()) } }
+    if found { s.post(s.viewers(id, true), .Health { entity: id }) }
+}
+
+pub fn Server.set_absorption(mut s: Server, id: EntityId, absorption: f32) {
+    if s.entities.modify(id) { e => e.life.absorption = std.num.max(absorption, 0.0) } { s.post(s.viewers(id, true), .Health { entity: id }) }
+}
+
+/// `saturation` is what is used up before `food` is.
+pub fn Server.set_food(mut s: Server, id: EntityId, food: u8, saturation: f32) {
+    let _ = s.players.modify(id) { p =>
+        p.food = std.num.min(food, 20)
+        p.saturation = std.num.clamp(saturation, 0.0, 20.0)
+    }
+    s.post([id], .Health { entity: id })
+}
+
+/// `progress` goes from 0 to 1.
+pub fn Server.set_level(mut s: Server, id: EntityId, level: u32, progress: f32 = 0.0) {
+    let _ = s.players.modify(id) { p =>
+        p.level = level
+        p.experience = std.num.clamp(progress, 0.0, 1.0)
+    }
+    s.post([id], .Experience)
+}
+
+/// Gives points as an orb would, which takes more and more of them for a level.
+pub fn Server.give_experience(mut s: Server, id: EntityId, points: u32) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let level = p.level
+    let have = p.experience * needed(level) + points.to_f32()
+    while have >= needed(level) && level < 1_000_000 {
+        have -= needed(level)
+        level += 1
+    }
+    s.set_level(id, level, have / needed(level))
+}
+
+/// Points from this level to the next.
+priv fn needed(level: u32) -> f32 {
+    let n = level.to_f32()
+    if level >= 30 { n * 9.0 - 158.0 } else if level >= 15 { n * 5.0 - 38.0 } else { n * 2.0 + 7.0 }
+}
+
+/// Hurts something, unless the game denies the `.Hurt` event it gets first, or it is dead, invulnerable or was
+/// hurt a moment ago. For another amount, deny the event and call `hurt`. False if nothing happened.
+pub fn Server.damage<G: Game>(mut s: Server, mut g: G, id: EntityId, d: Damage) -> bool {
+    let .Some(e) = s.entities.get_view(id) else { return false }
+    let safe = s.ticks < e.life.safe_until || (s.players.get_view(id) is .Some(p) && p.abilities.invulnerable)
+    if e.life.dead || !e.kind.is_living() || (safe && d.kind != mc.damage_type.OUT_OF_WORLD && d.kind != mc.damage_type.GENERIC_KILL) { return false }
+    if g.on(mut s, .Hurt { entity: id, damage: d }) is .Deny { return false }
+    s.hurt(mut g, id, d)
+    true
+}
+
+/// Hurts something without asking: takes the amount off, shows it, and kills at 0.
+pub fn Server.hurt<G: Game>(mut s: Server, mut g: G, id: EntityId, d: Damage) {
+    let until = s.ticks + s.immunity.to_u64()
+    let gone = false
+    let found = s.entities.modify(id) { e =>
+        if e.life.dead { return }
+        let amount = std.num.max(d.amount, 0.0)
+        let soaked = std.num.min(amount, e.life.absorption)
+        e.life.absorption -= soaked
+        e.life.health = std.num.max(e.life.health - (amount - soaked), 0.0)
+        e.life.safe_until = until
+        gone = e.life.health <= 0.0
+    }
+    if !found { return }
+    s.post(s.viewers(id, true), .Hurt { entity: id, damage: d })
+    s.post(s.viewers(id, true), .Health { entity: id })
+    if gone { s.end(mut g, id, d) }
+}
+
+/// Kills something. The game can still deny the `.Die` event.
+pub fn Server.kill<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if !e.life.dead { s.hurt(mut g, id, Damage { kind: mc.damage_type.GENERIC_KILL, amount: e.life.health + e.life.absorption }) }
+}
+
+priv fn Server.end<G: Game>(mut s: Server, mut g: G, id: EntityId, d: Damage) {
+    let message = s.obituary(id, d)
+    if g.on(mut s, .Die { entity: id, damage: d, message: message.clone() }) is .Deny {
+        if s.entities.get_view(id) is .Some(e) && e.life.health <= 0.0 && !e.life.dead { s.set_health(id, 1.0) }
+        return
+    }
+    s.die(id, message)
+}
+
+/// Lets something die as is, a player with these words on their screen. Players stay until they ask to
+/// respawn, anything else falls over and is gone after a second.
+pub fn Server.die(mut s: Server, id: EntityId, message: mc.Text) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.life.dead { return }
+    let now = s.ticks
+    s.dismount(id)
+    let _ = s.entities.modify(id) { e =>
+        e.life.health = 0.0
+        e.life.dead = true
+        e.life.died = now
+        e.life.effects.clear()
+    }
+    let _ = s.players.modify(id) { p => p.using = .None }
+    s.post(s.viewers(id, true), .Die { entity: id, message: message.clone() })
+}
+
+/// What to say about a death, in each player's own language.
+pub fn Server.obituary(s: Server, id: EntityId, d: Damage) -> mc.Text {
+    let key = "death.attack.${mc.data.DEATHS[d.kind.id]}"
+    if d.by is .Some(by) && by != id && s.entities.contains(by) { return mc.Text.translated(if d.kind == mc.damage_type.GENERIC { "death.attack.mob" } else if key.ends_with("arrow") || key.ends_with("mob") || key.ends_with("player") || key.ends_with("trident") || key.ends_with("thrown") { key } else { "$key.player" }, [s.name(id), s.name(by)]) }
+    mc.Text.translated(key, [s.name(id)])
+}
+
+/// What an entity is called: by its own name, or by its kind.
+pub fn Server.name(s: Server, id: EntityId) -> mc.Text {
+    if s.players.get_view(id) is .Some(p) { return mc.Text.of(p.name) }
+    let .Some(e) = s.entities.get_view(id) else { return mc.Text {} }
+    e.name.clone() ?? mc.Text.translated("entity.minecraft.${e.kind.name()}")
+}
+
+/// Brings a dead player back: where the game says with `spawn` when it gets the `.Respawn` event, or else
+/// at their respawn point.
+pub fn Server.respawn<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if !e.life.dead { return }
+    let _ = g.on(mut s, .Respawn { player: id })
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if !e.life.dead { return }
+    let back = Place { world: e.world, at: e.pos }
+    if s.players.get_view(id) is .Some(p) && p.respawn is .Some(place) && s.worlds.contains(place.world) { back = place }
+    s.spawn(id, back.world, back.at)
+}
+
+/// Pushes something away from a point, as a hit does. 0.4 is a usual strength.
+pub fn Server.knock_back(mut s: Server, id: EntityId, from: mc.Vec3, strength: f64 = 0.4) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let hard = strength * (1.0 - e.attribute(mc.attribute.KNOCKBACK_RESISTANCE))
+    if hard <= 0.0 { return }
+    let away = mc.Vec3.new(e.pos.at.x - from.x, 0.0, e.pos.at.z - from.z)
+    let far = away.length()
+    let push = if far > 0.0001 { away.scale(hard / far) } else { mc.Vec3 {} }
+    let v = e.velocity
+    s.set_velocity(id, mc.Vec3.new(v.x / 2.0 + push.x, std.num.min(0.4, v.y / 2.0 + hard), v.z / 2.0 + push.z))
+}
+
+/// Lets effects run out and removes what died a second ago.
+fn Server.live<G: Game>(mut s: Server, mut g: G) {
+    let over: Vec<(EntityId, mc.Effect)> = []
+    let gone: Vec<EntityId> = []
+    let now = s.ticks
+    let all = s.entities.values_view_mut()
+    for e in mut all {
+        if e.life.dead && e.kind != mc.entity.PLAYER && now >= e.life.died + 20 { gone.push(e.id) }
+        for x in mut e.life.effects {
+            let .Some(left) = x.ticks else { continue }
+            x.ticks = .Some(left.saturating_sub(1))
+            if left <= 1 { over.push((e.id, x.effect)) }
+        }
+    }
+    for (id, effect) in over { if s.remove_effect(id, effect) { let _ = g.on(mut s, .EffectOver { entity: id, effect }) } }
+    for id in gone { s.remove_entity(id) }
+}

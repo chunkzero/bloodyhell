@@ -7,25 +7,41 @@ const REACH: f64 = 7.0
 pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
     if !to.is_sane() { return }
     let _ = s.entities.modify(id) { e =>
-        e.pos = to
+        // What they ride decides where they are, a bed or death that they stay.
+        let stays = e.vehicle.is_some() || e.bed.is_some() || e.life.dead
+        e.pos = if stays { mc.Pos { at: e.pos.at, ..to } } else { to }
         e.on_ground = on_ground
     }
+    let lands = if s.entities.get_view(id) is .Some(e) { e.gliding && on_ground } else { false }
+    if lands { let _ = s.edit_entity(id) { e => e.gliding = false } }
+    s.swims(id)
 }
 
 /// Only tells others when something changed.
 pub fn Server.posed(mut s: Server, id: EntityId, sneaking: bool, sprinting: bool) {
     let .Some(e) = s.entities.get_view(id) else { return }
     if e.sneaking == sneaking && e.sprinting == sprinting { return }
-    let _ = s.edit_entity(id) { e =>
+    let _ = s.entities.modify(id) { e =>
         e.sneaking = sneaking
         e.sprinting = sprinting
     }
+    s.post(s.viewers(id), .Look { entity: id })
+    s.swims(id)
+}
+
+/// Who sprints in water swims.
+priv fn Server.swims(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if !e.sprinting && !e.swimming { return }
+    let swims = e.sprinting && s.block(e.world, e.pos.at.block()).has_fluid()
+    if swims != e.swimming { let _ = s.edit_entity(id) { e => e.swimming = swims } }
 }
 
 pub fn Server.swing(mut s: Server, id: EntityId) { s.post(s.viewers(id), .Swing { entity: id }) }
 
 pub fn Server.hold(mut s: Server, id: EntityId, slot: u32) {
     if slot > 8 { return }
+    if s.players.get_view(id) is .Some(p) && p.held != slot && p.using is .Some(u) && u.hand is .Main { let _ = s.stop_using(id) }
     let _ = s.players.modify(id) { p => p.held = slot }
     s.post(s.viewers(id), .Worn { entity: id })
 }
