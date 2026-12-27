@@ -123,6 +123,9 @@ pub const CRAFTED: u32 = 45
 /// What hangs on the mouse while an inventory is open.
 pub const CURSOR: u32 = 46
 
+/// Whether updates reach them.
+fn Player.hears(p: Player) -> bool { p.entered && !p.suspended }
+
 /// Front ends call this with the number of chunks a client can take each tick. 0 pauses.
 pub fn Server.set_pace(mut s: Server, id: EntityId, chunks: f32) {
     let _ = s.players.modify(id) { p => p.pace = if chunks >= 0.0 { std.num.min(chunks, 64.0) } else { 0.0 } }

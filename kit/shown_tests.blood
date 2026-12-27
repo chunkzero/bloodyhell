@@ -113,3 +113,14 @@ test "a denied step doesn't undo where the game put the player instead" {
     k.turn()
     assert k.server.entities.get(a)?.pos.at.x == 5.5
 }
+
+test "a client that is away gets nothing, not even moves" {
+    let (k, a, b) = hall()
+    let one = pig(mut k, 2.0)
+    k.turn()
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.suspend(a)
+    let _ = k.server.entities.modify(one) { e => e.pos.at.x = 2.5 }
+    k.turn()
+    assert k.got(a).is_empty() && k.got(b).any { u => u is .Move { entity, .. } && entity == one }
+}
