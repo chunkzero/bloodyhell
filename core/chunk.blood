@@ -45,6 +45,23 @@ pub fn Section.of(ids: [u16], biome: mc.Biome = mc.biome.PLAINS) -> Section {
     s
 }
 
+/// Builds a section from its `palette` and `packed`. `None` if they don't fit together.
+pub fn Section.from_packed(move blocks: Vec<u16>, move places: Vec<u8>, biome: mc.Biome = mc.biome.PLAINS) -> Option<Section> {
+    let n = blocks.len()
+    let highest: u8 = 0
+    match places.len() {
+        0 => if n != 1 { return .None },
+        2048 => if n < 16 { for p in places { highest = std.num.max(highest, std.num.max(p & 15, p >> 4)) } },
+        4096 => if n < 256 { for p in places { highest = std.num.max(highest, p) } },
+        8192 => for i in 0..4096u64 { if (places[i * 2].to_u64() | places[i * 2 + 1].to_u64() << 8) >= n { return .None } },
+        _ => return .None,
+    }
+    if n == 0 || highest >= n || n > 65535 || blocks.any({ id => id >= mc.data.KIND.len() }) { return .None }
+    let fill = mc.Block { id: blocks[0] }
+    if places.is_empty() { blocks = [] }
+    .Some(Section { fill, blocks, places, biome })
+}
+
 /// Where a block is in a section's lists.
 fn slot_of(x: i32, y: i32, z: i32) -> u64 { ((y & 15) << 8 | (z & 15) << 4 | (x & 15)).to_u64() }
 
@@ -177,6 +194,9 @@ pub fn Chunk.height(c: Chunk, x: i32, z: i32, counts: mc.Block -> bool) -> i32 {
 
 /// Grows with every change, so that what was made of a chunk can be kept.
 pub fn Chunk.version(c: Chunk) -> u64 { c.version }
+
+/// Whether blocks changed since the game gave it or `Server.take_edited` told of it.
+pub fn Chunk.edited(c: Chunk) -> bool { c.edited }
 
 /// Every block that carries data, such as signs and chests, with its data or `.End`. `y` counts from the bottom of the
 /// world, `x` and `z` from the corner of the chunk.

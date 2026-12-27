@@ -21,6 +21,8 @@ const SYNCED: str = "worldgen/biome chat_type trim_pattern trim_material wolf_va
 
 pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, std.json.Bad, zip.Error } {
     let jar = zip.Archive.from_bytes(std.sys.Fs.read(".cache/minestom-data.jar")?)?
+    let version = std.json.Value.parse_bytes(zip.Archive.from_bytes(std.sys.Fs.read(".cache/server.jar")?)?.bytes("version.json", zip.Options.default())?)?
+    save("data/generated", "version", "namespace mc.data\n\n/// Counts the changes Mojang made to names and saved data, up to the version all of this is from.\npub const VERSION: u32 = ${number(version, "world_version")}\n")?
     let blocks = std.json.Value.parse_bytes(jar.bytes("$JAR/block.json", zip.Options.default())?)?
     let states = block_tables(blocks)?
     block_tags(kind_names(blocks), blocks, std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?)?
