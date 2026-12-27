@@ -18,11 +18,23 @@ struct Link {
     /// It got the packets that start the game.
     entered: bool = false
     spawned: bool = false
-    dimension: i32 = 0
     /// A block that broke at a touch, whose end the client will announce as well.
     broken: Option<mc.BlockPos> = .None
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
+    /// The world and dimension it was last sent to.
+    world: Option<bloodyhell.WorldId> = .None
+    dimension: i32 = 0
+    /// Changes of dimension it hasn't confirmed, and whether `later` waits for them.
+    changes: Vec<bool> = []
+    /// Packets for after each of those that it waits for.
+    later: Vec<Vec<Vec<u8>>> = []
+    /// Loading screens so far, which are told apart by number.
+    screens: u32 = 0
+    dead: bool = false
+    age: u32 = 0
+    /// When it was asked for an answer, in nanoseconds, or 0 once it has given one.
+    pinged: u64 = 0
     /// Packs it has yet to get, as places in the options, and the pieces it asked for of the first.
     packs: Vec<u64> = []
     pieces: Vec<u64> = []
@@ -38,12 +50,21 @@ struct Link {
     closing: bool = false
 }
 
-fn Link.new() -> Link { Link { who: Who { name: "", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
+fn Link.new() -> Link { Link { who: Who { name: "", language: "en_us", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
 
-fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.out.push(bedrock.wire.put_packet(p)) }
+fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.push(bedrock.wire.put_packet(p)) }
+
+/// How many packets wait for a client that doesn't say it has changed dimension.
+const LATEST: u64 = 8192
+
+fn Link.push(mut l: Link, move packet: Vec<u8>) {
+    let n = l.later.len()
+    if n == 0 { l.out.push(packet) } else if l.later[n - 1].len() < LATEST { l.later[n - 1].push(packet) } else { l.refuse(mc.Text.of("Took too long to change worlds")) }
+}
 
 /// Tells the client why it can't stay.
 fn Link.refuse(mut l: Link, why: mc.Text) {
+    l.later.clear()
     l.send(bedrock.wire.packet.Disconnect { reason: .Kicked, message: .Message { message: why.to_legacy() } })
     l.closing = true
 }
@@ -98,6 +119,7 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins
                 }
                 l.player = .Some(id)
                 skins.insert(id, l.who.skin.clone())
+                s.prefer(mut g, id, bloodyhell.Settings { language: l.who.language.clone() })
                 for p in options.packs { s.pack_answered(mut g, id, p.id, .Loaded) }
             }
             .Send(names) => l.queue_packs(options.packs, names),

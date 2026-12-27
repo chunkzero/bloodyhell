@@ -15,6 +15,27 @@ pub struct Player {
     /// `CRAFTED` and `CURSOR`.
     pub slots: Vec<Stack>
     pub held: u32 = 0
+    pub abilities: Abilities = Abilities {}
+    pub flying: bool = false
+    /// From 0 to 4. Clients show more of their own commands and tools from 2.
+    pub permission: u8 = 0
+    pub settings: Settings = Settings {}
+    /// The keys they hold.
+    pub keys: Keys = Keys {}
+    /// From 0 to 20.
+    pub food: u8 = 20
+    pub saturation: f32 = 5.0
+    pub level: u32 = 0
+    /// How much of the next level they have, from 0 to 1.
+    pub experience: f32 = 0.0
+    /// The item in use, until they let go or have finished it.
+    pub using: Option<Using> = .None
+    /// Items and the tick from which they can be used again.
+    pub cooldowns: Vec<(mc.Item, u64)> = []
+    /// Where they appear after death. The first place they got unless `set_respawn` changes it.
+    pub respawn: Option<Place> = .None
+    /// Whose eyes they see through.
+    pub camera: Option<EntityId> = .None
     /// The inventory they look at.
     pub open: Option<InventoryId> = .None
     pub listing: Listing = Listing {}
@@ -40,9 +61,49 @@ pub struct Player {
     /// How many chunks they get each tick, and what is left over from the last ones.
     pace: f32 = 12.0
     quota: f32 = 0.0
-    pub mining: mc.Mining = mc.Mining {}
     digging: Option<Digging> = .None
 }
+
+/// What a player can do beyond the rules of survival. `set_mode` sets them to what is usual for the mode.
+@derive(Copy, Eq)
+pub struct Abilities {
+    pub may_fly: bool = false
+    /// Nothing but the void and `/kill` hurts them.
+    pub invulnerable: bool = false
+    pub instant_break: bool = false
+    /// Blocks per tick, about: 0.05 is usual.
+    pub fly_speed: f32 = 0.05
+    /// How far the view widens, 0.1 being usual. Java only. Walking speed is `mc.attribute.MOVEMENT_SPEED`.
+    pub view_scale: f32 = 0.1
+}
+
+pub fn GameMode.abilities(m: GameMode) -> Abilities {
+    let free = m is .Creative | .Spectator
+    Abilities { may_fly: free, invulnerable: free, instant_break: m is .Creative }
+}
+
+/// What a player chose in their client.
+@derive(Eq)
+pub struct Settings {
+    pub language: str = "en_us"
+    pub left_handed: bool = false
+    /// A bit for each of cape, jacket, left and right sleeve, left and right leg, and hat. Bedrock doesn't tell.
+    pub skin_parts: u8 = 127
+}
+
+@derive(Copy, Eq)
+pub struct Keys {
+    pub forward: bool = false
+    pub back: bool = false
+    pub left: bool = false
+    pub right: bool = false
+    pub jump: bool = false
+    pub sneak: bool = false
+    pub sprint: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Place { pub world: WorldId, pub at: mc.Pos }
 
 pub const SLOTS: u64 = 47
 
@@ -93,10 +154,13 @@ pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
     let _ = s.players.remove(id)
 }
 
-/// Puts a player into a world: once when they join, and again to change worlds.
+/// Puts a player into a world: once when they join, and again to change worlds. Brings them back to life
+/// if they are dead.
 pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
+    let details: Vec<Detail> = [.LeftHanded(p.settings.left_handed), .SkinParts(p.settings.skin_parts)]
+    let e = s.entities.get_cloned(id) ?? Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, details, born: s.ticks }
     let first = !s.entities.contains(id)
     let epoch = if s.entities.get_view(id) is .Some(e) { e.epoch + 1 } else { 0 }
     if !first {
@@ -104,9 +168,23 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         s.forget_view(id)
         s.remove_entity(id)
     }
+    let was_dead = e.life.dead
+    let fresh = Entity { world, pos: at, seen: at, vehicle: .None, passengers: [], leash: .None, bed: .None, gliding: false, velocity: mc.Vec3 {}, epoch, ..e }
+    if was_dead {
+        fresh.life = Life { attributes: fresh.life.attributes.clone(), geared: fresh.life.geared.clone() }
+        fresh.life.health = fresh.attribute(mc.attribute.MAX_HEALTH).to_f32()
+        fresh.on_fire = false
+    }
     let _ = s.players.modify(id) { p =>
         p.entered = true
         p.sent = true
+        p.camera = .None
+        p.using = .None
+        if p.respawn.is_none() { p.respawn = .Some(Place { world, at }) }
+        if was_dead {
+            p.food = 20
+            p.saturation = 5.0
+        }
     }
     s.post([id], .Enter { world, at })
     if first {
@@ -114,7 +192,8 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         s.post(s.everyone(), .ListAdd { player: id })
     }
     s.show_sky(id, world)
-    s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, epoch })
+    s.insert_entity(fresh)
+    s.geared(id)
     s.look_from(id, at.at.block().chunk())
 }
 
@@ -127,8 +206,36 @@ pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) {
 }
 
 pub fn Server.set_mode(mut s: Server, id: EntityId, mode: GameMode) {
-    let _ = s.players.modify(id) { p => p.mode = mode }
+    let _ = s.players.modify(id) { p =>
+        p.mode = mode
+        p.abilities = Abilities { fly_speed: p.abilities.fly_speed, view_scale: p.abilities.view_scale, ..mode.abilities() }
+        p.flying = mode is .Spectator || (p.flying && p.abilities.may_fly)
+    }
     s.post([id], .Mode { mode })
+}
+
+pub fn Server.set_abilities(mut s: Server, id: EntityId, abilities: Abilities) {
+    let _ = s.players.modify(id) { p =>
+        p.abilities = abilities
+        p.flying = p.flying && abilities.may_fly
+    }
+    s.post([id], .Abilities)
+}
+
+/// Makes a player fly, or land.
+pub fn Server.set_flying(mut s: Server, id: EntityId, on: bool) {
+    let _ = s.players.modify(id) { p => p.flying = on && p.abilities.may_fly }
+    s.post([id], .Abilities)
+}
+
+pub fn Server.set_permission(mut s: Server, id: EntityId, level: u8) {
+    let _ = s.players.modify(id) { p => p.permission = std.num.min(level, 4) }
+    s.post([id], .Permission)
+}
+
+pub fn Server.set_respawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
+    let _ = s.players.modify(id) { p => p.respawn = .Some(Place { world, at }) }
+    s.post([id], .Compass { at: at.at.block(), world })
 }
 
 pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
@@ -139,7 +246,10 @@ pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
         worn = worn || p.held == index
     }
     s.post([id], .Slot { index })
-    if worn { s.post(s.viewers(id), .Worn { entity: id }) }
+    if worn {
+        s.post(s.viewers(id), .Worn { entity: id })
+        s.geared(id)
+    }
 }
 
 /// Changes how far a player sees. The server's `max_view` is the limit.
@@ -203,7 +313,7 @@ priv fn Server.unwatch(mut s: Server, id: EntityId, world: WorldId, at: mc.Chunk
     if !had { return }
     let now = s.ticks
     let _ = s.worlds.modify(s.source(world)) { w => let _ = w.chunks.modify(at) { c => c.left = now } }
-    for e in hidden { if e != id { s.post([id], .Hide { entity: e }) } }
+    for e in hidden { if e != id && s.shows(e, id) { s.post([id], .Hide { entity: e }) } }
     s.post([id], .DropChunk { at })
 }
 
@@ -280,8 +390,9 @@ priv fn Server.watch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPo
     }
     s.post([id], .Chunk { world, at })
     for e in inside {
-        if e == id { continue }
-        if s.entities.get_view(e) is .Some(x) { s.post([id], .Show { entity: e, at: x.seen }) }
+        if e != id && s.shows(e, id) { s.appear([id], e) }
     }
     true
 }
+
+priv fn Server.shows(s: Server, id: EntityId, to: EntityId) -> bool { if s.entities.get_view(id) is .Some(e) { e.audience.includes(to) } else { false } }

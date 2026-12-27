@@ -1,0 +1,37 @@
+/// The types inside `Detail`, and setting one.
+namespace bloodyhell
+
+@derive(Copy, Eq)
+pub struct Quaternion { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
+
+/// Both from 0 to 15.
+@derive(Copy, Eq)
+pub struct Brightness { pub block: u8, pub sky: u8 }
+
+/// `level` is from 1 to 5.
+@derive(Copy, Eq)
+pub struct Villager { pub kind: mc.VillagerType = mc.villager_type.PLAINS, pub profession: mc.Profession = mc.profession.NONE, pub level: i32 = 1 }
+
+@derive(Copy, Eq)
+pub struct Horse { pub coat: mc.HorseCoat, pub marking: mc.HorseMarking = mc.horse_marking.NONE }
+
+@derive(Copy, Eq)
+pub struct TropicalFish { pub pattern: mc.FishPattern, pub base: mc.Dye, pub color: mc.Dye }
+
+/// Whose skin a mannequin has. `textures` and `signature` are what Mojang's session server gives out; with
+/// neither, the client looks the name up.
+@derive(Eq)
+pub struct Profile { pub name: str = "", pub textures: str = "", pub signature: str = "" }
+
+/// Changes what only some kinds of entity have, such as `.Baby(true)`. What a kind doesn't have, nobody
+/// sees. Bedrock shows what it knows of: colors, variants, sizes, ages and moods, but no poses of armor
+/// stands and nothing about how a display looks.
+pub fn Server.set_detail(mut s: Server, id: EntityId, d: Detail) -> bool {
+    s.edit_entity(id) { e => e.set(d) }
+}
+
+/// The same without telling anyone, for use in `edit_entity`.
+pub fn Entity.set(mut e: Entity, d: Detail) {
+    for i in 0..e.details.len() { if e.details[i].key() == d.key() { return e.details[i] = d.clone() } }
+    e.details.push(d.clone())
+}

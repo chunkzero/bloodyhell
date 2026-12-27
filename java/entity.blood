@@ -1,0 +1,234 @@
+/// How entities look and feel to Java clients.
+namespace java
+
+/// What `SetEntityData` sends. Each kind of entity numbers its entries in its own way, and a client drops the
+/// connection over a wrong one, so `put_detail` is generated.
+struct Metadata { list: Vec<java.wire.Meta> = [] }
+
+fn Metadata.put(mut m: Metadata, index: u8, value: java.wire.MetaValue) {
+    for i in 0..m.list.len() { if m.list[i].index == index { return m.list[i] = java.wire.Meta { index, value: value.clone() } } }
+    m.list.push(java.wire.Meta { index, value: value.clone() })
+}
+
+/// Sets some bits of an entry that is `usual` until then.
+fn Metadata.bits(mut m: Metadata, index: u8, mask: u8, value: u8, usual: u8) {
+    let had = usual
+    for x in m.list { if x.index == index && x.value is .Byte(b) { had = b.to_u8() } }
+    m.put(index, .Byte((had & ~mask | value).to_i8()))
+}
+
+/// An entry that is a number to `java.wire`'s union, by its place in there.
+fn tagged(kind: i32, v: u16) -> java.wire.MetaValue {
+    let o = std.bytes.Bytes.new()
+    mc.put_varint(mut o, kind)
+    mc.put_varint(mut o, v.to_i32())
+    let r = std.bytes.Reader.new(o)
+    java.wire.MetaValue.get(mut r) ?? .Int(0)
+}
+
+fn vec3f(v: mc.Vec3) -> java.wire.Vec3f { java.wire.Vec3f { x: v.x.to_f32(), y: v.y.to_f32(), z: v.z.to_f32() } }
+
+fn maybe_pos(p: Option<mc.BlockPos>) -> Option<java.wire.BlockPos> { if p is .Some(p) { .Some(wire_pos(p)) } else { .None } }
+
+fn maybe_block(b: Option<mc.Block>) -> i32 { if b is .Some(b) { b.id.to_i32() } else { 0 } }
+
+fn maybe_id(e: Option<bloodyhell.EntityId>) -> Option<i32> { if e is .Some(e) { .Some(e.raw.to_i32()) } else { .None } }
+
+fn plain_id(e: Option<bloodyhell.EntityId>) -> i32 { maybe_id(e) ?? 0 }
+
+fn next_id(e: Option<bloodyhell.EntityId>) -> i32 { if e is .Some(e) { e.raw.to_i32() + 1 } else { 0 } }
+
+fn turn(q: bloodyhell.Quaternion) -> java.wire.MetaValue { .Quaternion(java.wire.Quaternion { x: q.x, y: q.y, z: q.z, w: q.w }) }
+
+fn villager(v: bloodyhell.Villager) -> java.wire.MetaValue { .Villager { kind: v.kind.id.to_i32(), profession: v.profession.id.to_i32(), level: v.level } }
+
+fn profile(p: bloodyhell.Profile) -> java.wire.MetaValue {
+    let textures = java.wire.Property { name: "textures", value: p.textures.clone(), signature: if p.signature.is_empty() { .None } else { .Some(p.signature.clone()) } }
+    let partial = java.wire.PartialProfile {
+        name: if p.name.is_empty() { .None } else { .Some(p.name.clone()) }, properties: if p.textures.is_empty() { [] } else { [textures] },
+    }
+    .Profile(java.wire.PlayerHead { profile: .Partial(partial) })
+}
+
+fn brightness(b: Option<bloodyhell.Brightness>) -> i32 { if b is .Some(b) { b.block.to_i32() << 4 | b.sky.to_i32() << 20 } else { -1 } }
+
+fn parrot(p: Option<mc.ParrotVariant>) -> Option<i32> { if p is .Some(p) { .Some(p.id.to_i32()) } else { .None } }
+
+fn shell(d: Option<mc.Dye>) -> i8 { if d is .Some(d) { d.id.to_i8() } else { 16 } }
+
+fn horse(h: bloodyhell.Horse) -> i32 { (h.coat.id | h.marking.id << 8).to_i32() }
+
+/// Six patterns are for small fish, six for large ones.
+fn fish(f: bloodyhell.TropicalFish) -> i32 { (f.pattern.id / 6 | f.pattern.id % 6 << 8).to_i32() | f.base.id.to_i32() << 16 | f.color.id.to_i32() << 24 }
+
+fn rabbit(r: mc.RabbitVariant) -> i32 { if r == mc.rabbit_variant.KILLER_BUNNY { 99 } else { r.id.to_i32() } }
+
+fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    // Projectiles name who shot them here, falling blocks their block and pictures where they face.
+    let data = plain_id(e.owner)
+    for d in e.details {
+        if d is .Block(b) { data = b.id.to_i32() }
+        if d is .Facing(f) { data = f.id().to_i32() }
+    }
+    put(mut o, java.wire.server.AddEntity {
+        id: id.raw.to_i32(), uuid: e.uuid, kind: e.kind.id.to_i32(), x: at.at.x, y: at.at.y, z: at.at.z, yaw: at.yaw, pitch: at.pitch,
+        head_yaw: e.head ?? at.yaw, velocity: vec3(e.velocity), data,
+    })
+    put_look(mut o, s, id)
+    if !e.kind.is_living() { return }
+    put_worn(mut o, s, id)
+    if !e.life.attributes.is_empty() { put_attributes(mut o, s, id, .None) }
+    for x in e.life.effects { put_effect(mut o, s, id, x.effect) }
+}
+
+fn put_look(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let m = Metadata {}
+    let flags: u8 = 0
+    for (on, bit) in [(e.on_fire, 1u8), (e.sneaking, 2), (e.sprinting, 8), (e.swimming, 16), (e.invisible, 32), (e.glowing, 64), (e.gliding, 128)] { if on { flags |= bit } }
+    m.put(0, .Byte(flags.to_i8()))
+    m.put(2, .OptionalText(e.name.clone()))
+    m.put(3, .Bool(e.name.is_some() && !e.name_hidden))
+    m.put(4, .Bool(e.silent))
+    m.put(5, .Bool(e.no_gravity))
+    m.put(6, tagged(20, pose_id(e.shown_pose())))
+    if e.kind.is_living() {
+        let using: u8 = if s.players.get_view(id) is .Some(p) && p.using is .Some(u) { if u.hand is .Main { 1 } else { 3 } } else { 0 }
+        m.put(8, .Byte(using.to_i8()))
+        m.put(9, .Float(e.life.health))
+        let seen = e.life.effects.filter { x => x.particles }
+        m.put(10, .Particles([.EntityEffect(mc.data.EFFECT_COLORS[x.effect.id] | -16777216) for x in seen]))
+        m.put(11, .Bool(!seen.is_empty() && !seen.any({ x => !x.ambient })))
+        m.put(14, .OptionalPos(maybe_pos(e.bed)))
+        if e.kind == mc.entity.PLAYER { m.put(17, .Float(e.life.absorption)) }
+    }
+    for d in e.details { put_detail(mut m, mc.data.CLASS[e.kind.id], d) }
+    put(mut o, java.wire.server.SetEntityData { id: id.raw.to_i32(), data: m.list.clone() })
+}
+
+priv fn pose_id(p: bloodyhell.Pose) -> u16 {
+    match p {
+        .Standing => 0, .Gliding => 1, .Sleeping => 2, .Swimming => 3, .SpinAttack => 4, .Sneaking => 5, .LongJumping => 6, .Dying => 7, .Croaking => 8,
+        .UsingTongue => 9, .Sitting => 10, .Roaring => 11, .Sniffing => 12, .Emerging => 13, .Digging => 14, .Sliding => 15, .Shooting => 16, .Inhaling => 17,
+    }
+}
+
+fn put_worn(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let g = s.gear(id)
+    let items: Vec<java.wire.Equipment> = [
+        java.wire.Equipment { slot: .MainHand, item: slot(g.main) }, java.wire.Equipment { slot: .OffHand, item: slot(g.off) },
+        java.wire.Equipment { slot: .Feet, item: slot(g.feet) }, java.wire.Equipment { slot: .Legs, item: slot(g.legs) },
+        java.wire.Equipment { slot: .Chest, item: slot(g.chest) }, java.wire.Equipment { slot: .Head, item: slot(g.head) },
+    ]
+    if !s.players.contains(id) {
+        items.push(java.wire.Equipment { slot: .Body, item: slot(g.body) })
+        items.push(java.wire.Equipment { slot: .Saddle, item: slot(g.saddle) })
+    }
+    put(mut o, java.wire.server.SetEquipment { id: id.raw.to_i32(), items })
+}
+
+/// One attribute, or all that aren't as the client expects.
+fn put_attributes(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, only: Option<mc.Attribute>) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let attributes: Vec<java.wire.EntityAttribute> = []
+    for a in e.life.attributes {
+        if (only is .Some(k) && a.kind != k) || !mc.data.RANGES[a.kind.id].shown { continue }
+        attributes.push(java.wire.EntityAttribute { attribute: a.kind.id.to_i32(), base: e.base(a.kind), modifiers: [java.wire.AttributeModifier {
+            id: m.name.clone(), amount: m.amount, operation: match m.how { .Add => .AddValue, .MultiplyBase => .AddMultipliedBase, .MultiplyTotal => .AddMultipliedTotal },
+        } for m in a.modifiers] })
+    }
+    if !attributes.is_empty() { put(mut o, java.wire.server.UpdateAttributes { entity: id.raw.to_i32(), attributes }) }
+}
+
+fn put_effect(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, effect: mc.Effect) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let .Some(x) = e.effect(effect) else { return put(mut o, java.wire.server.RemoveMobEffect { entity: id.raw.to_i32(), effect: effect.id.to_i32() }) }
+    put(mut o, java.wire.server.UpdateMobEffect {
+        entity: id.raw.to_i32(), effect: effect.id.to_i32(), amplifier: x.amplifier.to_i32(), duration: if x.ticks is .Some(t) { std.num.min(t, 0x7fff_ffff).to_i32() } else { -1 },
+        flags: java.wire.EffectFlags { ambient: x.ambient, particles: x.particles, icon: x.icon },
+    })
+}
+
+fn put_damage(mut o: std.bytes.Bytes, id: bloodyhell.EntityId, d: bloodyhell.Damage) {
+    put(mut o, java.wire.server.DamageEvent {
+        entity: id.raw.to_i32(), kind: d.kind.id.to_i32(), cause: maybe_id(d.by), direct: maybe_id(if d.with.is_some() { d.with } else { d.by }),
+        pos: if d.from is .Some(at) { .Some(vec3(at)) } else { .None },
+    })
+}
+
+fn act_code(a: bloodyhell.Act) -> u8 {
+    match a {
+        .RabbitJump => 1, .GolemAttack => 4, .TamingSmoke => 6, .TamingHearts => 7, .ShakeOffWater => 8, .FinishUsing => 9, .EatGrass => 10, .GolemOfferFlower => 11,
+        .VillagerHearts => 12, .VillagerAngry => 13, .VillagerHappy => 14, .WitchMagic => 15, .ZombieCured => 16, .FireworkExplode => 17, .LoveHearts => 18,
+        .GuardianAttackSound => 21, .GolemHideFlower => 34, .Totem => 35, .Poof => 60,
+    }
+}
+
+/// Short steps go as differences in 1/4096 blocks. The client adds them to a rounded position, so both
+/// ends have to be rounded before they are subtracted.
+fn put_move(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, from: mc.Pos, to: mc.Pos, on_ground: bool) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (entity, head_yaw) = (id.raw.to_i32(), e.head ?? to.yaw)
+    let step = [units(to.at.x) - units(from.at.x), units(to.at.y) - units(from.at.y), units(to.at.z) - units(from.at.z)]
+    // Whoever rides is where its vehicle is.
+    if e.vehicle.is_none() && (step[0].abs() > 32767 || step[1].abs() > 32767 || step[2].abs() > 32767) {
+        put(mut o, java.wire.server.EntityPositionSync { id: entity, position: .Linear(vec3(to.at)), yaw: to.yaw, pitch: to.pitch, head_yaw, on_ground })
+    } else if from.at == to.at || e.vehicle.is_some() {
+        put(mut o, java.wire.server.MoveEntityRot { id: entity, yaw: to.yaw, pitch: to.pitch, on_ground })
+    } else {
+        put(mut o, java.wire.server.MoveEntityPosRot {
+            id: entity, yaw: to.yaw, pitch: to.pitch,
+            movement: java.wire.Movement { on_ground, by: java.wire.Delta { x: step[0].to_i16(), y: step[1].to_i16(), z: step[2].to_i16() } },
+        })
+    }
+    if from.yaw != to.yaw && e.head.is_none() { put(mut o, java.wire.server.RotateHead { id: entity, yaw: to.yaw }) }
+}
+
+priv fn units(v: f64) -> i64 { std.f64.floor(v * 4096.0 + 0.5).to_i64() }
+
+/// Everything about a player that a client forgets when it changes worlds.
+fn Link.state(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    l.send(abilities(s, id))
+    l.send(permission(s, id))
+    l.send(health(s, id))
+    l.send(experience(s, id))
+    let o = std.bytes.Bytes.new()
+    put_look(mut o, s, id)
+    put_attributes(mut o, s, id, .None)
+    if s.entities.get_view(id) is .Some(e) { for x in e.life.effects { put_effect(mut o, s, id, x.effect) } }
+    l.output.push_bytes(o)
+}
+
+fn health(s: bloodyhell.Server, id: bloodyhell.EntityId) -> java.wire.server.SetHealth {
+    let (food, saturation) = if s.players.get_view(id) is .Some(p) { (p.food.to_i32(), p.saturation) } else { (20i32, 5.0f32) }
+    java.wire.server.SetHealth { health: if s.entities.get_view(id) is .Some(e) { e.life.health } else { 20.0 }, food, saturation }
+}
+
+fn experience(s: bloodyhell.Server, id: bloodyhell.EntityId) -> java.wire.server.SetExperience {
+    let .Some(p) = s.players.get_view(id) else { return java.wire.server.SetExperience {} }
+    java.wire.server.SetExperience { progress: p.experience, level: std.num.min(p.level, 0x7fff_ffff).to_i32() }
+}
+
+fn permission(s: bloodyhell.Server, id: bloodyhell.EntityId) -> java.wire.server.EntityEvent {
+    java.wire.server.EntityEvent { entity: id.raw.to_i32(), event: 24 + (if s.players.get_view(id) is .Some(p) { std.num.min(p.permission, 4) } else { 0 }) }
+}
+
+fn abilities(s: bloodyhell.Server, id: bloodyhell.EntityId) -> java.wire.server.PlayerAbilities {
+    let .Some(p) = s.players.get_view(id) else { return java.wire.server.PlayerAbilities { abilities: java.wire.Abilities {} } }
+    let a = p.abilities
+    java.wire.server.PlayerAbilities {
+        abilities: java.wire.Abilities { invulnerable: a.invulnerable, flying: p.flying, can_fly: a.may_fly, instant_break: a.instant_break },
+        fly_speed: a.fly_speed, walk_speed: a.view_scale,
+    }
+}
+
+/// Tilts the view away from where the damage came from.
+fn Link.tilt(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, d: bloodyhell.Damage) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let from = d.from
+    for source in [d.by, d.with] { if source is .Some(x) && s.entities.get_view(x) is .Some(x) { from = .Some(x.pos.at) } }
+    let .Some(from) = from else { return }
+    let yaw = std.f64.atan2(from.z - e.pos.at.z, from.x - e.pos.at.x) * 57.29577951308232 - e.pos.yaw.to_f64()
+    l.send(java.wire.server.HurtAnimation { id: id.raw.to_i32(), yaw: yaw.to_f32() })
+}

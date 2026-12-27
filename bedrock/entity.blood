@@ -1,0 +1,318 @@
+/// How entities look and feel to Bedrock clients.
+namespace bedrock
+
+fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (unique_id, runtime_id, metadata, head_yaw) = (id.raw.to_i64(), id.raw.to_u64(), looks(s, id), e.head ?? at.yaw)
+    if s.players.get_view(id) is .Some(p) {
+        add(mut o, bedrock.wire.packet.AddPlayer {
+            uuid: p.uuid, name: p.name.clone(), runtime_id, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, held: item(p.holding()),
+            game_mode: mode(p.mode), metadata, abilities: abilities(s, id).abilities,
+        })
+        put_worn(mut o, s, id)
+    } else if (e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY) && !stands_in(e) {
+        return add(mut o, bedrock.wire.packet.AddItemActor { unique_id, runtime_id, item: item(e.stack()), pos: at.at, velocity: e.velocity, metadata })
+    } else if e.kind == mc.entity.PAINTING {
+        let (title, direction) = ("Kebab", 0i32)
+        for d in e.details {
+            if d is .Painting(p) { title = words(p.name()) }
+            if d is .Facing(f) { direction = match f { .West => 1, .North => 2, .East => 3, _ => 0 } }
+        }
+        return add(mut o, bedrock.wire.packet.AddPainting { unique_id, runtime_id, pos: at.at, direction, title })
+    } else {
+        let kind = if e.kind == mc.entity.BLOCK_DISPLAY { "minecraft:falling_block" } else if stands_in(e) { "minecraft:armor_stand" } else { bedrock.data.ACTOR[e.kind.id].clone() }
+        add(mut o, bedrock.wire.packet.AddActor {
+            unique_id, runtime_id, kind, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, body_yaw: at.yaw, metadata,
+        })
+        if e.worn != (bloodyhell.Gear {}) { put_worn(mut o, s, id) }
+    }
+    if !e.kind.is_living() { return }
+    put_health(mut o, s, id)
+    for a in e.life.attributes { put_attribute(mut o, s, id, a.kind) }
+    for x in e.life.effects { put_effect(mut o, s, id, x.effect) }
+}
+
+/// Whether Bedrock has nothing like it, so that an invisible armor stand takes its place: item frames, mannequins
+/// and markers, displays of text or nothing, and an item without a stack, which would be an error to the client.
+fn stands_in(e: bloodyhell.Entity) -> bool {
+    if e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY { return e.stack().is_empty() }
+    e.kind == mc.entity.TEXT_DISPLAY || e.kind == mc.entity.INTERACTION || (bedrock.data.ACTOR[e.kind.id].is_empty() && e.kind != mc.entity.BLOCK_DISPLAY)
+}
+
+/// Shows that an entity looks different.
+fn put_look(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY {
+        // Which item it is can only be told anew.
+        add(mut o, bedrock.wire.packet.RemoveActor { unique_id: id.raw.to_i64() })
+        return put_entity(mut o, s, id, e.pos)
+    }
+    add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id) })
+}
+
+/// `skull_and_roses` as `SkullAndRoses`.
+priv fn words(name: str) -> str {
+    let out = ""
+    for w in name.split("_") {
+        let first = std.text.ascii_upper_str(w)
+        if !w.is_empty() { out.push("${first[..1]}${w[1..]}") }
+    }
+    out
+}
+
+fn put_place(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, to: mc.Pos, on_ground: bool) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let pos = if s.players.contains(id) { eyes(to.at) } else { to.at }
+    add(mut o, bedrock.wire.packet.MoveActorAbsolute { runtime_id: id.raw.to_u64(), flags: if on_ground { 1 } else { 0 }, pos, pitch: to.pitch, yaw: to.yaw, head_yaw: e.head ?? to.yaw })
+}
+
+fn put_worn(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let g = s.gear(id)
+    let (runtime_id, held) = (id.raw.to_u64(), if s.players.get_view(id) is .Some(p) { p.held.to_u8() } else { 0 })
+    add(mut o, bedrock.wire.packet.MobEquipment { runtime_id, item: item(g.main), slot: held, hotbar_slot: held })
+    add(mut o, bedrock.wire.packet.MobEquipment { runtime_id, item: item(g.off), slot: 0, hotbar_slot: 0, window: 119 })
+    add(mut o, bedrock.wire.packet.MobArmorEquipment { runtime_id, helmet: item(g.head), chestplate: item(g.chest), leggings: item(g.legs), boots: item(g.feet), body: item(g.body) })
+    // A saddle is only a flag here.
+    if !g.saddle.is_empty() { add(mut o, bedrock.wire.packet.SetActorData { runtime_id, metadata: looks(s, id) }) }
+}
+
+fn link(vehicle: bloodyhell.EntityId, rider: bloodyhell.EntityId, kind: bedrock.wire.LinkKind) -> bedrock.wire.ActorLink {
+    bedrock.wire.ActorLink { ridden_id: vehicle.raw.to_i64(), rider_id: rider.raw.to_i64(), kind, immediate: true }
+}
+
+priv fn attribute(name: str, value: f32, max: f32, usual: f32) -> bedrock.wire.Attribute {
+    bedrock.wire.Attribute { name: name.clone(), value, max, default: usual, default_max: max }
+}
+
+fn put_health(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let max = e.attribute(mc.attribute.MAX_HEALTH).to_f32()
+    // Less than half a heart would look like death.
+    add(mut o, bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [
+        attribute("minecraft:health", std.f32.ceil(e.life.health), max, max), attribute("minecraft:absorption", e.life.absorption, 2048.0, 0.0),
+    ] })
+}
+
+/// Most of Java's attributes mean nothing to a Bedrock client.
+fn put_attribute(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, kind: mc.Attribute) {
+    if kind == mc.attribute.MAX_HEALTH { return put_health(mut o, s, id) }
+    let value = s.attribute(id, kind).to_f32()
+    for (known, name) in [
+        (mc.attribute.MOVEMENT_SPEED, "movement"), (mc.attribute.ATTACK_DAMAGE, "attack_damage"), (mc.attribute.FOLLOW_RANGE, "follow_range"),
+        (mc.attribute.KNOCKBACK_RESISTANCE, "knockback_resistance"), (mc.attribute.LUCK, "luck"), (mc.attribute.JUMP_STRENGTH, "horse.jump_strength"),
+    ] { if known == kind { add(mut o, bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [attribute("minecraft:$name", value, 3.4e38, value)] }) } }
+}
+
+/// Bedrock's numbers of `mc.Effect`, 0 for those it lacks.
+const EFFECTS: [i32; 41] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0, 24, 0, 0, 27, 26, 0, 28, 29, 30, 31, 36, 32, 33, 34, 35, 37, 0]
+
+fn put_effect(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, effect: mc.Effect) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (runtime_id, number) = (id.raw.to_u64(), EFFECTS[effect.id])
+    if number == 0 { return }
+    let .Some(x) = e.effect(effect) else { return add(mut o, bedrock.wire.packet.MobEffect { runtime_id, action: .Remove, effect: number, ticks: 0 }) }
+    let ticks = if x.ticks is .Some(t) { std.num.min(t, 0x7fff_ffff).to_i32() } else { -1 }
+    add(mut o, bedrock.wire.packet.MobEffect { runtime_id, effect: number, amplifier: x.amplifier.to_i32(), particles: x.particles, ticks, ambient: x.ambient })
+}
+
+fn event(a: bloodyhell.Act) -> Option<bedrock.wire.ActorEventKind> {
+    .Some(match a {
+        .RabbitJump => .Jump, .GolemAttack => .StartAttacking, .TamingSmoke => .TamingFailed, .TamingHearts => .TamingSucceeded, .ShakeOffWater => .ShakeWetness,
+        .FinishUsing => .UseItem, .EatGrass => .EatGrass, .GolemOfferFlower => .StartOfferFlower, .GolemHideFlower => .StopOfferFlower, .VillagerHearts => .LoveHearts,
+        .VillagerAngry => .VillagerAngry, .VillagerHappy => .VillagerHappy, .WitchMagic => .WitchHatMagic, .ZombieCured => .ZombieConverting,
+        .FireworkExplode => .FireworksExplode, .LoveHearts => .InLoveHearts, .Totem => .TalismanActivate, .Poof | .GuardianAttackSound => return .None,
+    })
+}
+
+/// Everything about a player that their client has to know when it enters a world.
+fn Link.state(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    l.send(abilities(s, id))
+    l.send(hunger(s, id))
+    let o: Vec<Vec<u8>> = []
+    put_health(mut o, s, id)
+    put_attribute(mut o, s, id, mc.attribute.MOVEMENT_SPEED)
+    add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id) })
+    if s.entities.get_view(id) is .Some(e) { for x in e.life.effects { put_effect(mut o, s, id, x.effect) } }
+    for p in o { l.push(p.clone()) }
+}
+
+/// Food and experience.
+fn hunger(s: bloodyhell.Server, id: bloodyhell.EntityId) -> bedrock.wire.packet.UpdateAttributes {
+    let .Some(p) = s.players.get_view(id) else { return bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [] } }
+    bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [
+        attribute("minecraft:player.hunger", p.food.to_f32(), 20.0, 20.0), attribute("minecraft:player.saturation", p.saturation, 20.0, 5.0),
+        attribute("minecraft:player.level", std.num.min(p.level, 24791).to_f32(), 24791.0, 0.0), attribute("minecraft:player.experience", p.experience, 1.0, 0.0),
+    ] }
+}
+
+fn abilities(s: bloodyhell.Server, id: bloodyhell.EntityId) -> bedrock.wire.packet.UpdateAbilities {
+    let none = bedrock.wire.Abilities { unique_id: id.raw.to_i64(), layers: [] }
+    let .Some(p) = s.players.get_view(id) else { return bedrock.wire.packet.UpdateAbilities { abilities: none } }
+    let on: Vec<bedrock.wire.Ability> = []
+    if p.mode is .Survival | .Creative { on.append_move([.Build, .Mine]) }
+    if !(p.mode is .Spectator) { on.append_move([.DoorsAndSwitches, .OpenContainers, .AttackPlayers, .AttackMobs]) }
+    let a = p.abilities
+    for (has, ability) in [(a.instant_break, bedrock.wire.Ability.InstantBuild), (a.may_fly, .MayFly), (a.invulnerable, .Invulnerable), (p.flying, .Flying), (p.mode is .Spectator, .NoClip), (p.permission >= 2, bedrock.wire.Ability.OperatorCommands)] {
+        if has { on.push(ability) }
+    }
+    let commands: bedrock.wire.CommandPermission = match p.permission { 0 | 1 => .Any, 2 => .GameDirectors, 3 => .Admin, _ => .Owner }
+    bedrock.wire.packet.UpdateAbilities { abilities: bedrock.wire.Abilities {
+        permission: if p.permission >= 2 { .Operator } else { .Member }, commands,
+        layers: [bedrock.wire.AbilityLayer { allowed: 0xfffff, on: bedrock.wire.abilities(on), fly_speed: a.fly_speed }], ..none
+    } }
+}
+
+/// The two halves of an actor's looks: which flags are on, and everything else.
+priv struct Looks { on: Vec<bedrock.wire.ActorFlag>, list: Vec<bedrock.wire.Meta> = [], scale: f32 }
+
+priv fn Looks.put(mut l: Looks, key: bedrock.wire.MetaKey, value: bedrock.wire.MetaValue) { l.list.push(bedrock.wire.Meta { key, value: value.clone() }) }
+
+priv fn Looks.flag(mut l: Looks, f: bedrock.wire.ActorFlag, on: bool) { if on { l.on.push(f) } }
+
+fn looks(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<bedrock.wire.Meta> {
+    let .Some(e) = s.entities.get_view(id) else { return [] }
+    let l = Looks { on: [.HasCollision, .Breathing, .Climb], scale: e.attribute(mc.attribute.SCALE).to_f32() }
+    let using = if s.players.get_view(id) is .Some(p) { p.using.is_some() } else { false }
+    let stands_in = stands_in(e)
+    let pose = e.shown_pose()
+    for (on, flag) in [
+        (!e.no_gravity && e.kind != mc.entity.BLOCK_DISPLAY && e.kind != mc.entity.ITEM_DISPLAY && !stands_in, bedrock.wire.ActorFlag.HasGravity), (e.on_fire, .OnFire), (pose is .Sneaking, .Sneaking),
+        (e.sprinting, .Sprinting), (pose is .Swimming, .Swimming), (pose is .Gliding, .Gliding), (pose is .Sleeping, .Sleeping), (pose is .Sitting, .Sitting), (pose is .Roaring, .Roaring),
+        (pose is .Sniffing, .Sniffing), (pose is .Emerging, .Emerging), (pose is .Digging, .Digging), (pose is .Croaking, .Croaking), (pose is .SpinAttack, .DamageNearbyMobs),
+        (e.invisible || stands_in, .Invisible), (e.silent, .Silent), (e.vehicle.is_some(), .Riding), (e.leash.is_some(), .Leashed), (!e.worn.saddle.is_empty(), .Saddled), (using, .UsingItem),
+        (e.name.is_some(), .ShowName), (e.name.is_some() && !e.name_hidden, .AlwaysShowName),
+    ] { l.flag(flag, on) }
+    let name = if e.name is .Some(n) { n.to_legacy() } else if s.players.get_view(id) is .Some(p) { p.name.clone() } else { "" }
+    for d in e.details { if d is .Text(t) {
+        name = t.to_legacy()
+        l.on.append_move([.ShowName, .AlwaysShowName])
+    } }
+    l.put(.Name, .Str(name))
+    let size = mc.data.SIZES[e.kind.id]
+    l.put(.Width, .Float(size.width))
+    l.put(.Height, .Float(size.height))
+    l.put(.LeashHolder, .Long(if e.leash is .Some(h) { h.raw.to_i64() } else { -1 }))
+    if e.owner is .Some(o) { l.put(.Owner, .Long(o.raw.to_i64())) }
+    if e.vehicle is .Some(v) && s.entities.get_view(v) is .Some(v) {
+        let up = bloodyhell.seat(v.kind, e.kind) + (if e.kind == mc.entity.PLAYER { EYES } else { 0.0 })
+        l.put(.SeatOffset, .Vec3(mc.Vec3.new(0.0, up, 0.0)))
+    }
+    if e.kind == mc.entity.PLAYER {
+        l.put(.PlayerFlags, .Byte(if e.bed.is_some() { 2 } else { 0 }))
+        l.put(.BedPosition, .Pos(e.bed ?? mc.BlockPos.new(0, 0, 0)))
+    }
+    // Up to eight effects of seven bits, the last bit for ambient ones.
+    let (effects, n) = (0i64, 0u64)
+    for x in e.life.effects {
+        if !x.particles || n == 8 || EFFECTS[x.effect.id] == 0 { continue }
+        effects = effects << 7 | EFFECTS[x.effect.id].to_i64() << 1 | (if x.ambient { 1 } else { 0 })
+        n += 1
+    }
+    l.put(.VisibleMobEffects, .Long(effects))
+    for d in e.details { l.detail(d, e.kind) }
+    l.put(.Scale, .Float(l.scale))
+    let out = bedrock.wire.flags(l.on)
+    out.append_move(l.list)
+    out
+}
+
+priv const CATS: [i32; 11] = [9, 1, 4, 5, 10, 6, 7, 2, 3, 8, 0]
+
+priv const PROFESSIONS: [i32; 15] = [0, 8, 11, 6, 7, 1, 2, 4, 12, 5, 13, 14, 3, 10, 9]
+
+priv const VILLAGES: [i32; 7] = [1, 2, 0, 3, 4, 5, 6]
+
+/// What Bedrock has of a `Detail`. Cows, pigs, chickens and wolves keep their usual variant, since those are
+/// properties that a server has to define first.
+priv fn Looks.detail(mut l: Looks, d: bloodyhell.Detail, kind: mc.EntityKind) {
+    match d {
+        .Baby(v) => {
+            l.flag(.Baby, v)
+            if v { l.scale *= 0.55 }
+        }
+        .Small(v) => {
+            l.flag(.Baby, v)
+            if v { l.scale *= 0.5 }
+        }
+        .Size(v) => {
+            l.put(.Variant, .Int(v))
+            l.scale *= if kind == mc.entity.PHANTOM { 1.0 + 0.15 * v.to_f32() } else { 0.1 + v.to_f32() }
+        }
+        .Block(b) => l.put(.Variant, .Int(block_id(b))),
+        .Color(v) | .Collar(v) => l.put(.ColorIndex, .Byte(v.id.to_u8())),
+        // Counted from black.
+        .ShellColor(v) => l.put(.Variant, .Int(if v is .Some(c) { 15 - c.id.to_i32() } else { 16 })),
+        .Horse(v) => {
+            l.put(.Variant, .Int(v.coat.id.to_i32()))
+            l.put(.MarkVariant, .Int(v.marking.id.to_i32()))
+        }
+        .TropicalFish(v) => {
+            l.put(.Variant, .Int((v.pattern.id / 6).to_i32()))
+            l.put(.MarkVariant, .Int((v.pattern.id % 6).to_i32()))
+            l.put(.ColorIndex, .Byte(v.base.id.to_u8()))
+            l.put(.ColorTwoIndex, .Byte(v.color.id.to_u8()))
+        }
+        .Villager(v) => {
+            l.put(.Variant, .Int(PROFESSIONS[v.profession.id]))
+            l.put(.MarkVariant, .Int(VILLAGES[v.kind.id]))
+            l.put(.TradeTier, .Int(v.level.saturating_sub(1)))
+        }
+        .Cat(v) => l.put(.Variant, .Int(CATS[v.id])),
+        .Frog(v) => l.put(.Variant, .Int(if v == mc.frog_variant.TEMPERATE { 0 } else if v == mc.frog_variant.COLD { 1 } else { 2 })),
+        .Axolotl(v) => l.put(.Variant, .Int(if v == mc.axolotl_variant.WILD { 3 } else if v == mc.axolotl_variant.CYAN { 1 } else { v.id.to_i32() })),
+        .Llama(v) => l.put(.Variant, .Int(v.id.to_i32())),
+        .Fox(v) => l.put(.Variant, .Int(v.id.to_i32())),
+        .Parrot(v) => l.put(.Variant, .Int(v.id.to_i32())),
+        .Rabbit(v) => l.put(.Variant, .Int(v.id.to_i32())),
+        .Mooshroom(v) => l.put(.Variant, .Int(v.id.to_i32())),
+        .Strength(v) => l.put(.Strength, .Int(v)),
+        .PuffState(v) => l.put(.PuffedState, .Byte(std.num.clamp(v, 0, 2).to_u8())),
+        .Width(v) => l.put(.Width, .Float(v)),
+        .Height(v) => l.put(.Height, .Float(v)),
+        .Radius(v) => l.put(.CloudRadius, .Float(v)),
+        .CloudColor(v) => l.put(.EffectColor, .Int(v)),
+        .Air(v) => l.put(.AirSupply, .Short(std.num.clamp(v, -32768, 32767).to_i16())),
+        .Fuse(v) => {
+            l.put(.FuseTime, .Int(v))
+            l.flag(.Ignited, true)
+        }
+        .InvulnerableTime(v) => l.put(.InvulnerableTicks, .Int(v)),
+        .ShieldHeight(v) => l.put(.PeekId, .Int(v.to_i32())),
+        .Hooked(v) | .Beam(v) => l.target(.Target, v),
+        .CenterHead(v) => l.target(.TargetA, v),
+        .LeftHead(v) => l.target(.TargetB, v),
+        .RightHead(v) => l.target(.TargetC, v),
+        .Owner(v) => l.flag(.Tamed, v.is_some()),
+        .Tamed(v) => l.flag(.Tamed, v),
+        .Sitting(v) => l.flag(.Sitting, v),
+        .Sheared(v) => l.flag(.Sheared, v),
+        .Charged(v) => l.flag(.Powered, v),
+        .Swelling(v) | .Ignited(v) => l.flag(.Ignited, v),
+        .Chest(v) => l.flag(.Chested, v),
+        .Aggressive(v) | .Screaming(v) => l.flag(.Angry, v),
+        .NoAi(v) => l.flag(.NoAi, v),
+        .Critical(v) => l.flag(.Critical, v),
+        .Dancing(v) => l.flag(.Dancing, v),
+        .Celebrating(v) => l.flag(.Celebrating, v),
+        .ChargingCrossbow(v) => l.flag(.Charging, v),
+        .Climbing(v) => l.flag(.WallClimbing, v),
+        .Eating(v) => l.flag(.Eating, v),
+        .Rearing(v) | .StandingUp(v) => l.flag(.Standing, v),
+        .Rolling(v) => l.flag(.Rolling, v),
+        .Sneezing(v) => l.flag(.Sneezing, v),
+        .Lying(v) | .OnBack(v) => l.flag(.LayingDown, v),
+        .Interested(v) | .Begging(v) => l.flag(.Interested, v),
+        .Crouching(v) => l.flag(.Sneaking, v),
+        .Sleeping(v) => l.flag(.Sleeping, v),
+        .PlayingDead(v) => l.flag(.PlayingDead, v),
+        .Shaking(v) => l.flag(.Shaking, v),
+        .Converting(v) | .ImmuneZombification(v) => l.flag(.Shaking, v),
+        .Blazing(v) => l.flag(.OnFire, v),
+        .Egg(v) => l.flag(.Pregnant, v),
+        .LayingEgg(v) => l.flag(.LayingEgg, v),
+        .Trusting(v) => l.flag(.Trusting, v),
+        _ => (),
+    }
+}
+
+priv fn Looks.target(mut l: Looks, key: bedrock.wire.MetaKey, of: Option<bloodyhell.EntityId>) { l.put(key, .Long(if of is .Some(e) { e.raw.to_i64() } else { 0 })) }
