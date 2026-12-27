@@ -381,7 +381,7 @@ available_actor_identifiers#119 nbt:nbt
 request_chunk_radius#69 radius:zigzag32 max_radius:u8
 chunk_radius_updated#70 radius:zigzag32
 network_chunk_publisher_update#121 pos:pos radius:varuint saved:[u32]chunk=[]
-server_bound_loading_screen#312 state:LoadingState id:?u32=.None
+serverbound_loading_screen#312 state:LoadingState id:?u32=.None
 set_local_player_as_initialized#113 runtime_id:varulong
 client_cache_status#129 enabled:bool=false
 
@@ -469,3 +469,588 @@ network_stack_latency#115 timestamp:i64 needs_response:bool=false
 enum RespawnState u8 searching ready client_ready
 enum SpawnKind zigzag32 player world
 enum ViolationSeverity zigzag32 warning final_warning terminating
+
+# Everything else.
+
+# The world.
+
+enum TitleAction zigzag32 clear reset title subtitle action_bar durations title_json subtitle_json action_bar_json
+enum TextureShiftAction u8 invalid initialize start set_enabled sync
+enum HudElement zigzag32 paper_doll armor tooltips touch_controls crosshair hotbar health progress_bar hunger air_bubbles \
+    horse_health status_effects item_text
+enum HudVisibility zigzag32 hide reset
+enum EffectAction u8 add=1 modify remove
+enum MovementEffectKind zigzag32 glide_boost dolphin_boost geyser_boost
+enum ShakeKind u8 positional rotational
+enum ShakeAction u8 add stop
+type SoundTarget runtime_id:varulong
+type Sound name:string pos:sound_pos volume:f32=1.0 pitch:f32=1.0 loops:zigzag32=0 ignore_range:bool=false handle:?u64=.None \
+    start_at:?f32=.None delay:?f32=.None attach_to:?SoundTarget=.None
+union SoundChange varuint
+  stop _again:u8=0
+  volume _again:u8=1 :f32
+  pitch _again:u8=2 :f32
+  fade _again:u8=3 seconds:f32 volume:f32
+  seek _again:u8=4 :f32
+  pause _again:u8=5
+  resume _again:u8=6
+enum MapMarker u8 white green red blue cross_white triangle_red square_white sign pink orange yellow teal triangle_green \
+    small_square_white mansion monument no_draw village_desert village_plains village_savanna village_snowy village_taiga \
+    jungle_temple witch_hut trial_chambers abandoned_camp buried_ancient_city buried_mineshaft desert_pyramid warm_ocean_ruins
+type MapDecoration kind:MapMarker rotation:u8=0 x:u8 y:u8 label:string="" color:u32=0xffffffff
+enum MapObjectKind i32 actor block
+type MapObject kind:MapObjectKind actor:?zigzag64=.None pos:?pos=.None
+# `color` is 0xaabbggrr here.
+type PixelRequest color:u32 index:u16
+type DimensionDefinition name:string min_y:zigzag32 height:zigzag32 generator:Generator id:zigzag32 pack:uuid=std.Uuid.nil() \
+    default_biome:string="" cloud_height:zigzag32=192 clouds:bool=true
+type Feature name:string json:bytes
+type ClockState id:varulong time:zigzag32 paused:bool=false
+type TimeMarker id:varulong name:string time:zigzag32 period:?i32=.None
+type Clock id:varulong name:string time:zigzag32 paused:bool=false markers:[]TimeMarker=[]
+union ClockUpdate varuint
+  sync :[]ClockState
+  register :[]Clock
+  add_markers clock:varulong markers:[]TimeMarker
+  remove_markers clock:varulong markers:[]varulong
+type VoxelShape x_size:u8 y_size:u8 z_size:u8 cells:[]u8 xs:[]f32 ys:[]f32 zs:[]f32
+type VoxelShapeName name:string id:u16
+type StructureSettings palette:string="default" ignore_actors:bool=false ignore_blocks:bool=false allow_non_ticking_chunks:bool=false \
+    size:pos offset:pos=mc.BlockPos.new(0,0,0) last_editor:zigzag64=0 rotation:StructureRotation=.None mirror:StructureMirror=.None \
+    animation:StructureAnimation=.None animation_seconds:f32=0.0 integrity:f32=100.0 seed:u32=0 pivot:vec3=mc.Vec3{}
+enum StructureRotation u8 none quarter half three_quarters
+enum StructureMirror u8 none x z both
+enum StructureAnimation u8 none layers blocks
+enum StructureBlockKind zigzag32 data save load corner invalid export
+enum StructureRequest u8 export_from_save=1 export_from_load query_saved
+enum StructureResponse u8 export=1 query
+enum GraphicsParameter u8 sky_zenith_color sky_horizon_color horizon_blend_min horizon_blend_max horizon_blend_start \
+    horizon_blend_mie_start rayleigh_strength sun_mie_strength moon_mie_strength sun_glare_shape chlorophyll cdom \
+    suspended_sediment waves_depth waves_frequency waves_frequency_scaling waves_speed waves_speed_scaling waves_shape \
+    waves_octaves waves_mix waves_pull waves_direction_increment midtones_contrast highlights_contrast shadows_contrast \
+    highlights_gain highlights_gamma highlights_offset highlights_saturation midtones_gain midtones_gamma midtones_offset \
+    midtones_saturation shadows_gain shadows_gamma shadows_offset shadows_saturation highlights_min shadows_max temperature \
+    sun_color sun_illuminance moon_color moon_illuminance flash_color flash_illuminance ambient_color ambient_illuminance \
+    emissive_desaturation sky_intensity orbital_offset_degrees
+type GraphicsKeyframe time:f32 value:vec3
+
+# What the sky, fog and water look like, in layers.
+enum BoolOperation string override alpha_blend and nand or nor xor xnor
+enum FloatOperation string override alpha_blend add subtract multiply minimum maximum
+enum ColorOperation string override alpha_blend add subtract multiply
+type ColorInts red:i32 green:i32 blue:i32 alpha:i32=255
+union LayerValue varuint
+  bool value:bool operation:BoolOperation=.Override
+  float value:f32 operation:FloatOperation=.Override min:?f32=.None max:?f32=.None
+  color value:ColorInts operation:ColorOperation=.Override
+  str value:string _operation:string="override"
+# `ease` is a place in the list of Easing.
+type LayerTransition ticks:varuint current_tick:varuint=0 ease:zigzag32=0 clock:string=""
+union LayerAttributeValue varuint
+  constant :LayerValue
+  transition from:LayerValue to:LayerValue over:LayerTransition
+  noise from:LayerValue to:LayerValue over:LayerTransition local_ticks:varuint noise:string alignment:u8=0 alignment_value:varuint=0
+type LayerAttribute name:string value:LayerAttributeValue
+type LayerSettings priority:i32=0 weight:f32=1.0 enabled:bool=true paused:bool=false
+type Layer name:string dimension:zigzag32=0 settings:LayerSettings=bedrock.wire.LayerSettings{} attributes:[]LayerAttribute
+union LayerUpdate varuint
+  layers :[]Layer
+  settings layer:string dimension:zigzag32=0 settings:LayerSettings
+  attributes layer:string dimension:zigzag32=0 attributes:[]LayerAttribute
+  remove layer:string dimension:zigzag32=0 attributes:[]string
+
+# Debug shapes.
+union DebugMarker string
+  clear=cleardebugmarkers _marker:bool=false
+  add_cube=adddebugmarkercube _marker:bool=true text:string pos:vec3 color:u32=0xffffffff milliseconds:u64
+enum ShapeKind u8 line box sphere circle text arrow cylinder pyramid ellipsoid cone
+union ShapeDetails varuint
+  none
+  arrow end:?vec3=.None head_length:?f32=.None head_radius:?f32=.None segments:?u8=.None
+  text text:string use_rotation:bool=false background:?u32=.None line_gap:f32=0.0 depth_test:bool=true show_backface:bool=true \
+    show_backface_text:bool=true
+  box size:vec3
+  line end:vec3
+  sphere segments:u8=20
+  cylinder radius_x:Vec2 radius_z:Vec2 height:f32 segments:u8=20
+  pyramid width:f32 depth:?f32=.None height:f32
+  ellipsoid radii:vec3 segments:u8=20
+  cone radii:Vec2 height:f32 segments:u8=20
+# Without a `kind` the shape `id` is removed.
+type Shape id:varulong kind:?ShapeKind=.None pos:?vec3=.None scale:?f32=.None rotation:?vec3=.None seconds_left:?f32=.None \
+    max_distance:?f32=.None color:?u32=.None dimension:?zigzag32=.None attached_to:?zigzag64=.None details:ShapeDetails=.None
+
+# Players and interfaces.
+
+enum BossAction u8 show register_player hide unregister_player health title appearance texture request
+enum BossColor u8 pink blue red green yellow purple rebecca_purple white
+enum BossOverlay u8 progress notched_6 notched_10 notched_12 notched_20
+enum SortOrder zigzag32 ascending descending
+union ScoreEntry varuint
+  remove _name:string="remove" id:zigzag64 objective:?string=.None
+  player _name:string="changeplayer" id:zigzag64 objective:string score:i32 unique_id:zigzag64
+  actor _name:string="changeentity" id:zigzag64 objective:string score:i32 unique_id:zigzag64
+  name _name:string="changefakeplayer" id:zigzag64 objective:string score:i32 name:string
+enum IdentityAction u8 register clear
+type ScoreIdentity id:zigzag64 player:?zigzag64=.None
+enum WaypointAction u8 none add remove update
+type WaypointPosition pos:vec3 dimension:zigzag32=0
+# `changed`: 1 visible, 2 position, 4 texture, 8 color, 16 client position, 32 actor.
+type Waypoint group:uuid changed:u32 visible:?bool=.None pos:?WaypointPosition=.None texture:?string=.None icon_size:?Vec2=.None \
+    color:?i32=.None client_position:?bool=.None unique_id:?zigzag64=.None action:WaypointAction
+union PlayerLocationKind varuint
+  at _again:zigzag32=0 pos:vec3
+  hidden _again:zigzag32=1
+union AbilityValue u8
+  on=1 value:bool _number:f32=0.0
+  number=2 _on:bool=false value:f32
+union OverrideChange varuint
+  clear _name:string="clearoverrides"
+  remove _name:string="removeoverride"
+  int _name:string="setintoverride" :i32
+  float _name:string="setfloatoverride" :f32
+type ArmorDamage slot:zigzag32 damage:i16
+type Enchantment kind:u8 level:u8
+type EnchantOption cost:u8 slot:i32=0 when_equipped:[]Enchantment=[] when_held:[]Enchantment=[] when_worn:[]Enchantment=[] name:string \
+    recipe:varuint
+enum FurnaceKind u8 none furnace blast_furnace smoker
+enum FurnaceTab zigzag32 none food items blocks search inventory
+enum FurnaceLayout zigzag32 none inventory_only default
+enum InventoryLayout zigzag32 none inventory_only default recipe_book_only
+enum LeftTab zigzag32 none construction equipment items nature search survival
+enum RightTab zigzag32 none full_screen crafting armor
+enum ControlScheme u8 locked_player_relative_strafe camera_relative camera_relative_strafe player_relative player_relative_strafe
+enum GraphicsMode u8 simple fancy advanced ray_traced
+enum StoreOffer u8 marketplace dressing_room server_page
+enum CreditsState zigzag32 start end
+type TransferScreen title:?string=.None body:?string=.None show_title:?bool=.None show_body:?bool=.None cancel_text:?string=.None \
+    show_cancel:?bool=.None cancel_after:?f32=.None
+enum MatchState u8 idle matchmaking found canceled player_left_party player_left_server server_shutdown timed_out requeue_as_party
+type MatchTrigger player:?string=.None is_local:?bool=.None
+type Party id:string is_leader:bool
+type DataUpdate name:string value:DataValue updates:u32
+union DataValue varuint
+  number :f64
+  bool :bool
+  str :string
+union DataChange varuint
+  update :DataUpdate
+  change name:string updates:u32 value:DataValue
+  remove :string
+union PackSettingValue varuint
+  number :f32
+  bool :bool
+  str :string
+  list :[]string
+type SignedChat key_id:string sender_id:string message_id:string scan_text:string redacted_text:string author:string signature:string
+type ChatFormat name_prefix:?string=.None name_suffix:?string=.None prefix:?string=.None suffix:?string=.None
+enum AudioKind string music sound concurrent_music=concurrentmusic
+type AudioRegistration id:string metadata:string server_content:string playback_content:string
+enum MusicState string local online not_found=notfound pending
+type MusicFailure state:MusicState description:string
+enum CloseCause u8 unknown user_closed server_requested user_busy client_not_ready invalid_contents ui_failed ui_canceled
+enum CloseKind u8 request closed confirmed
+enum ScreenCloseReason string closed=programmaticclose all_closed=programmaticcloseall canceled=clientcanceled busy=userbusy \
+    invalid=invalidform
+enum FormCancelReason u8 closed busy
+enum DragState u8 start stop
+
+# Containers and recipes.
+
+enum ContainerKind i8 none=-9 inventory=-1 container workbench furnace enchantment brewing_stand anvil dispenser dropper hopper cauldron \
+    minecart_chest minecart_hopper horse beacon structure_editor trade command_block jukebox armor hand compound_creator \
+    element_constructor material_reducer lab_table loom lectern grindstone blast_furnace smoker stonecutter cartography hud \
+    jigsaw_editor smithing_table chest_boat decorated_pot crafter disc_press=38 virtual_container
+enum StackStatus u8 ok error invalid_request_action_type action_request_not_allowed screen_handler_end_request_failed \
+    item_request_action_handler_commit_failed invalid_request_craft_action_type invalid_craft_request invalid_craft_request_screen \
+    invalid_craft_result invalid_craft_result_index invalid_craft_result_item invalid_item_net_id missing_created_output_container \
+    failed_to_set_created_item_output_slot request_already_in_progress failed_to_init_sparse_container result_transfer_failed \
+    expected_item_slot_not_fully_consumed expected_anywhere_item_not_fully_consumed item_already_consumed_from_slot \
+    consumed_too_much_from_slot mismatch_slot_expected_consumed_item mismatch_slot_expected_consumed_item_net_id_variant \
+    failed_to_match_expected_slot_consumed_item failed_to_match_expected_allowed_anywhere_consumed_item \
+    consumed_item_out_of_allowed_slot_range consumed_item_not_allowed player_not_in_creative_mode \
+    invalid_experimental_recipe_request failed_to_craft_creative failed_to_get_level_recipe failed_to_find_recipe_by_net_id \
+    mismatched_crafting_size missing_input_sparse_container mismatched_recipe_for_input_grid_items empty_craft_results \
+    failed_to_enchant missing_input_item insufficient_player_level_to_enchant missing_material_item missing_actor \
+    unknown_primary_effect primary_effect_out_of_range primary_effect_unavailable secondary_effect_out_of_range \
+    secondary_effect_unavailable dst_container_equal_to_created_output_container \
+    dst_container_and_slot_equal_to_src_container_and_slot failed_to_validate_src_slot failed_to_validate_dst_slot \
+    invalid_adjusted_amount invalid_item_set_type invalid_transfer_amount cannot_swap_item cannot_place_item \
+    unhandled_item_set_type invalid_removed_amount invalid_region cannot_drop_item cannot_destroy_item invalid_source_container \
+    item_not_consumed invalid_num_crafts invalid_craft_result_stack_size cannot_remove_item cannot_consume_item screen_stack_error
+type StackSlotResult slot:u8 hotbar_slot:u8 count:u8 stack_id:?zigzag32=.None name:string="" filtered_name:?string=.None \
+    durability_correction:zigzag32=0
+type ContainerResult container:ContainerName slots:[]StackSlotResult
+# Without `containers` rather than with none when the request was refused.
+type StackResult status:StackStatus=.Ok request:zigzag32 containers:?[]ContainerResult=.None
+# 32767 as `meta` accepts any.
+union Descriptor string
+  name name:string meta:zigzag32=32767
+  molang=tags expression:string _meta:zigzag32=32767
+  tag=item_tag tag:string _meta:zigzag32=32767
+union IngredientKind varuint
+  none _meta:zigzag32=32767
+  item :Descriptor
+type Ingredient item:IngredientKind count:zigzag32=1
+union Unlock zigzag32
+  items _present:bool=true :[]Ingredient
+  always _present:bool=false
+  in_water _present:bool=false
+  many_items _present:bool=false
+# `block` is where it is crafted, such as "crafting_table" or "furnace"; `net_id` is what item stack requests call it.
+type Shapeless id:string inputs:[]Ingredient outputs:[]plain_item uuid:uuid block:string="crafting_table" priority:zigzag32=0 \
+    unlock:?Unlock=.None net_id:varuint
+type Shaped id:string width:zigzag32 height:zigzag32 inputs:[]Ingredient outputs:[]plain_item uuid:uuid block:string="crafting_table" \
+    priority:zigzag32=0 symmetric:bool=true unlock:?Unlock=.None net_id:varuint
+type MultiRecipe uuid:uuid net_id:varuint
+type SmithingTransform id:string template:Ingredient base:Ingredient addition:Ingredient result:plain_item \
+    block:string="smithing_table" net_id:varuint
+type SmithingTrim id:string template:Ingredient base:Ingredient addition:Ingredient block:string="smithing_table" net_id:varuint
+type PotionMix input:zigzag32 input_meta:zigzag32 reagent:zigzag32 reagent_meta:zigzag32 output:zigzag32 output_meta:zigzag32
+type PotionContainerMix input:zigzag32 reagent:zigzag32 output:zigzag32
+type ReducerOutput item:zigzag32 count:zigzag32
+# `input` is an item's id times 65536 plus its meta.
+type Reducer input:zigzag32 outputs:[]ReducerOutput
+enum UnlockKind u32 empty initial new remove remove_all
+type TrimPattern item:string id:string
+type TrimMaterial id:string color:string item:string
+
+# Commands.
+
+enum CommandRank string any game_directors=gamedirectors admin host owner internal
+# `kind` is 0x100000 plus a parser's number, or 0x300000 or 0x4100000 plus the place of an enum in `enums` or `dynamic_enums`,
+# or 0x1000000 plus the place of a suffix. `options`: 1 collapses an enum, 2 has a semantic constraint, 4 is a chained command.
+type CommandParameter name:string kind:u32 optional:bool=false options:u8=0
+type CommandOverload chaining:bool=false parameters:[]CommandParameter=[]
+# `aliases` is the place of an enum, or 0xffffffff for no aliases.
+type Command name:string description:string="" flags:u16=0 rank:CommandRank=.Any aliases:u32=0xffffffff chained:[]u32=[] \
+    overloads:[]CommandOverload
+type CommandEnum name:string values:[]u32
+type ChainedValue index:varuint value:varuint
+type ChainedCommand name:string values:[]ChainedValue
+type DynamicEnum name:string values:[]string
+type EnumConstraint value:u32 enum_index:u32 constraints:bytes
+enum SoftEnumAction u8 add remove set
+enum OutputKind string none last_output=lastoutput silent all_output=alloutput data_set=dataset
+type OutputMessage message:string success:bool=true parameters:[]string=[] raw:?string=.None
+union CommandBlockTarget u8
+  minecart runtime_id:varulong
+  block pos:pos mode:CommandBlockMode needs_redstone:bool conditional:bool
+enum CommandBlockMode varuint impulse repeating chain
+
+# Cameras.
+
+enum Easing string linear spring in_quad out_quad in_out_quad in_cubic out_cubic in_out_cubic in_quart out_quart in_out_quart in_quint \
+    out_quint in_out_quint in_sine out_sine in_out_sine in_expo out_expo in_out_expo in_circ out_circ in_out_circ in_bounce \
+    out_bounce in_out_bounce in_back out_back in_out_back in_elastic out_elastic in_out_elastic inverse_lerp
+# `kind` is a place in the list of Easing.
+type CameraEase kind:u8 seconds:f32
+type CameraSet preset:u32 ease:?CameraEase=.None pos:?vec3=.None rotation:?Vec2=.None facing:?vec3=.None view_offset:?Vec2=.None \
+    actor_offset:?vec3=.None default:?bool=.None ignore_starting_values:bool=false
+type FadeTimes fade_in:f32 wait:f32 fade_out:f32
+# From 0 to 1.
+type Rgb red:f32 green:f32 blue:f32
+type CameraFade times:?FadeTimes=.None color:?Rgb=.None
+type CameraTarget offset:?vec3=.None unique_id:i64
+type CameraFov degrees:f32 seconds:f32 ease:Easing=.Linear clear:bool=false
+enum SplineKind u8 catmull_rom linear
+type CameraProgress value:f32 time:f32 ease:Easing=.Linear
+type CameraRotation value:vec3 time:f32 ease:Easing=.Linear
+type CameraPath seconds:f32 kind:SplineKind points:[]vec3 progress:[]CameraProgress=[] rotations:[]CameraRotation=[] \
+    name:string="" from_json:bool=false
+type SplineProgress value:f32 time:f32 ease:?Easing=.None
+type SplineRotation value:vec3 time:f32 ease:?Easing=.None
+type SplineDefinition name:string seconds:f32 kind:string="catmullrom" points:[]vec3 progress:[]SplineProgress=[] \
+    rotations:[]SplineRotation=[]
+enum TargetMode u8 angle distance
+enum AimAssistAction u8 set clear
+enum PresetOperation u8 set add
+enum AudioListener u8 camera player
+type PresetAimAssist preset:?string=.None mode:?TargetMode=.None angle:?Vec2=.None distance:?f32=.None
+type CameraPreset name:string parent:string="" x:?f32=.None y:?f32=.None z:?f32=.None pitch:?f32=.None yaw:?f32=.None \
+    rotation_speed:?f32=.None snap_to_target:?bool=.None horizontal_limit:?Vec2=.None vertical_limit:?Vec2=.None \
+    continue_targeting:?bool=.None tracking_radius:?f32=.None view_offset:?Vec2=.None actor_offset:?vec3=.None radius:?f32=.None \
+    min_yaw:?f32=.None max_yaw:?f32=.None listener:?AudioListener=.None player_effects:?bool=.None aim_assist:?PresetAimAssist=.None \
+    control_scheme:?ControlScheme=.None inherit_starting_rotation:bool=false starting_rotation:?Vec2=.None
+type AimPriority id:string priority:i32
+type AimCategory name:string actors:[]AimPriority=[] blocks:[]AimPriority=[] block_tags:[]AimPriority=[] actor_families:[]AimPriority=[] \
+    actor_default:?i32=.None block_default:?i32=.None
+type AimItem item:string category:string
+type AimPreset id:string excluded_blocks:[]string=[] excluded_actors:[]string=[] excluded_block_tags:[]string=[] \
+    excluded_actor_families:[]string=[] liquid_targets:[]string=[] items:[]AimItem=[] default_item:?string=.None hand:?string=.None
+type AimActorPriority preset:i32 category:i32 actor:i32 priority:i32
+
+# Books, events, education and diagnostics.
+
+union BookChange varuint
+  replace_page page:zigzag32 text:string photo:string=""
+  add_page page:zigzag32 text:string photo:string=""
+  delete_page page:zigzag32
+  swap_pages page:zigzag32 with:zigzag32
+  sign title:string author:string xuid:string=""
+enum NpcRequestKind u8 set_actions execute_action execute_closing_commands set_name set_skin set_interact_text execute_opening_commands
+enum NpcDialogueAction zigzag32 open close
+enum PhotoKind u8 portfolio photo_item book
+enum LessonAction zigzag32 start complete restart
+enum AgentActionKind i32 attack=1 collect destroy detect_redstone detect_obstacle drop drop_all inspect inspect_data inspect_item_count \
+    inspect_item_detail inspect_item_space interact move place_block till transfer_item_to turn
+enum LabTableAction u8 combine react reset
+enum MultiplayerAction zigzag32 enable disable refresh_join_code
+enum SimpleEventKind u16 commands_enabled=1 commands_disabled unlock_world_template_settings
+enum Simulation u8 game editor test invalid
+enum UseMethod i32 unknown=-1 equip_armor eat attack consume throw shoot place fill_bottle fill_bucket pour_bucket use_tool interact \
+    retrieved dyed traded brushing_completed opened_vault
+enum TrackingAnswer u8 update destroy not_found
+# What the client counts for achievements. The kinds without a second number no longer have a place in the format.
+union EventKind zigzag32
+  achievement_awarded use_player_id:bool=false _kind:varuint=0 id:u8
+  actor_interact use_player_id:bool=false _kind:varuint=1 actor:zigzag64 interaction:u8 actor_type:zigzag32 variant:zigzag32 color:u8
+  portal_built use_player_id:bool=false _kind:varuint=2 dimension:zigzag32
+  portal_used use_player_id:bool=false _kind:varuint=3 from:zigzag32 to:zigzag32
+  mob_killed use_player_id:bool=false _kind:varuint=4 killer:zigzag64 victim:zigzag64 killer_type:zigzag32 cause:zigzag32 \
+    trade_tier:zigzag32 trader_name:string
+  cauldron_used use_player_id:bool=false _kind:varuint=5 color:varuint potion:i16 fill_level:i16
+  player_died use_player_id:bool=false _kind:varuint=6 attacker:zigzag32 attacker_variant:zigzag32 cause:zigzag32 in_raid:bool
+  boss_killed use_player_id:bool=false _kind:varuint=7 boss:zigzag64 party_size:zigzag32 boss_type:zigzag32
+  command_executed=11 use_player_id:bool=false _kind:varuint=8 successes:zigzag32 message_count:zigzag32 name:string messages:string
+  mob_born=13 use_player_id:bool=false _kind:varuint=9 actor_type:zigzag32 variant:zigzag32 color:u8
+  cauldron_interact=15 use_player_id:bool=false _kind:varuint=10 interaction:u8 item:i16
+  composter_interact use_player_id:bool=false _kind:varuint=11 interaction:u8 item:i16
+  bell_used use_player_id:bool=false _kind:varuint=12 item:i16
+  actor_definition use_player_id:bool=false _kind:varuint=13 name:string
+  raid_update use_player_id:bool=false _kind:varuint=14 wave:zigzag32 waves:zigzag32 won:bool
+  target_block_hit=23 use_player_id:bool=false _kind:varuint=15 redstone_level:zigzag32
+  piglin_barter use_player_id:bool=false _kind:varuint=16 item:zigzag32 was_targeting_player:bool
+  copper_waxed use_player_id:bool=false _kind:varuint=17 block:zigzag32
+  code_builder_action use_player_id:bool=false _kind:varuint=18 action:string
+  code_builder_score use_player_id:bool=false _kind:varuint=19 objective:string score:zigzag32
+  strider_ridden_in_lava use_player_id:bool=false _kind:varuint=21
+  sneaked_near_sculk_sensor use_player_id:bool=false _kind:varuint=21
+  careful_restoration use_player_id:bool=false _kind:varuint=21
+  item_used use_player_id:bool=false _kind:varuint=20 item:i16 aux:i32 method:UseMethod count:i32
+type AgentCapabilities can_modify_blocks:?bool=.None
+type MemoryUse category:u8 bytes:u64
+type ActorTiming name:string kind:string nanos:u64 percent:u8 pos:?vec3=.None dimension:?string=.None
+type SystemTiming name:string index:u64 nanos:u64 percent:u8
+type SystemCategory name:string index:u64
+type ScopeTiming label:string indentation:string high_nanos:u64 mid_nanos:u64 low_nanos:u64
+
+server_player_post_move_position#16 pos:vec3
+add_painting#22 unique_id:zigzag64 runtime_id:varulong pos:vec3 direction:zigzag32 title:string
+# Particles and sounds by number; 0x4000 plus a particle's number spawns one.
+level_event#25 event:zigzag32 pos:vec3=mc.Vec3{} data:zigzag32=0
+level_event_generic#124 event:zigzag32 data:rest
+level_sound_event#123 sound:string pos:vec3 data:zigzag32=-1 actor_type:string="" baby:bool=false global:bool=false unique_id:i64=-1 \
+    fire_at:?vec3=.None
+mob_effect#28 runtime_id:varulong action:EffectAction=.Add effect:zigzag32 amplifier:zigzag32=0 particles:bool=true ticks:zigzag32 \
+    tick:varulong=0 ambient:bool=false
+movement_effect#318 runtime_id:varulong effect:MovementEffectKind duration:zigzag32 tick:varulong=0
+motion_prediction_hints#157 runtime_id:varulong velocity:vec3 on_ground:bool
+client_movement_prediction_sync#322 flags:actor_flags scale:f32 width:f32 height:f32 speed:f32 underwater_speed:f32 lava_speed:f32 \
+    jump_strength:f32 health:f32 hunger:f32 friction:f32 bounciness:f32 air_drag:f32 unique_id:zigzag64 flying:bool
+block_pick_request#34 pos:pos with_data:bool hotbar_slot:u8
+actor_pick_request#35 unique_id:i64 hotbar_slot:u8 with_data:bool
+gui_data_pick_item#54 name:string effects:string="" hotbar_slot:i32
+hurt_armor#38 cause:zigzag32 damage:zigzag32 slots:varulong
+player_armor_damage#149 damages:[]ArmorDamage
+set_health#42 health:zigzag32
+set_last_hurt_by#96 actor_type:zigzag32
+death_info#189 cause:string messages:[]string=[]
+set_difficulty#60 difficulty:Difficulty
+set_default_game_type#105 mode:GameMode
+update_player_game_type#151 mode:GameMode unique_id:zigzag64 tick:varulong=0
+change_dimension#61 dimension:zigzag32 pos:vec3 respawn:bool=false loading_screen:?u32=.None
+dimension_data#180 dimensions:[]DimensionDefinition
+spawn_experience_orb#66 pos:vec3 amount:zigzag32
+spawn_particle_effect#118 dimension:u8=0 unique_id:zigzag64=-1 pos:vec3 name:string molang:?bytes=.None
+change_mob_property#182 unique_id:zigzag64 property:string on:bool=false text:string="" int:zigzag32=0 float:f32=0.0
+sync_actor_property#165 properties:nbt
+animate_entity#158 animation:string next_state:string="" stop_condition:string="" stop_version:i32=0 controller:string="" \
+    blend_out:f32=0.0 runtime_ids:[]varulong
+set_passenger_of_block#357 unique_id:zigzag64 seat:?BlockSeat=.None
+anvil_damage#141 pos:pos
+open_sign#303 pos:pos front:bool=true
+lectern_update#125 page:u8 page_count:u8 pos:pos
+record_started#352 pos:pos handle:u64
+sync_world_clocks#344 update:ClockUpdate
+feature_registry#191 features:[]Feature=[]
+voxel_shapes#337 shapes:[]VoxelShape names:[]VoxelShapeName custom_count:u16
+ticking_areas_load_status#179 waiting:bool
+simulation_type#168 kind:Simulation
+simple_event#64 event:SimpleEventKind
+jigsaw_structure_data#313 data:nbt
+current_structure_feature#314 name:string
+structure_block_update#90 pos:pos name:string filtered_name:?string=.None data:string="" include_players:bool=false \
+    show_bounds:bool=false kind:StructureBlockKind settings:StructureSettings save_to_disk:bool=false trigger:bool=false \
+    waterlogged:bool=false keep_void:bool=false
+structure_template_data_request#132 name:string pos:pos settings:StructureSettings kind:StructureRequest
+structure_template_data_response#133 name:string structure:?nbt=.None kind:StructureResponse
+
+play_sound#86 sound:Sound
+stop_sound#87 name:string="" all:bool=false music:bool=false
+clientbound_update_sound_data#348 handle:u64 change:SoundChange
+clientbound_play_audio_content#359 metadata:string content:string kind:AudioKind sound:Sound
+serverbound_register_audio_content#360 entries:[]AudioRegistration
+serverbound_request_online_music_playback#362 request:u32 sound:string
+clientbound_online_music_playback_response#363 request:u32 state:MusicState metadata:string content:string
+clientbound_music_playback_failure#365 failures:[]MusicFailure
+
+# Every field is sent for every action, so set the ones it uses.
+set_title#88 action:TitleAction text:string="" fade_in:zigzag32=10 stay:zigzag32=70 fade_out:zigzag32=20 xuid:string="" \
+    platform_chat_id:string="" filtered:string=""
+toast_request#186 title:string message:string
+boss_event#74 unique_id:zigzag64 action:BossAction title:string="" filtered_title:string="" health:f32=1.0 color:BossColor=.Purple \
+    overlay:BossOverlay=.Progress
+set_display_objective#107 slot:string="sidebar" objective:string title:string criteria:string="dummy" order:SortOrder=.Descending
+remove_objective#106 objective:string
+set_score#108 entries:[]ScoreEntry
+set_scoreboard_identity#112 action:IdentityAction entries:[]ScoreIdentity
+set_hud#308 elements:[]HudElement visibility:HudVisibility
+on_screen_texture_animation#130 effect:u32
+locator_bar#341 waypoints:[]Waypoint
+player_location#326 unique_id:zigzag64 location:PlayerLocationKind
+modal_form_request#100 id:varuint json:bytes
+modal_form_response#101 id:varuint json:?bytes=.None canceled:?FormCancelReason=.None
+server_settings_request#102
+server_settings_response#103 id:varuint json:bytes
+clientbound_close_form#310
+clientbound_data_driven_ui_show_screen#333 screen:string form:u32 data:?u32=.None
+clientbound_data_driven_ui_close_screen#334 form:?u32=.None
+clientbound_data_driven_ui_reload#335
+serverbound_data_driven_screen_closed#343 form:u32 reason:ScreenCloseReason
+clientbound_data_store#330 changes:[]DataChange
+serverbound_data_store#332 update:DataUpdate
+show_credits#75 runtime_id:varulong state:CreditsState
+show_profile#104 xuid:string
+show_store_offer#91 offer:uuid kind:StoreOffer
+purchase_receipt#92 receipts:[]string
+server_store_info#346 store:?StoreInfo=.None
+server_presence_info#347 presence:?PresenceInfo=.None
+transfer#85 address:string port:u16=19132 reload_world:bool=false gathering:?GatheringInfo=.None screen:?TransferScreen=.None
+clientbound_matchmaking_state#353 state:MatchState destination:string="" trigger:?MatchTrigger=.None
+serverbound_matchmaking_cancel#356
+party_changed#342 party:?Party=.None
+send_party_destination_cookie#349 cookie:string intent:string="Notify" destination:string
+party_destination_cookie_response#350 cookie:string accepted:bool
+update_client_options#323 graphics:?GraphicsMode=.None filter_profanity:?bool=.None
+# 2 camera, 4 movement, 16 lateral movement, 32 sneak, 64 jump, 128 mount, 256 dismount, 512 forward, 1024 backward, 2048 left, 4096 right.
+update_client_input_locks#196 locks:varuint
+clientbound_control_scheme_set#327 scheme:ControlScheme
+clientbound_texture_shift#336 action:TextureShiftAction collection:string from:string="" to:string="" steps:[]string=[] \
+    ticks:varulong=0 total_ticks:varulong=0 enabled:bool=true
+player_fog#160 stack:[]string
+player_toggle_armor_visibility_request#364 hide:bool
+player_update_entity_overrides#325 unique_id:zigzag64 property:varuint change:OverrideChange
+# The client reads the action twice.
+player_video_capture#324 action:VideoCapture
+emote#138 runtime_id:varulong emote:string ticks:varuint=0 xuid:string="" platform_chat_id:string="" flags:u8=0
+emote_list#152 runtime_id:varulong emotes:[]uuid
+request_ability#184 ability:Ability value:AbilityValue
+request_permissions#185 unique_id:i64 permission:zigzag32 requested:u16
+client_cheat_ability#197 abilities:Abilities
+adventure_settings#55 flags:varuint commands:varuint actions:varuint permission:varuint custom:varuint=0 unique_id:i64
+filter_text#163 text:string from_server:bool
+chat#361 message:SignedChat room:?string=.None format:?ChatFormat=.None
+
+union VideoCapture varuint
+  start frames_per_second:i32 file_prefix:string _again:varuint=0 _frames:i32=frames_per_second _prefix:string=file_prefix
+  stop _again:varuint=1
+
+container_open#46 window:u8 kind:ContainerKind pos:pos=mc.BlockPos.new(0,0,0) unique_id:zigzag64=-1
+container_close#47 window:u8 kind:ContainerKind=.None by_server:bool=false
+container_set_data#51 window:u8 key:zigzag32 value:zigzag32
+container_registry_cleanup#317 removed:[]ContainerName
+virtual_container_open#366 window:u8 session:varulong title:string items:[]item
+virtual_container_close#367 session:varulong kind:CloseKind cause:CloseCause=.Unknown
+item_stack_response#148 results:[]StackResult
+client_start_item_cooldown#176 category:string ticks:zigzag32
+completed_using_item#142 item:i16 method:UseMethod
+player_enchant_options#146 options:[]EnchantOption
+crafting_data#52 shaped:[]Shaped=[] shapeless:[]Shapeless=[] multi:[]MultiRecipe=[] user_data_shapeless:[]Shapeless=[] \
+    shapeless_chemistry:[]Shapeless=[] shaped_chemistry:[]Shaped=[] smithing_transform:[]SmithingTransform=[] \
+    smithing_trim:[]SmithingTrim=[] potions:[]PotionMix=[] potion_containers:[]PotionContainerMix=[] reducers:[]Reducer=[] \
+    clear:bool=true
+unlocked_recipes#199 kind:UnlockKind recipes:[]string=[]
+trim_data#302 patterns:[]TrimPattern=[] materials:[]TrimMaterial=[]
+update_trade#80 window:u8 kind:ContainerKind=.Trade size:zigzag32=0 tier:zigzag32 villager:zigzag64 player:zigzag64 name:string \
+    new_screen:bool=true demand_based:bool=true offers:nbt
+update_equip#81 window:u8 kind:ContainerKind=.Horse size:zigzag32=0 unique_id:zigzag64 inventory:nbt
+serverbound_stonecutter_set_recipe#354 window:u8 recipe:zigzag32
+clientbound_stonecutter_set_recipe#355 player:zigzag64 window:u8 recipe:zigzag32
+serverbound_cursor_item_drag#358 state:DragState
+player_toggle_crafter_slot_request#306 x:i32 y:i32 z:i32 slot:u8 disabled:bool
+set_player_inventory_options#307 left:LeftTab right:RightTab filtering:bool layout:InventoryLayout crafting_layout:InventoryLayout
+set_player_furnace_options#351 furnace:FurnaceKind tab:FurnaceTab filtering:bool layout:FurnaceLayout
+
+available_commands#76 enum_values:[]string=[] chained_values:[]string=[] suffixes:[]string=[] enums:[]CommandEnum=[] \
+    chained:[]ChainedCommand=[] commands:[]Command dynamic_enums:[]DynamicEnum=[] constraints:[]EnumConstraint=[]
+command_output#79 origin:CommandOrigin kind:OutputKind=.AllOutput successes:u32 messages:[]OutputMessage data:?string=.None
+command_block_update#78 target:CommandBlockTarget command:string last_output:string="" name:string="" filtered_name:string="" \
+    track_output:bool=true tick_delay:u32=0 on_first_tick:bool=false raw_output:bool=false
+update_soft_enum#114 name:string values:[]string action:SoftEnumAction=.Set
+settings_command#140 command:string silent:bool=false
+
+camera#73 camera:zigzag64 player:zigzag64
+camera_shake#159 intensity:f32 seconds:f32 kind:ShakeKind=.Positional action:ShakeAction=.Add
+camera_presets#198 presets:[]CameraPreset
+camera_instruction#300 set:?CameraSet=.None clear:?bool=.None fade:?CameraFade=.None target:?CameraTarget=.None \
+    remove_target:?bool=.None fov:?CameraFov=.None path:?CameraPath=.None attach_to:?i64=.None detach:?bool=.None
+camera_spline#338 splines:[]SplineDefinition
+camera_aim_assist#316 preset:string angle:Vec2 distance:f32 mode:TargetMode action:AimAssistAction=.Set debug:bool=false
+camera_aim_assist_presets#320 categories:[]AimCategory presets:[]AimPreset operation:PresetOperation=.Set
+camera_aim_assist_actor_priority#339 priorities:[]AimActorPriority
+client_camera_aim_assist#321 preset:string action:AimAssistAction allow:bool
+
+clientbound_debug_renderer#164 marker:DebugMarker
+primitive_shapes#328 shapes:[]Shape
+clientbound_attribute_layer_sync#345 update:LayerUpdate
+graphics_override_parameter#331 keyframes:[]GraphicsKeyframe=[] float:?f32=.None vec3:?vec3=.None biome:string="" player:?string=.None \
+    parameter:GraphicsParameter reset:bool=false
+
+clientbound_map_item_data#67 map:zigzag64 dimension:u8=0 locked:bool=false origin:pos=mc.BlockPos.new(0,0,0) included_in:?[]zigzag64=.None \
+    scale:?u8=.None objects:?[]MapObject=.None decorations:?[]MapDecoration=.None width:?zigzag32=.None height:?zigzag32=.None \
+    x:?zigzag32=.None y:?zigzag32=.None pixels:?[]u32=.None
+map_info_request#68 map:zigzag64 pixels:[u32]PixelRequest=[]
+map_create_locked_copy#131 original:zigzag64 copy:zigzag64
+position_tracking_db_server_broadcast#153 answer:TrackingAnswer id:zigzag32 data:nbt
+position_tracking_db_client_request#154 action:u8=0 id:zigzag32
+
+book_edit#97 slot:zigzag32 change:BookChange
+npc_request#98 runtime_id:varulong kind:NpcRequestKind command:string="" action:u8=0 scene:string=""
+npc_dialogue#169 unique_id:u64 action:NpcDialogueAction dialogue:string="" scene:string="" name:string="" action_json:string=""
+event#65 runtime_id:zigzag64 event:EventKind
+award_achievement#309 id:i32
+script_custom_event#117 name:string data:bytes
+script_message#177 id:string data:bytes
+serverbound_pack_setting_change#329 pack:uuid name:string value:PackSettingValue
+resource_packs_ready_for_validation#340
+refresh_entitlements#305
+sub_client_login#94 request:bytes
+automation_client_connect#95 uri:string
+multiplayer_settings#139 action:MultiplayerAction
+debug_info#155 unique_id:zigzag64 data:bytes
+server_stats#192 server_time:f32 network_time:f32
+serverbound_diagnostics#315 fps:f32 server_tick:f32 client_tick:f32 begin_frame:f32 input:f32 render:f32 end_frame:f32 remainder:f32 \
+    unaccounted:f32 memory:[]MemoryUse=[] actors:[]ActorTiming=[] systems:[]SystemTiming=[] categories:?[]SystemCategory=.None \
+    scopes:[]ScopeTiming=[]
+editor_network#190 to_manager:bool name:string data:string
+game_test_request#194 max_per_batch:zigzag32 repetitions:zigzag32 rotation:StructureRotation=.None stop_on_error:bool=false pos:pos \
+    per_row:zigzag32 name:string
+game_test_results#195 succeeded:bool error:string="" name:string
+
+add_behavior_tree#89 json:string
+agent_action#181 id:string action:AgentActionKind response:bytes
+agent_animation#304 animation:u8 runtime_id:varulong
+code_builder#150 url:string open:bool=true
+code_builder_source#178 operation:u8 category:u8 status:u8
+create_photo#171 unique_id:i64 photo:string item:string
+photo_transfer#99 name:string data:bytes book:string="" kind:PhotoKind source:u8=0 owner:i64 new_name:string=""
+photo_info_request#173 photo:zigzag64
+lab_table#109 action:LabTableAction pos:pos reaction:u8
+lesson_progress#183 action:LessonAction score:zigzag32 id:string
+education_resource_uri#170 link:Link
+education_settings#137 code_builder_uri:string="" code_builder_title:string="" can_resize_code_builder:bool=false \
+    no_legacy_title_bar:bool=false filter:string="" screenshot_border:string="" agent:?AgentCapabilities=.None \
+    override_uri:?string=.None has_quiz:bool=false external_link:?ExternalLink=.None
+
+type ExternalLink url:string name:string

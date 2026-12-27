@@ -4,8 +4,8 @@ namespace wiretest
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         match std.os.args()[0] {
-            "server" => print(join(false)),
-            "client" => print(join(true)),
+            "server" => { print(join(false)); print(rest(false)) },
+            "client" => { print(join(true)); print(rest(true)) },
             _ => return 2,
         }
     }

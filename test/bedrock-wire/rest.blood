@@ -1,0 +1,1131 @@
+/// The packets that join.blood leaves out. `i` picks the variant of every union and what else can differ, so that a few values in a
+/// row go through all of them.
+namespace wiretest
+
+fn int(i: u32) -> i32 { i.to_i32() }
+
+fn float(i: u32) -> f32 { i.to_f32() }
+
+fn opt<T>(i: u32, move value: T) -> Option<T> { if i % 5 == 2 { .None } else { .Some(value) } }
+
+fn item(i: u32) -> bedrock.wire.Item { if i % 2 == 0 { sword() } else { stone() } }
+
+fn plain(i: u32) -> bedrock.wire.Item { bedrock.wire.Item { id: -12 - int(i), count: 3, block: 2532 } }
+
+fn rest(client: bool) -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    if client {
+        for i in 0..2u32 { add(mut o, bedrock.wire.packet.ServerboundRegisterAudioContent { entries: [audio_registration(i), audio_registration(i + 1)] }) }
+        for i in 0..2u32 { add(mut o, bedrock.wire.packet.ServerboundRequestOnlineMusicPlayback { request: 400000 + i, sound: "sound ${i}" }) }
+        for i in 0..5u32 { add(mut o, bedrock.wire.packet.ServerboundDataDrivenScreenClosed { form: 500000 + i, reason: screen_close_reason(i) }) }
+        for i in 0..3u32 { add(mut o, bedrock.wire.packet.ServerboundDataStore { update: data_update(i) }) }
+        add(mut o, bedrock.wire.packet.ServerboundMatchmakingCancel {})
+        for i in 0..3u32 { add(mut o, bedrock.wire.packet.PartyChanged { party: opt(i, party(i)) }) }
+        add(mut o, bedrock.wire.packet.PartyChanged {  })
+        for i in 0..2u32 { add(mut o, bedrock.wire.packet.PartyDestinationCookieResponse { cookie: "cookie ${i}", accepted: (i + 7) % 2 == 0 }) }
+        for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerToggleArmorVisibilityRequest { hide: (i + 6) % 2 == 0 }) }
+        for i in 0..2u32 { add(mut o, bedrock.wire.packet.ServerboundStonecutterSetRecipe { window: (80 + i).to_u8(), recipe: 300 - int(i) * 900 }) }
+        for i in 0..3u32 { add(mut o, bedrock.wire.packet.ServerboundCursorItemDrag { state: drag_state(i) }) }
+        add(mut o, bedrock.wire.packet.ResourcePacksReadyForValidation {})
+        return o
+    }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ServerPlayerPostMovePosition { pos: AT }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AddPainting { unique_id: -100 - int(i).to_i64(), runtime_id: (200 + i * 90000).to_u64(), pos: AT, direction: 800 - int(i) * 900, title: "title ${i}" }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.LevelEvent { event: 700 - int(i) * 900, pos: AT, data: 600 - int(i) * 900 }) }
+    add(mut o, bedrock.wire.packet.LevelEvent { event: 700 - int(1u32) * 900 })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.LevelEventGeneric { event: 700 - int(i) * 900, data: [6, 0, 255] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.LevelSoundEvent { sound: "sound ${i}", pos: AT, data: 600 - int(i) * 900, actor_type: "actor_type ${i}", baby: (i + 1) % 2 == 0, global: (i + 5) % 2 == 0, unique_id: -100 - int(i).to_i64(), fire_at: opt(i, AT) }) }
+    add(mut o, bedrock.wire.packet.LevelSoundEvent { sound: "sound ${1u32}", pos: AT })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.MobEffect { runtime_id: (200 + i * 90000).to_u64(), action: effect_action(i), effect: 100 - int(i) * 900, amplifier: 900 - int(i) * 900, particles: (i + 5) % 2 == 0, ticks: 300 - int(i) * 900, tick: (500 + i * 90000).to_u64(), ambient: (i + 8) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.MobEffect { runtime_id: (200 + 1u32 * 90000).to_u64(), effect: 100 - int(1u32) * 900, ticks: 300 - int(1u32) * 900 })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.MovementEffect { runtime_id: (200 + i * 90000).to_u64(), effect: movement_effect_kind(i), duration: 700 - int(i) * 900, tick: (500 + i * 90000).to_u64() }) }
+    add(mut o, bedrock.wire.packet.MovementEffect { runtime_id: (200 + 1u32 * 90000).to_u64(), effect: movement_effect_kind(1u32), duration: 700 - int(1u32) * 900 })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.MotionPredictionHints { runtime_id: (200 + i * 90000).to_u64(), velocity: AT, on_ground: (i + 9) % 2 == 0 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ClientMovementPredictionSync { flags: [.Sneaking, .Sleeping], scale: 8.5 - float(i), width: 5.5 - float(i), height: 4.5 - float(i), speed: 8.5 - float(i), underwater_speed: 4.5 - float(i), lava_speed: 1.5 - float(i), jump_strength: 6.5 - float(i), health: 1.5 - float(i), hunger: 2.5 - float(i), friction: 8.5 - float(i), bounciness: 2.5 - float(i), air_drag: 7.5 - float(i), unique_id: -100 - int(i).to_i64(), flying: (i + 2) % 2 == 0 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.BlockPickRequest { pos: BLOCK, with_data: (i + 5) % 2 == 0, hotbar_slot: (70 + i).to_u8() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ActorPickRequest { unique_id: -100 - int(i).to_i64(), hotbar_slot: (70 + i).to_u8(), with_data: (i + 5) % 2 == 0 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.GuiDataPickItem { name: "name ${i}", effects: "effects ${i}", hotbar_slot: int(i) * 70001 - 7 }) }
+    add(mut o, bedrock.wire.packet.GuiDataPickItem { name: "name ${1u32}", hotbar_slot: int(1u32) * 70001 - 7 })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.HurtArmor { cause: 800 - int(i) * 900, damage: 500 - int(i) * 900, slots: (800 + i * 90000).to_u64() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerArmorDamage { damages: [armor_damage(i), armor_damage(i + 1)] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SetHealth { health: 100 - int(i) * 900 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SetLastHurtBy { actor_type: 300 - int(i) * 900 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.DeathInfo { cause: "cause ${i}", messages: ["messages ${i}", "messages ${i + 1}"] }) }
+    add(mut o, bedrock.wire.packet.DeathInfo { cause: "cause ${1u32}" })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetDifficulty { difficulty: difficulty(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetDefaultGameType { mode: game_mode(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.UpdatePlayerGameType { mode: game_mode(i), unique_id: -100 - int(i).to_i64(), tick: (500 + i * 90000).to_u64() }) }
+    add(mut o, bedrock.wire.packet.UpdatePlayerGameType { mode: game_mode(1u32), unique_id: -100 - int(1u32).to_i64() })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ChangeDimension { dimension: 400 - int(i) * 900, pos: AT, respawn: (i + 4) % 2 == 0, loading_screen: opt(i, 300000 + i) }) }
+    add(mut o, bedrock.wire.packet.ChangeDimension { dimension: 400 - int(1u32) * 900, pos: AT })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.DimensionData { dimensions: [dimension_definition(i), dimension_definition(i + 1)] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SpawnExperienceOrb { pos: AT, amount: 400 - int(i) * 900 }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SpawnParticleEffect { dimension: (40 + i).to_u8(), unique_id: -100 - int(i).to_i64(), pos: AT, name: "name ${i}", molang: opt(i, [9, 0, 255]) }) }
+    add(mut o, bedrock.wire.packet.SpawnParticleEffect { pos: AT, name: "name ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ChangeMobProperty { unique_id: -100 - int(i).to_i64(), property: "property ${i}", on: (i + 6) % 2 == 0, text: "text ${i}", int: 800 - int(i) * 900, float: 4.5 - float(i) }) }
+    add(mut o, bedrock.wire.packet.ChangeMobProperty { unique_id: -100 - int(1u32).to_i64(), property: "property ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SyncActorProperty { properties: nbt() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AnimateEntity { animation: "animation ${i}", next_state: "next_state ${i}", stop_condition: "stop_condition ${i}", stop_version: int(i) * 70001 - 1, controller: "controller ${i}", blend_out: 3.5 - float(i), runtime_ids: [(900 + i * 90000).to_u64(), (900 + i + 1 * 90000).to_u64()] }) }
+    add(mut o, bedrock.wire.packet.AnimateEntity { animation: "animation ${1u32}", runtime_ids: [(900 + 1u32 * 90000).to_u64(), (900 + 1u32 + 1 * 90000).to_u64()] })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.SetPassengerOfBlock { unique_id: -100 - int(i).to_i64(), seat: opt(i, seat()) }) }
+    add(mut o, bedrock.wire.packet.SetPassengerOfBlock { unique_id: -100 - int(1u32).to_i64() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AnvilDamage { pos: BLOCK }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.OpenSign { pos: BLOCK, front: (i + 5) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.OpenSign { pos: BLOCK })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.LecternUpdate { page: (90 + i).to_u8(), page_count: (90 + i).to_u8(), pos: BLOCK }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.RecordStarted { pos: BLOCK, handle: 90000000000 + (i).to_u64() }) }
+    for i in 0..4u32 { add(mut o, bedrock.wire.packet.SyncWorldClocks { update: clock_update(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.FeatureRegistry { features: [feature(i), feature(i + 1)] }) }
+    add(mut o, bedrock.wire.packet.FeatureRegistry {  })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.VoxelShapes { shapes: [voxel_shape(i), voxel_shape(i + 1)], names: [voxel_shape_name(i), voxel_shape_name(i + 1)], custom_count: (200 + i).to_u16() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.TickingAreasLoadStatus { waiting: (i + 9) % 2 == 0 }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SimulationType { kind: simulation(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SimpleEvent { event: simple_event_kind(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.JigsawStructureData { data: nbt() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.CurrentStructureFeature { name: "name ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.StructureBlockUpdate { pos: BLOCK, name: "name ${i}", filtered_name: opt(i, "filtered_name ${i}"), data: "data ${i}", include_players: (i + 2) % 2 == 0, show_bounds: (i + 8) % 2 == 0, kind: structure_block_kind(i), settings: structure_settings(i), save_to_disk: (i + 7) % 2 == 0, trigger: (i + 1) % 2 == 0, waterlogged: (i + 4) % 2 == 0, keep_void: (i + 6) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.StructureBlockUpdate { pos: BLOCK, name: "name ${1u32}", kind: structure_block_kind(1u32), settings: structure_settings(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.StructureTemplateDataRequest { name: "name ${i}", pos: BLOCK, settings: structure_settings(i), kind: structure_request(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.StructureTemplateDataResponse { name: "name ${i}", structure: opt(i, nbt()), kind: structure_response(i) }) }
+    add(mut o, bedrock.wire.packet.StructureTemplateDataResponse { name: "name ${1u32}", kind: structure_response(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.PlaySound { sound: sound(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.StopSound { name: "name ${i}", all: (i + 8) % 2 == 0, music: (i + 6) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.StopSound {  })
+    for i in 0..7u32 { add(mut o, bedrock.wire.packet.ClientboundUpdateSoundData { handle: 90000000000 + (i).to_u64(), change: sound_change(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientboundPlayAudioContent { metadata: "metadata ${i}", content: "content ${i}", kind: audio_kind(i), sound: sound(i) }) }
+    for i in 0..4u32 { add(mut o, bedrock.wire.packet.ClientboundOnlineMusicPlaybackResponse { request: 400000 + i, state: music_state(i), metadata: "metadata ${i}", content: "content ${i}" }) }
+    for i in 0..4u32 { add(mut o, bedrock.wire.packet.ClientboundMusicPlaybackFailure { failures: [music_failure(i), music_failure(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetTitle { action: title_action(i), text: "text ${i}", fade_in: 900 - int(i) * 900, stay: 900 - int(i) * 900, fade_out: 300 - int(i) * 900, xuid: "xuid ${i}", platform_chat_id: "platform_chat_id ${i}", filtered: "filtered ${i}" }) }
+    add(mut o, bedrock.wire.packet.SetTitle { action: title_action(1u32) })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ToastRequest { title: "title ${i}", message: "message ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.BossEvent { unique_id: -100 - int(i).to_i64(), action: boss_action(i), title: "title ${i}", filtered_title: "filtered_title ${i}", health: 1.5 - float(i), color: boss_color(i), overlay: boss_overlay(i) }) }
+    add(mut o, bedrock.wire.packet.BossEvent { unique_id: -100 - int(1u32).to_i64(), action: boss_action(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetDisplayObjective { slot: "list", objective: "objective ${i}", title: "title ${i}", criteria: "criteria ${i}", order: sort_order(i) }) }
+    add(mut o, bedrock.wire.packet.SetDisplayObjective { objective: "objective ${1u32}", title: "title ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.RemoveObjective { objective: "objective ${i}" }) }
+    for i in 0..4u32 { add(mut o, bedrock.wire.packet.SetScore { entries: [score_entry(i), score_entry(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetScoreboardIdentity { action: identity_action(i), entries: [score_identity(i), score_identity(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetHud { elements: [hud_element(i), hud_element(i + 1)], visibility: hud_visibility(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.OnScreenTextureAnimation { effect: 100000 + i }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.LocatorBar { waypoints: [waypoint(i), waypoint(i + 1)] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerLocation { unique_id: -100 - int(i).to_i64(), location: player_location_kind(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ModalFormRequest { id: 800 + i * 90000, json: [2, 0, 255] }) }
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.ModalFormResponse { id: 800 + i * 90000, json: opt(i, [2, 0, 255]), canceled: opt(i, form_cancel_reason(i)) }) }
+    add(mut o, bedrock.wire.packet.ModalFormResponse { id: 800 + 1u32 * 90000 })
+    add(mut o, bedrock.wire.packet.ServerSettingsRequest {})
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ServerSettingsResponse { id: 800 + i * 90000, json: [2, 0, 255] }) }
+    add(mut o, bedrock.wire.packet.ClientboundCloseForm {})
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientboundDataDrivenUiShowScreen { screen: "screen ${i}", form: 500000 + i, data: opt(i, 600000 + i) }) }
+    add(mut o, bedrock.wire.packet.ClientboundDataDrivenUiShowScreen { screen: "screen ${1u32}", form: 500000 + 1u32 })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientboundDataDrivenUiCloseScreen { form: opt(i, 500000 + i) }) }
+    add(mut o, bedrock.wire.packet.ClientboundDataDrivenUiCloseScreen {  })
+    add(mut o, bedrock.wire.packet.ClientboundDataDrivenUiReload {})
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientboundDataStore { changes: [data_change(i), data_change(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ShowCredits { runtime_id: (200 + i * 90000).to_u64(), state: credits_state(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ShowProfile { xuid: "xuid ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ShowStoreOffer { offer: ID, kind: store_offer(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PurchaseReceipt { receipts: ["receipts ${i}", "receipts ${i + 1}"] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ServerStoreInfo { store: opt(i, store_info(i)) }) }
+    add(mut o, bedrock.wire.packet.ServerStoreInfo {  })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.ServerPresenceInfo { presence: opt(i, presence_info(i)) }) }
+    add(mut o, bedrock.wire.packet.ServerPresenceInfo {  })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.Transfer { address: "address ${i}", port: (400 + i).to_u16(), reload_world: (i + 1) % 2 == 0, gathering: opt(i, gathering_info(i)), screen: opt(i, transfer_screen(i)) }) }
+    add(mut o, bedrock.wire.packet.Transfer { address: "address ${1u32}" })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.ClientboundMatchmakingState { state: match_state(i), destination: "destination ${i}", trigger: opt(i, match_trigger(i)) }) }
+    add(mut o, bedrock.wire.packet.ClientboundMatchmakingState { state: match_state(1u32) })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SendPartyDestinationCookie { cookie: "cookie ${i}", intent: "intent ${i}", destination: "destination ${i}" }) }
+    add(mut o, bedrock.wire.packet.SendPartyDestinationCookie { cookie: "cookie ${1u32}", destination: "destination ${1u32}" })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.UpdateClientOptions { graphics: opt(i, graphics_mode(i)), filter_profanity: opt(i, (i + 2) % 2 == 0) }) }
+    add(mut o, bedrock.wire.packet.UpdateClientOptions {  })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.UpdateClientInputLocks { locks: 100 + i * 90000 }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientboundControlSchemeSet { scheme: control_scheme(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientboundTextureShift { action: texture_shift_action(i), collection: "collection ${i}", from: "from ${i}", to: "to ${i}", steps: ["steps ${i}", "steps ${i + 1}"], ticks: (300 + i * 90000).to_u64(), total_ticks: (700 + i * 90000).to_u64(), enabled: (i + 5) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.ClientboundTextureShift { action: texture_shift_action(1u32), collection: "collection ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerFog { stack: ["stack ${i}", "stack ${i + 1}"] }) }
+    for i in 0..4u32 { add(mut o, bedrock.wire.packet.PlayerUpdateEntityOverrides { unique_id: -100 - int(i).to_i64(), property: 200 + i * 90000, change: override_change(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerVideoCapture { action: video_capture(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.Emote { runtime_id: (200 + i * 90000).to_u64(), emote: "emote ${i}", ticks: 300 + i * 90000, xuid: "xuid ${i}", platform_chat_id: "platform_chat_id ${i}", flags: (40 + i).to_u8() }) }
+    add(mut o, bedrock.wire.packet.Emote { runtime_id: (200 + 1u32 * 90000).to_u64(), emote: "emote ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.EmoteList { runtime_id: (200 + i * 90000).to_u64(), emotes: [ID, ID] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.RequestAbility { ability: ability(i), value: ability_value(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.RequestPermissions { unique_id: -100 - int(i).to_i64(), permission: 900 - int(i) * 900, requested: (700 + i).to_u16() }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientCheatAbility { abilities: abilities() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AdventureSettings { flags: 400 + i * 90000, commands: 500 + i * 90000, actions: 700 + i * 90000, permission: 900 + i * 90000, custom: 200 + i * 90000, unique_id: -100 - int(i).to_i64() }) }
+    add(mut o, bedrock.wire.packet.AdventureSettings { flags: 400 + 1u32 * 90000, commands: 500 + 1u32 * 90000, actions: 700 + 1u32 * 90000, permission: 900 + 1u32 * 90000, unique_id: -100 - int(1u32).to_i64() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.FilterText { text: "text ${i}", from_server: (i + 7) % 2 == 0 }) }
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.Chat { message: signed_chat(i), room: opt(i, "room ${i}"), format: opt(i, chat_format(i)) }) }
+    add(mut o, bedrock.wire.packet.Chat { message: signed_chat(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ContainerOpen { window: (80 + i).to_u8(), kind: container_kind(i), pos: BLOCK, unique_id: -100 - int(i).to_i64() }) }
+    add(mut o, bedrock.wire.packet.ContainerOpen { window: (80 + 1u32).to_u8(), kind: container_kind(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ContainerClose { window: (80 + i).to_u8(), kind: container_kind(i), by_server: (i + 6) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.ContainerClose { window: (80 + 1u32).to_u8() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ContainerSetData { window: (80 + i).to_u8(), key: 600 - int(i) * 900, value: 200 - int(i) * 900 }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ContainerRegistryCleanup { removed: [container_name(i), container_name(i + 1)] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.VirtualContainerOpen { window: (80 + i).to_u8(), session: (800 + i * 90000).to_u64(), title: "title ${i}", items: [item(i), item(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.VirtualContainerClose { session: (800 + i * 90000).to_u64(), kind: close_kind(i), cause: close_cause(i) }) }
+    add(mut o, bedrock.wire.packet.VirtualContainerClose { session: (800 + 1u32 * 90000).to_u64(), kind: close_kind(1u32) })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.ItemStackResponse { results: [stack_result(i), stack_result(i + 1)] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ClientStartItemCooldown { category: "category ${i}", ticks: 300 - int(i) * 900 }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.CompletedUsingItem { item: 900 - int(i).to_i16(), method: use_method(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerEnchantOptions { options: [enchant_option(i), enchant_option(i + 1)] }) }
+    for i in 0..8u32 { add(mut o, bedrock.wire.packet.CraftingData { shaped: [shaped(i), shaped(i + 1)], shapeless: [shapeless(i), shapeless(i + 1)], multi: [multi_recipe(i), multi_recipe(i + 1)], user_data_shapeless: [shapeless(i), shapeless(i + 1)], shapeless_chemistry: [shapeless(i), shapeless(i + 1)], shaped_chemistry: [shaped(i), shaped(i + 1)], smithing_transform: [smithing_transform(i), smithing_transform(i + 1)], smithing_trim: [smithing_trim(i), smithing_trim(i + 1)], potions: [potion_mix(i), potion_mix(i + 1)], potion_containers: [potion_container_mix(i), potion_container_mix(i + 1)], reducers: [reducer(i), reducer(i + 1)], clear: (i + 7) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.CraftingData {  })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.UnlockedRecipes { kind: unlock_kind(i), recipes: ["recipes ${i}", "recipes ${i + 1}"] }) }
+    add(mut o, bedrock.wire.packet.UnlockedRecipes { kind: unlock_kind(1u32) })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.TrimData { patterns: [trim_pattern(i), trim_pattern(i + 1)], materials: [trim_material(i), trim_material(i + 1)] }) }
+    add(mut o, bedrock.wire.packet.TrimData {  })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.UpdateTrade { window: (80 + i).to_u8(), kind: container_kind(i), size: 300 - int(i) * 900, tier: 500 - int(i) * 900, villager: -900 - int(i).to_i64(), player: -600 - int(i).to_i64(), name: "name ${i}", new_screen: (i + 4) % 2 == 0, demand_based: (i + 9) % 2 == 0, offers: nbt() }) }
+    add(mut o, bedrock.wire.packet.UpdateTrade { window: (80 + 1u32).to_u8(), tier: 500 - int(1u32) * 900, villager: -900 - int(1u32).to_i64(), player: -600 - int(1u32).to_i64(), name: "name ${1u32}", offers: nbt() })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.UpdateEquip { window: (80 + i).to_u8(), kind: container_kind(i), size: 300 - int(i) * 900, unique_id: -100 - int(i).to_i64(), inventory: nbt() }) }
+    add(mut o, bedrock.wire.packet.UpdateEquip { window: (80 + 1u32).to_u8(), unique_id: -100 - int(1u32).to_i64(), inventory: nbt() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ClientboundStonecutterSetRecipe { player: -600 - int(i).to_i64(), window: (80 + i).to_u8(), recipe: 300 - int(i) * 900 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PlayerToggleCrafterSlotRequest { x: int(i) * 70001 - 4, y: int(i) * 70001 - 5, z: int(i) * 70001 - 6, slot: (10 + i).to_u8(), disabled: (i + 6) % 2 == 0 }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetPlayerInventoryOptions { left: left_tab(i), right: right_tab(i), filtering: (i + 2) % 2 == 0, layout: inventory_layout(i), crafting_layout: inventory_layout(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.SetPlayerFurnaceOptions { furnace: furnace_kind(i), tab: furnace_tab(i), filtering: (i + 2) % 2 == 0, layout: furnace_layout(i) }) }
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.AvailableCommands { enum_values: ["enum_values ${i}", "enum_values ${i + 1}"], chained_values: ["chained_values ${i}", "chained_values ${i + 1}"], suffixes: ["suffixes ${i}", "suffixes ${i + 1}"], enums: [command_enum(i), command_enum(i + 1)], chained: [chained_command(i), chained_command(i + 1)], commands: [command(i), command(i + 1)], dynamic_enums: [dynamic_enum(i), dynamic_enum(i + 1)], constraints: [enum_constraint(i), enum_constraint(i + 1)] }) }
+    add(mut o, bedrock.wire.packet.AvailableCommands { commands: [command(1u32), command(1u32 + 1)] })
+    for i in 0..16u32 { add(mut o, bedrock.wire.packet.CommandOutput { origin: command_origin(i), kind: output_kind(i), successes: 600000 + i, messages: [output_message(i), output_message(i + 1)], data: opt(i, "data ${i}") }) }
+    add(mut o, bedrock.wire.packet.CommandOutput { origin: command_origin(1u32), successes: 600000 + 1u32, messages: [output_message(1u32), output_message(1u32 + 1)] })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.CommandBlockUpdate { target: command_block_target(i), command: "command ${i}", last_output: "last_output ${i}", name: "name ${i}", filtered_name: "filtered_name ${i}", track_output: (i + 4) % 2 == 0, tick_delay: 600000 + i, on_first_tick: (i + 5) % 2 == 0, raw_output: (i + 8) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.CommandBlockUpdate { target: command_block_target(1u32), command: "command ${1u32}" })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.UpdateSoftEnum { name: "name ${i}", values: ["values ${i}", "values ${i + 1}"], action: soft_enum_action(i) }) }
+    add(mut o, bedrock.wire.packet.UpdateSoftEnum { name: "name ${1u32}", values: ["values ${1u32}", "values ${1u32 + 1}"] })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SettingsCommand { command: "command ${i}", silent: (i + 8) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.SettingsCommand { command: "command ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.Camera { camera: -600 - int(i).to_i64(), player: -600 - int(i).to_i64() }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.CameraShake { intensity: 1.5 - float(i), seconds: 5.5 - float(i), kind: shake_kind(i), action: shake_action(i) }) }
+    add(mut o, bedrock.wire.packet.CameraShake { intensity: 1.5 - float(1u32), seconds: 5.5 - float(1u32) })
+    for i in 0..12u32 { add(mut o, bedrock.wire.packet.CameraPresets { presets: [camera_preset(i), camera_preset(i + 1)] }) }
+    for i in 0..66u32 { add(mut o, bedrock.wire.packet.CameraInstruction { set: opt(i, camera_set(i)), clear: opt(i, (i + 7) % 2 == 0), fade: opt(i, camera_fade(i)), target: opt(i, camera_target(i)), remove_target: opt(i, (i + 2) % 2 == 0), fov: opt(i, camera_fov(i)), path: opt(i, camera_path(i)), attach_to: opt(i, -700 - int(i).to_i64()), detach: opt(i, (i + 6) % 2 == 0) }) }
+    add(mut o, bedrock.wire.packet.CameraInstruction {  })
+    for i in 0..66u32 { add(mut o, bedrock.wire.packet.CameraSpline { splines: [spline_definition(i), spline_definition(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.CameraAimAssist { preset: "preset ${i}", angle: vec2(i), distance: 7.5 - float(i), mode: target_mode(i), action: aim_assist_action(i), debug: (i + 7) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.CameraAimAssist { preset: "preset ${1u32}", angle: vec2(1u32), distance: 7.5 - float(1u32), mode: target_mode(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.CameraAimAssistPresets { categories: [aim_category(i), aim_category(i + 1)], presets: [aim_preset(i), aim_preset(i + 1)], operation: preset_operation(i) }) }
+    add(mut o, bedrock.wire.packet.CameraAimAssistPresets { categories: [aim_category(1u32), aim_category(1u32 + 1)], presets: [aim_preset(1u32), aim_preset(1u32 + 1)] })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.CameraAimAssistActorPriority { priorities: [aim_actor_priority(i), aim_actor_priority(i + 1)] }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ClientCameraAimAssist { preset: "preset ${i}", action: aim_assist_action(i), allow: (i + 4) % 2 == 0 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ClientboundDebugRenderer { marker: debug_marker(i) }) }
+    for i in 0..10u32 { add(mut o, bedrock.wire.packet.PrimitiveShapes { shapes: [shape(i), shape(i + 1)] }) }
+    for i in 0..8u32 { add(mut o, bedrock.wire.packet.ClientboundAttributeLayerSync { update: layer_update(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.GraphicsOverrideParameter { keyframes: [graphics_keyframe(i), graphics_keyframe(i + 1)], float: opt(i, 4.5 - float(i)), vec3: opt(i, AT), biome: "biome ${i}", player: opt(i, "player ${i}"), parameter: graphics_parameter(i), reset: (i + 8) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.GraphicsOverrideParameter { parameter: graphics_parameter(1u32) })
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.ClientboundMapItemData { map: -400 - int(i).to_i64(), dimension: (40 + i).to_u8(), locked: (i + 6) % 2 == 0, origin: BLOCK, included_in: opt(i, [-800 - int(i).to_i64(), -800 - int(i + 1).to_i64()]), scale: opt(i, (80 + i).to_u8()), objects: opt(i, [map_object(i), map_object(i + 1)]), decorations: opt(i, [map_decoration(i), map_decoration(i + 1)]), width: opt(i, 2), height: opt(i, 1), x: opt(i, 400 - int(i) * 900), y: opt(i, 500 - int(i) * 900), pixels: opt(i, [500000 + i, 500000 + i + 1]) }) }
+    add(mut o, bedrock.wire.packet.ClientboundMapItemData { map: -400 - int(1u32).to_i64() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.MapInfoRequest { map: -400 - int(i).to_i64(), pixels: [pixel_request(i), pixel_request(i + 1)] }) }
+    add(mut o, bedrock.wire.packet.MapInfoRequest { map: -400 - int(1u32).to_i64() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.MapCreateLockedCopy { original: -800 - int(i).to_i64(), copy: -300 - int(i).to_i64() }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.PositionTrackingDbServerBroadcast { answer: tracking_answer(i), id: 800 - int(i) * 900, data: nbt() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PositionTrackingDbClientRequest { action: (90 + i).to_u8(), id: 800 - int(i) * 900 }) }
+    add(mut o, bedrock.wire.packet.PositionTrackingDbClientRequest { id: 800 - int(1u32) * 900 })
+    for i in 0..5u32 { add(mut o, bedrock.wire.packet.BookEdit { slot: 100 - int(i) * 900, change: book_change(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.NpcRequest { runtime_id: (200 + i * 90000).to_u64(), kind: npc_request_kind(i), command: "command ${i}", action: (90 + i).to_u8(), scene: "scene ${i}" }) }
+    add(mut o, bedrock.wire.packet.NpcRequest { runtime_id: (200 + 1u32 * 90000).to_u64(), kind: npc_request_kind(1u32) })
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.NpcDialogue { unique_id: 10000000000 + (i).to_u64(), action: npc_dialogue_action(i), dialogue: "dialogue ${i}", scene: "scene ${i}", name: "name ${i}", action_json: "action_json ${i}" }) }
+    add(mut o, bedrock.wire.packet.NpcDialogue { unique_id: 10000000000 + (1u32).to_u64(), action: npc_dialogue_action(1u32) })
+    for i in 0..24u32 { add(mut o, bedrock.wire.packet.Event { runtime_id: -200 - int(i).to_i64(), event: event_kind(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AwardAchievement { id: int(i) * 70001 - 8 }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ScriptCustomEvent { name: "name ${i}", data: [6, 0, 255] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ScriptMessage { id: "id ${i}", data: [6, 0, 255] }) }
+    for i in 0..4u32 { add(mut o, bedrock.wire.packet.ServerboundPackSettingChange { pack: ID, name: "name ${i}", value: pack_setting_value(i) }) }
+    add(mut o, bedrock.wire.packet.RefreshEntitlements {})
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.SubClientLogin { request: [4, 0, 255] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AutomationClientConnect { uri: "uri ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.MultiplayerSettings { action: multiplayer_action(i) }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.DebugInfo { unique_id: -100 - int(i).to_i64(), data: [6, 0, 255] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.ServerStats { server_time: 2.5 - float(i), network_time: 9.5 - float(i) }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.ServerboundDiagnostics { fps: 6.5 - float(i), server_tick: 7.5 - float(i), client_tick: 1.5 - float(i), begin_frame: 2.5 - float(i), input: 3.5 - float(i), render: 2.5 - float(i), end_frame: 3.5 - float(i), remainder: 7.5 - float(i), unaccounted: 8.5 - float(i), memory: [memory_use(i), memory_use(i + 1)], actors: [actor_timing(i), actor_timing(i + 1)], systems: [system_timing(i), system_timing(i + 1)], categories: opt(i, [system_category(i), system_category(i + 1)]), scopes: [scope_timing(i), scope_timing(i + 1)] }) }
+    add(mut o, bedrock.wire.packet.ServerboundDiagnostics { fps: 6.5 - float(1u32), server_tick: 7.5 - float(1u32), client_tick: 1.5 - float(1u32), begin_frame: 2.5 - float(1u32), input: 3.5 - float(1u32), render: 2.5 - float(1u32), end_frame: 3.5 - float(1u32), remainder: 7.5 - float(1u32), unaccounted: 8.5 - float(1u32) })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.EditorNetwork { to_manager: (i + 1) % 2 == 0, name: "name ${i}", data: "data ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.GameTestRequest { max_per_batch: 800 - int(i) * 900, repetitions: 100 - int(i) * 900, rotation: structure_rotation(i), stop_on_error: (i + 7) % 2 == 0, pos: BLOCK, per_row: 200 - int(i) * 900, name: "name ${i}" }) }
+    add(mut o, bedrock.wire.packet.GameTestRequest { max_per_batch: 800 - int(1u32) * 900, repetitions: 100 - int(1u32) * 900, pos: BLOCK, per_row: 200 - int(1u32) * 900, name: "name ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.GameTestResults { succeeded: (i + 7) % 2 == 0, error: "error ${i}", name: "name ${i}" }) }
+    add(mut o, bedrock.wire.packet.GameTestResults { succeeded: (1u32 + 7) % 2 == 0, name: "name ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AddBehaviorTree { json: "json ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.AgentAction { id: "id ${i}", action: agent_action_kind(i), response: [7, 0, 255] }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.AgentAnimation { animation: (70 + i).to_u8(), runtime_id: (200 + i * 90000).to_u64() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.CodeBuilder { url: "url ${i}", open: (i + 3) % 2 == 0 }) }
+    add(mut o, bedrock.wire.packet.CodeBuilder { url: "url ${1u32}" })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.CodeBuilderSource { operation: (60 + i).to_u8(), category: (80 + i).to_u8(), status: (20 + i).to_u8() }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.CreatePhoto { unique_id: -100 - int(i).to_i64(), photo: "photo ${i}", item: "item ${i}" }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.PhotoTransfer { name: "name ${i}", data: [6, 0, 255], book: "book ${i}", kind: photo_kind(i), source: (10 + i).to_u8(), owner: -700 - int(i).to_i64(), new_name: "new_name ${i}" }) }
+    add(mut o, bedrock.wire.packet.PhotoTransfer { name: "name ${1u32}", data: [6, 0, 255], kind: photo_kind(1u32), owner: -700 - int(1u32).to_i64() })
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.PhotoInfoRequest { photo: -600 - int(i).to_i64() }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.LabTable { action: lab_table_action(i), pos: BLOCK, reaction: (80 + i).to_u8() }) }
+    for i in 0..3u32 { add(mut o, bedrock.wire.packet.LessonProgress { action: lesson_action(i), score: 100 - int(i) * 900, id: "id ${i}" }) }
+    for i in 0..2u32 { add(mut o, bedrock.wire.packet.EducationResourceUri { link: web_link(i) }) }
+    for i in 0..6u32 { add(mut o, bedrock.wire.packet.EducationSettings { code_builder_uri: "code_builder_uri ${i}", code_builder_title: "code_builder_title ${i}", can_resize_code_builder: (i + 1) % 2 == 0, no_legacy_title_bar: (i + 2) % 2 == 0, filter: "filter ${i}", screenshot_border: "screenshot_border ${i}", agent: opt(i, agent_capabilities(i)), override_uri: opt(i, "override_uri ${i}"), has_quiz: (i + 5) % 2 == 0, external_link: opt(i, external_link(i)) }) }
+    add(mut o, bedrock.wire.packet.EducationSettings {  })
+    o
+}
+
+fn effect_action(i: u32) -> bedrock.wire.EffectAction {
+    match i % 3 { 0 => .Add, 1 => .Modify, _ => .Remove }
+}
+
+fn movement_effect_kind(i: u32) -> bedrock.wire.MovementEffectKind {
+    match i % 3 { 0 => .GlideBoost, 1 => .DolphinBoost, _ => .GeyserBoost }
+}
+
+fn armor_damage(i: u32) -> bedrock.wire.ArmorDamage {
+    bedrock.wire.ArmorDamage { slot: 100 - int(i) * 900, damage: 500 - int(i).to_i16() }
+}
+
+fn difficulty(i: u32) -> bedrock.wire.Difficulty {
+    match i % 3 { 0 => .Peaceful, 1 => .Normal, _ => .Hard }
+}
+
+fn game_mode(i: u32) -> bedrock.wire.GameMode {
+    match i % 3 { 0 => .Undefined, 1 => .Adventure, _ => .Spectator }
+}
+
+fn dimension_definition(i: u32) -> bedrock.wire.DimensionDefinition {
+    bedrock.wire.DimensionDefinition { name: "name ${i}", min_y: 100 - int(i) * 900, height: 1, generator: generator(i), id: 800 - int(i) * 900, pack: ID, default_biome: "default_biome ${i}", cloud_height: 400 - int(i) * 900, clouds: (i + 3) % 2 == 0 }
+}
+
+fn clock_update(i: u32) -> bedrock.wire.ClockUpdate {
+    match i % 4 {
+        0 => .Sync([clock_state(i), clock_state(i + 1)]),
+        1 => .Register([clock(i), clock(i + 1)]),
+        2 => .AddMarkers { clock: (300 + i * 90000).to_u64(), markers: [time_marker(i), time_marker(i + 1)] },
+        _ => .RemoveMarkers { clock: (300 + i * 90000).to_u64(), markers: [(200 + i * 90000).to_u64(), (200 + i + 1 * 90000).to_u64()] },
+    }
+}
+
+fn feature(i: u32) -> bedrock.wire.Feature {
+    bedrock.wire.Feature { name: "name ${i}", json: [2, 0, 255] }
+}
+
+fn voxel_shape(i: u32) -> bedrock.wire.VoxelShape {
+    bedrock.wire.VoxelShape { x_size: (20 + i).to_u8(), y_size: (30 + i).to_u8(), z_size: (40 + i).to_u8(), cells: [(10 + i).to_u8(), (10 + i + 1).to_u8()], xs: [2.5 - float(i), 2.5 - float(i + 1)], ys: [3.5 - float(i), 3.5 - float(i + 1)], zs: [4.5 - float(i), 4.5 - float(i + 1)] }
+}
+
+fn voxel_shape_name(i: u32) -> bedrock.wire.VoxelShapeName {
+    bedrock.wire.VoxelShapeName { name: "name ${i}", id: (800 + i).to_u16() }
+}
+
+fn simulation(i: u32) -> bedrock.wire.Simulation {
+    match i % 3 { 0 => .Game, 1 => .Test, _ => .Invalid }
+}
+
+fn simple_event_kind(i: u32) -> bedrock.wire.SimpleEventKind {
+    match i % 3 { 0 => .CommandsEnabled, 1 => .CommandsDisabled, _ => .UnlockWorldTemplateSettings }
+}
+
+fn structure_block_kind(i: u32) -> bedrock.wire.StructureBlockKind {
+    match i % 3 { 0 => .Data, 1 => .Corner, _ => .Export }
+}
+
+fn structure_settings(i: u32) -> bedrock.wire.StructureSettings {
+    bedrock.wire.StructureSettings { palette: "palette ${i}", ignore_actors: (i + 6) % 2 == 0, ignore_blocks: (i + 1) % 2 == 0, allow_non_ticking_chunks: (i + 1) % 2 == 0, size: BLOCK, offset: BLOCK, last_editor: -900 - int(i).to_i64(), rotation: structure_rotation(i), mirror: structure_mirror(i), animation: structure_animation(i), animation_seconds: 7.5 - float(i), integrity: 2.5 - float(i), seed: 400000 + i, pivot: AT }
+}
+
+fn structure_request(i: u32) -> bedrock.wire.StructureRequest {
+    match i % 3 { 0 => .ExportFromSave, 1 => .ExportFromLoad, _ => .QuerySaved }
+}
+
+fn structure_response(i: u32) -> bedrock.wire.StructureResponse {
+    match i % 2 { 0 => .Export, _ => .Query }
+}
+
+fn sound(i: u32) -> bedrock.wire.Sound {
+    bedrock.wire.Sound { name: "name ${i}", pos: AT, volume: 8.5 - float(i), pitch: 6.5 - float(i), loops: 900 - int(i) * 900, ignore_range: (i + 5) % 2 == 0, handle: opt(i, 90000000000 + (i).to_u64()), start_at: opt(i, 3.5 - float(i)), delay: opt(i, 6.5 - float(i)), attach_to: opt(i, sound_target(i)) }
+}
+
+fn sound_change(i: u32) -> bedrock.wire.SoundChange {
+    match i % 7 {
+        0 => .Stop,
+        1 => .Volume(8.5 - float(i)),
+        2 => .Pitch(6.5 - float(i)),
+        3 => .Fade { seconds: 5.5 - float(i), volume: 8.5 - float(i) },
+        4 => .Seek(2.5 - float(i)),
+        5 => .Pause,
+        _ => .Resume,
+    }
+}
+
+fn audio_kind(i: u32) -> bedrock.wire.AudioKind {
+    match i % 3 { 0 => .Music, 1 => .Sound, _ => .ConcurrentMusic }
+}
+
+fn audio_registration(i: u32) -> bedrock.wire.AudioRegistration {
+    bedrock.wire.AudioRegistration { id: "id ${i}", metadata: "metadata ${i}", server_content: "server_content ${i}", playback_content: "playback_content ${i}" }
+}
+
+fn music_state(i: u32) -> bedrock.wire.MusicState {
+    match i % 4 { 0 => .Local, 1 => .Online, 2 => .NotFound, _ => .Pending }
+}
+
+fn music_failure(i: u32) -> bedrock.wire.MusicFailure {
+    bedrock.wire.MusicFailure { state: music_state(i), description: "description ${i}" }
+}
+
+fn title_action(i: u32) -> bedrock.wire.TitleAction {
+    match i % 3 { 0 => .Clear, 1 => .ActionBar, _ => .ActionBarJson }
+}
+
+fn boss_action(i: u32) -> bedrock.wire.BossAction {
+    match i % 3 { 0 => .Show, 1 => .Health, _ => .Request }
+}
+
+fn boss_color(i: u32) -> bedrock.wire.BossColor {
+    match i % 3 { 0 => .Pink, 1 => .Yellow, _ => .White }
+}
+
+fn boss_overlay(i: u32) -> bedrock.wire.BossOverlay {
+    match i % 3 { 0 => .Progress, 1 => .Notched10, _ => .Notched20 }
+}
+
+fn sort_order(i: u32) -> bedrock.wire.SortOrder {
+    match i % 2 { 0 => .Ascending, _ => .Descending }
+}
+
+fn score_entry(i: u32) -> bedrock.wire.ScoreEntry {
+    match i % 4 {
+        0 => .Remove { id: -800 - int(i).to_i64(), objective: opt(i, "objective ${i}") },
+        1 => .Player { id: -800 - int(i).to_i64(), objective: "objective ${i}", score: int(i) * 70001 - 1, unique_id: -100 - int(i).to_i64() },
+        2 => .Actor { id: -800 - int(i).to_i64(), objective: "objective ${i}", score: int(i) * 70001 - 1, unique_id: -100 - int(i).to_i64() },
+        _ => .Name { id: -800 - int(i).to_i64(), objective: "objective ${i}", score: int(i) * 70001 - 1, name: "name ${i}" },
+    }
+}
+
+fn identity_action(i: u32) -> bedrock.wire.IdentityAction {
+    match i % 2 { 0 => .Register, _ => .Clear }
+}
+
+fn score_identity(i: u32) -> bedrock.wire.ScoreIdentity {
+    bedrock.wire.ScoreIdentity { id: -800 - int(i).to_i64(), player: opt(i, -600 - int(i).to_i64()) }
+}
+
+fn hud_element(i: u32) -> bedrock.wire.HudElement {
+    match i % 3 { 0 => .PaperDoll, 1 => .Health, _ => .ItemText }
+}
+
+fn hud_visibility(i: u32) -> bedrock.wire.HudVisibility {
+    match i % 2 { 0 => .Hide, _ => .Reset }
+}
+
+fn waypoint(i: u32) -> bedrock.wire.Waypoint {
+    bedrock.wire.Waypoint { group: ID, changed: 400000 + i, visible: opt(i, (i + 4) % 2 == 0), pos: opt(i, waypoint_position(i)), texture: opt(i, "texture ${i}"), icon_size: opt(i, vec2(i)), color: opt(i, int(i) * 70001 - 4), client_position: opt(i, (i + 9) % 2 == 0), unique_id: opt(i, -100 - int(i).to_i64()), action: waypoint_action(i) }
+}
+
+fn player_location_kind(i: u32) -> bedrock.wire.PlayerLocationKind {
+    match i % 2 {
+        0 => .At { pos: AT },
+        _ => .Hidden,
+    }
+}
+
+fn form_cancel_reason(i: u32) -> bedrock.wire.FormCancelReason {
+    match i % 2 { 0 => .Closed, _ => .Busy }
+}
+
+fn screen_close_reason(i: u32) -> bedrock.wire.ScreenCloseReason {
+    match i % 5 { 0 => .Closed, 1 => .AllClosed, 2 => .Canceled, 3 => .Busy, _ => .Invalid }
+}
+
+fn data_change(i: u32) -> bedrock.wire.DataChange {
+    match i % 3 {
+        0 => .Update(data_update(i)),
+        1 => .Change { name: "name ${i}", updates: 300000 + i, value: data_value(i) },
+        _ => .Remove("remove ${i}"),
+    }
+}
+
+fn data_update(i: u32) -> bedrock.wire.DataUpdate {
+    bedrock.wire.DataUpdate { name: "name ${i}", value: data_value(i), updates: 300000 + i }
+}
+
+fn credits_state(i: u32) -> bedrock.wire.CreditsState {
+    match i % 2 { 0 => .Start, _ => .End }
+}
+
+fn store_offer(i: u32) -> bedrock.wire.StoreOffer {
+    match i % 3 { 0 => .Marketplace, 1 => .DressingRoom, _ => .ServerPage }
+}
+
+fn store_info(i: u32) -> bedrock.wire.StoreInfo {
+    bedrock.wire.StoreInfo { id: "id ${i}", name: "name ${i}" }
+}
+
+fn presence_info(i: u32) -> bedrock.wire.PresenceInfo {
+    bedrock.wire.PresenceInfo { rich_presence_id: opt(i, "rich_presence_id ${i}") }
+}
+
+fn gathering_info(i: u32) -> bedrock.wire.GatheringInfo {
+    bedrock.wire.GatheringInfo { experience: ID, experience_name: "experience_name ${i}", world: opt(i, ID), world_name: opt(i, "world_name ${i}"), creator_id: "creator_id ${i}", target: opt(i, ID), scenario_id: opt(i, "scenario_id ${i}"), server_id: opt(i, "server_id ${i}") }
+}
+
+fn transfer_screen(i: u32) -> bedrock.wire.TransferScreen {
+    bedrock.wire.TransferScreen { title: opt(i, "title ${i}"), body: opt(i, "body ${i}"), show_title: opt(i, (i + 2) % 2 == 0), show_body: opt(i, (i + 3) % 2 == 0), cancel_text: opt(i, "cancel_text ${i}"), show_cancel: opt(i, (i + 7) % 2 == 0), cancel_after: opt(i, 7.5 - float(i)) }
+}
+
+fn match_state(i: u32) -> bedrock.wire.MatchState {
+    match i % 3 { 0 => .Idle, 1 => .PlayerLeftParty, _ => .RequeueAsParty }
+}
+
+fn match_trigger(i: u32) -> bedrock.wire.MatchTrigger {
+    bedrock.wire.MatchTrigger { player: opt(i, "player ${i}"), is_local: opt(i, (i + 2) % 2 == 0) }
+}
+
+fn party(i: u32) -> bedrock.wire.Party {
+    bedrock.wire.Party { id: "id ${i}", is_leader: (i + 1) % 2 == 0 }
+}
+
+fn graphics_mode(i: u32) -> bedrock.wire.GraphicsMode {
+    match i % 3 { 0 => .Simple, 1 => .Advanced, _ => .RayTraced }
+}
+
+fn control_scheme(i: u32) -> bedrock.wire.ControlScheme {
+    match i % 3 { 0 => .LockedPlayerRelativeStrafe, 1 => .CameraRelativeStrafe, _ => .PlayerRelativeStrafe }
+}
+
+fn texture_shift_action(i: u32) -> bedrock.wire.TextureShiftAction {
+    match i % 3 { 0 => .Invalid, 1 => .Start, _ => .Sync }
+}
+
+fn override_change(i: u32) -> bedrock.wire.OverrideChange {
+    match i % 4 {
+        0 => .Clear,
+        1 => .Remove,
+        2 => .Int(int(i) * 70001 - 8),
+        _ => .Float(4.5 - float(i)),
+    }
+}
+
+fn video_capture(i: u32) -> bedrock.wire.VideoCapture {
+    match i % 2 {
+        0 => .Start { frames_per_second: int(i) * 70001 - 1, file_prefix: "file_prefix ${i}" },
+        _ => .Stop,
+    }
+}
+
+fn ability(i: u32) -> bedrock.wire.Ability {
+    match i % 3 { 0 => .Build, 1 => .MayFly, _ => .VerticalFlySpeed }
+}
+
+fn ability_value(i: u32) -> bedrock.wire.AbilityValue {
+    match i % 2 {
+        0 => .On { value: (i + 2) % 2 == 0 },
+        _ => .Number { value: 2.5 - float(i) },
+    }
+}
+
+fn signed_chat(i: u32) -> bedrock.wire.SignedChat {
+    bedrock.wire.SignedChat { key_id: "key_id ${i}", sender_id: "sender_id ${i}", message_id: "message_id ${i}", scan_text: "scan_text ${i}", redacted_text: "redacted_text ${i}", author: "author ${i}", signature: "signature ${i}" }
+}
+
+fn chat_format(i: u32) -> bedrock.wire.ChatFormat {
+    bedrock.wire.ChatFormat { name_prefix: opt(i, "name_prefix ${i}"), name_suffix: opt(i, "name_suffix ${i}"), prefix: opt(i, "prefix ${i}"), suffix: opt(i, "suffix ${i}") }
+}
+
+fn container_kind(i: u32) -> bedrock.wire.ContainerKind {
+    match i % 3 { 0 => .None, 1 => .Armor, _ => .VirtualContainer }
+}
+
+fn container_name(i: u32) -> bedrock.wire.ContainerName {
+    bedrock.wire.ContainerName { slot: container_slot(i), dynamic_id: opt(i, 700000 + i) }
+}
+
+fn close_kind(i: u32) -> bedrock.wire.CloseKind {
+    match i % 3 { 0 => .Request, 1 => .Closed, _ => .Confirmed }
+}
+
+fn close_cause(i: u32) -> bedrock.wire.CloseCause {
+    match i % 3 { 0 => .Unknown, 1 => .ClientNotReady, _ => .UiCanceled }
+}
+
+fn stack_result(i: u32) -> bedrock.wire.StackResult {
+    bedrock.wire.StackResult { status: stack_status(i), request: 400 - int(i) * 900, containers: opt(i, [container_result(i), container_result(i + 1)]) }
+}
+
+fn use_method(i: u32) -> bedrock.wire.UseMethod {
+    match i % 3 { 0 => .Unknown, 1 => .FillBucket, _ => .OpenedVault }
+}
+
+fn enchant_option(i: u32) -> bedrock.wire.EnchantOption {
+    bedrock.wire.EnchantOption { cost: (10 + i).to_u8(), slot: int(i) * 70001 - 1, when_equipped: [enchantment(i), enchantment(i + 1)], when_held: [enchantment(i), enchantment(i + 1)], when_worn: [enchantment(i), enchantment(i + 1)], name: "name ${i}", recipe: 300 + i * 90000 }
+}
+
+fn shaped(i: u32) -> bedrock.wire.Shaped {
+    bedrock.wire.Shaped { id: "id ${i}", width: 2, height: 1, inputs: [ingredient(i), ingredient(i + 1)], outputs: [plain(i), plain(i + 1)], uuid: ID, block: "block ${i}", priority: 800 - int(i) * 900, symmetric: (i + 9) % 2 == 0, unlock: opt(i, unlock(i)), net_id: 700 + i * 90000 }
+}
+
+fn shapeless(i: u32) -> bedrock.wire.Shapeless {
+    bedrock.wire.Shapeless { id: "id ${i}", inputs: [ingredient(i), ingredient(i + 1)], outputs: [plain(i), plain(i + 1)], uuid: ID, block: "block ${i}", priority: 800 - int(i) * 900, unlock: opt(i, unlock(i)), net_id: 700 + i * 90000 }
+}
+
+fn multi_recipe(i: u32) -> bedrock.wire.MultiRecipe {
+    bedrock.wire.MultiRecipe { uuid: ID, net_id: 700 + i * 90000 }
+}
+
+fn smithing_transform(i: u32) -> bedrock.wire.SmithingTransform {
+    bedrock.wire.SmithingTransform { id: "id ${i}", template: ingredient(i), base: ingredient(i), addition: ingredient(i), result: plain(i), block: "block ${i}", net_id: 700 + i * 90000 }
+}
+
+fn smithing_trim(i: u32) -> bedrock.wire.SmithingTrim {
+    bedrock.wire.SmithingTrim { id: "id ${i}", template: ingredient(i), base: ingredient(i), addition: ingredient(i), block: "block ${i}", net_id: 700 + i * 90000 }
+}
+
+fn potion_mix(i: u32) -> bedrock.wire.PotionMix {
+    bedrock.wire.PotionMix { input: 300 - int(i) * 900, input_meta: 800 - int(i) * 900, reagent: 500 - int(i) * 900, reagent_meta: 100 - int(i) * 900, output: 600 - int(i) * 900, output_meta: 200 - int(i) * 900 }
+}
+
+fn potion_container_mix(i: u32) -> bedrock.wire.PotionContainerMix {
+    bedrock.wire.PotionContainerMix { input: 300 - int(i) * 900, reagent: 500 - int(i) * 900, output: 600 - int(i) * 900 }
+}
+
+fn reducer(i: u32) -> bedrock.wire.Reducer {
+    bedrock.wire.Reducer { input: 300 - int(i) * 900, outputs: [reducer_output(i), reducer_output(i + 1)] }
+}
+
+fn unlock_kind(i: u32) -> bedrock.wire.UnlockKind {
+    match i % 3 { 0 => .Empty, 1 => .New, _ => .RemoveAll }
+}
+
+fn trim_pattern(i: u32) -> bedrock.wire.TrimPattern {
+    bedrock.wire.TrimPattern { item: "item ${i}", id: "id ${i}" }
+}
+
+fn trim_material(i: u32) -> bedrock.wire.TrimMaterial {
+    bedrock.wire.TrimMaterial { id: "id ${i}", color: "color ${i}", item: "item ${i}" }
+}
+
+fn drag_state(i: u32) -> bedrock.wire.DragState {
+    match i % 2 { 0 => .Start, _ => .Stop }
+}
+
+fn left_tab(i: u32) -> bedrock.wire.LeftTab {
+    match i % 3 { 0 => .None, 1 => .Items, _ => .Survival }
+}
+
+fn right_tab(i: u32) -> bedrock.wire.RightTab {
+    match i % 3 { 0 => .None, 1 => .Crafting, _ => .Armor }
+}
+
+fn inventory_layout(i: u32) -> bedrock.wire.InventoryLayout {
+    match i % 3 { 0 => .None, 1 => .Default, _ => .RecipeBookOnly }
+}
+
+fn furnace_kind(i: u32) -> bedrock.wire.FurnaceKind {
+    match i % 3 { 0 => .None, 1 => .BlastFurnace, _ => .Smoker }
+}
+
+fn furnace_tab(i: u32) -> bedrock.wire.FurnaceTab {
+    match i % 3 { 0 => .None, 1 => .Blocks, _ => .Inventory }
+}
+
+fn furnace_layout(i: u32) -> bedrock.wire.FurnaceLayout {
+    match i % 3 { 0 => .None, 1 => .InventoryOnly, _ => .Default }
+}
+
+fn command_enum(i: u32) -> bedrock.wire.CommandEnum {
+    bedrock.wire.CommandEnum { name: "name ${i}", values: [900000 + i, 900000 + i + 1] }
+}
+
+fn chained_command(i: u32) -> bedrock.wire.ChainedCommand {
+    bedrock.wire.ChainedCommand { name: "name ${i}", values: [chained_value(i), chained_value(i + 1)] }
+}
+
+fn command(i: u32) -> bedrock.wire.Command {
+    bedrock.wire.Command { name: "name ${i}", description: "description ${i}", flags: (400 + i).to_u16(), rank: command_rank(i), aliases: 100000 + i, chained: [600000 + i, 600000 + i + 1], overloads: [command_overload(i), command_overload(i + 1)] }
+}
+
+fn dynamic_enum(i: u32) -> bedrock.wire.DynamicEnum {
+    bedrock.wire.DynamicEnum { name: "name ${i}", values: ["values ${i}", "values ${i + 1}"] }
+}
+
+fn enum_constraint(i: u32) -> bedrock.wire.EnumConstraint {
+    bedrock.wire.EnumConstraint { value: 200000 + i, enum_index: 700000 + i, constraints: [3, 0, 255] }
+}
+
+fn command_origin(i: u32) -> bedrock.wire.CommandOrigin {
+    bedrock.wire.CommandOrigin { kind: origin_kind(i), uuid: ID, request_id: "request_id ${i}", player_id: -900 - int(i).to_i64() }
+}
+
+fn output_kind(i: u32) -> bedrock.wire.OutputKind {
+    match i % 5 { 0 => .None, 1 => .LastOutput, 2 => .Silent, 3 => .AllOutput, _ => .DataSet }
+}
+
+fn output_message(i: u32) -> bedrock.wire.OutputMessage {
+    bedrock.wire.OutputMessage { message: "message ${i}", success: (i + 6) % 2 == 0, parameters: ["parameters ${i}", "parameters ${i + 1}"], raw: opt(i, "raw ${i}") }
+}
+
+fn command_block_target(i: u32) -> bedrock.wire.CommandBlockTarget {
+    match i % 2 {
+        0 => .Minecart { runtime_id: (200 + i * 90000).to_u64() },
+        _ => .Block { pos: BLOCK, mode: command_block_mode(i), needs_redstone: (i + 6) % 2 == 0, conditional: (i + 3) % 2 == 0 },
+    }
+}
+
+fn soft_enum_action(i: u32) -> bedrock.wire.SoftEnumAction {
+    match i % 3 { 0 => .Add, 1 => .Remove, _ => .Set }
+}
+
+fn shake_kind(i: u32) -> bedrock.wire.ShakeKind {
+    match i % 2 { 0 => .Positional, _ => .Rotational }
+}
+
+fn shake_action(i: u32) -> bedrock.wire.ShakeAction {
+    match i % 2 { 0 => .Add, _ => .Stop }
+}
+
+fn camera_preset(i: u32) -> bedrock.wire.CameraPreset {
+    bedrock.wire.CameraPreset { name: "name ${i}", parent: "parent ${i}", x: opt(i, 4.5 - float(i)), y: opt(i, 5.5 - float(i)), z: opt(i, 6.5 - float(i)), pitch: opt(i, 6.5 - float(i)), yaw: opt(i, 5.5 - float(i)), rotation_speed: opt(i, 2.5 - float(i)), snap_to_target: opt(i, (i + 5) % 2 == 0), horizontal_limit: opt(i, vec2(i)), vertical_limit: opt(i, vec2(i)), continue_targeting: opt(i, (i + 4) % 2 == 0), tracking_radius: opt(i, 2.5 - float(i)), view_offset: opt(i, vec2(i)), actor_offset: opt(i, AT), radius: opt(i, 1.5 - float(i)), min_yaw: opt(i, 1.5 - float(i)), max_yaw: opt(i, 3.5 - float(i)), listener: opt(i, audio_listener(i)), player_effects: opt(i, (i + 9) % 2 == 0), aim_assist: opt(i, preset_aim_assist(i)), control_scheme: opt(i, control_scheme(i)), inherit_starting_rotation: (i + 2) % 2 == 0, starting_rotation: opt(i, vec2(i)) }
+}
+
+fn camera_set(i: u32) -> bedrock.wire.CameraSet {
+    bedrock.wire.CameraSet { preset: 300000 + i, ease: opt(i, camera_ease(i)), pos: opt(i, AT), rotation: opt(i, vec2(i)), facing: opt(i, AT), view_offset: opt(i, vec2(i)), actor_offset: opt(i, AT), default: opt(i, (i + 4) % 2 == 0), ignore_starting_values: (i + 9) % 2 == 0 }
+}
+
+fn camera_fade(i: u32) -> bedrock.wire.CameraFade {
+    bedrock.wire.CameraFade { times: opt(i, fade_times(i)), color: opt(i, rgb(i)) }
+}
+
+fn camera_target(i: u32) -> bedrock.wire.CameraTarget {
+    bedrock.wire.CameraTarget { offset: opt(i, AT), unique_id: -100 - int(i).to_i64() }
+}
+
+fn camera_fov(i: u32) -> bedrock.wire.CameraFov {
+    bedrock.wire.CameraFov { degrees: 7.5 - float(i), seconds: 5.5 - float(i), ease: easing(i), clear: (i + 7) % 2 == 0 }
+}
+
+fn camera_path(i: u32) -> bedrock.wire.CameraPath {
+    bedrock.wire.CameraPath { seconds: 5.5 - float(i), kind: spline_kind(i), points: [AT, AT], progress: [camera_progress(i), camera_progress(i + 1)], rotations: [camera_rotation(i), camera_rotation(i + 1)], name: "name ${i}", from_json: (i + 2) % 2 == 0 }
+}
+
+fn spline_definition(i: u32) -> bedrock.wire.SplineDefinition {
+    bedrock.wire.SplineDefinition { name: "name ${i}", seconds: 5.5 - float(i), kind: "kind ${i}", points: [AT, AT], progress: [spline_progress(i), spline_progress(i + 1)], rotations: [spline_rotation(i), spline_rotation(i + 1)] }
+}
+
+fn vec2(i: u32) -> bedrock.wire.Vec2 {
+    bedrock.wire.Vec2 { x: 4.5 - float(i), y: 5.5 - float(i) }
+}
+
+fn target_mode(i: u32) -> bedrock.wire.TargetMode {
+    match i % 2 { 0 => .Angle, _ => .Distance }
+}
+
+fn aim_assist_action(i: u32) -> bedrock.wire.AimAssistAction {
+    match i % 2 { 0 => .Set, _ => .Clear }
+}
+
+fn aim_category(i: u32) -> bedrock.wire.AimCategory {
+    bedrock.wire.AimCategory { name: "name ${i}", actors: [aim_priority(i), aim_priority(i + 1)], blocks: [aim_priority(i), aim_priority(i + 1)], block_tags: [aim_priority(i), aim_priority(i + 1)], actor_families: [aim_priority(i), aim_priority(i + 1)], actor_default: opt(i, int(i) * 70001 - 6), block_default: opt(i, int(i) * 70001 - 1) }
+}
+
+fn aim_preset(i: u32) -> bedrock.wire.AimPreset {
+    bedrock.wire.AimPreset { id: "id ${i}", excluded_blocks: ["excluded_blocks ${i}", "excluded_blocks ${i + 1}"], excluded_actors: ["excluded_actors ${i}", "excluded_actors ${i + 1}"], excluded_block_tags: ["excluded_block_tags ${i}", "excluded_block_tags ${i + 1}"], excluded_actor_families: ["excluded_actor_families ${i}", "excluded_actor_families ${i + 1}"], liquid_targets: ["liquid_targets ${i}", "liquid_targets ${i + 1}"], items: [aim_item(i), aim_item(i + 1)], default_item: opt(i, "default_item ${i}"), hand: opt(i, "hand ${i}") }
+}
+
+fn preset_operation(i: u32) -> bedrock.wire.PresetOperation {
+    match i % 2 { 0 => .Set, _ => .Add }
+}
+
+fn aim_actor_priority(i: u32) -> bedrock.wire.AimActorPriority {
+    bedrock.wire.AimActorPriority { preset: int(i) * 70001 - 3, category: int(i) * 70001 - 8, actor: int(i) * 70001 - 7, priority: int(i) * 70001 - 8 }
+}
+
+fn debug_marker(i: u32) -> bedrock.wire.DebugMarker {
+    match i % 2 {
+        0 => .Clear,
+        _ => .AddCube { text: "text ${i}", pos: AT, color: 400000 + i, milliseconds: 90000000000 + (i).to_u64() },
+    }
+}
+
+fn shape(i: u32) -> bedrock.wire.Shape {
+    bedrock.wire.Shape { id: (800 + i * 90000).to_u64(), kind: opt(i, shape_kind(i)), pos: opt(i, AT), scale: opt(i, 8.5 - float(i)), rotation: opt(i, AT), seconds_left: opt(i, 5.5 - float(i)), max_distance: opt(i, 5.5 - float(i)), color: opt(i, 400000 + i), dimension: opt(i, 400 - int(i) * 900), attached_to: opt(i, -100 - int(i).to_i64()), details: shape_details(i) }
+}
+
+fn layer_update(i: u32) -> bedrock.wire.LayerUpdate {
+    match i % 4 {
+        0 => .Layers([layer(i), layer(i + 1)]),
+        1 => .Settings { layer: "layer ${i}", dimension: 400 - int(i) * 900, settings: layer_settings(i) },
+        2 => .Attributes { layer: "layer ${i}", dimension: 400 - int(i) * 900, attributes: [layer_attribute(i), layer_attribute(i + 1)] },
+        _ => .Remove { layer: "layer ${i}", dimension: 400 - int(i) * 900, attributes: ["attributes ${i}", "attributes ${i + 1}"] },
+    }
+}
+
+fn graphics_keyframe(i: u32) -> bedrock.wire.GraphicsKeyframe {
+    bedrock.wire.GraphicsKeyframe { time: 9.5 - float(i), value: AT }
+}
+
+fn graphics_parameter(i: u32) -> bedrock.wire.GraphicsParameter {
+    match i % 3 { 0 => .SkyZenithColor, 1 => .HighlightsGain, _ => .OrbitalOffsetDegrees }
+}
+
+fn map_object(i: u32) -> bedrock.wire.MapObject {
+    bedrock.wire.MapObject { kind: map_object_kind(i), actor: opt(i, -700 - int(i).to_i64()), pos: opt(i, BLOCK) }
+}
+
+fn map_decoration(i: u32) -> bedrock.wire.MapDecoration {
+    bedrock.wire.MapDecoration { kind: map_marker(i), rotation: (80 + i).to_u8(), x: (40 + i).to_u8(), y: (50 + i).to_u8(), label: "label ${i}", color: 400000 + i }
+}
+
+fn pixel_request(i: u32) -> bedrock.wire.PixelRequest {
+    bedrock.wire.PixelRequest { color: 400000 + i, index: (600 + i).to_u16() }
+}
+
+fn tracking_answer(i: u32) -> bedrock.wire.TrackingAnswer {
+    match i % 3 { 0 => .Update, 1 => .Destroy, _ => .NotFound }
+}
+
+fn book_change(i: u32) -> bedrock.wire.BookChange {
+    match i % 5 {
+        0 => .ReplacePage { page: 900 - int(i) * 900, text: "text ${i}", photo: "photo ${i}" },
+        1 => .AddPage { page: 900 - int(i) * 900, text: "text ${i}", photo: "photo ${i}" },
+        2 => .DeletePage { page: 900 - int(i) * 900 },
+        3 => .SwapPages { page: 900 - int(i) * 900, with: 400 - int(i) * 900 },
+        _ => .Sign { title: "title ${i}", author: "author ${i}", xuid: "xuid ${i}" },
+    }
+}
+
+fn npc_request_kind(i: u32) -> bedrock.wire.NpcRequestKind {
+    match i % 3 { 0 => .SetActions, 1 => .SetName, _ => .ExecuteOpeningCommands }
+}
+
+fn npc_dialogue_action(i: u32) -> bedrock.wire.NpcDialogueAction {
+    match i % 2 { 0 => .Open, _ => .Close }
+}
+
+fn event_kind(i: u32) -> bedrock.wire.EventKind {
+    match i % 24 {
+        0 => .AchievementAwarded { use_player_id: (i + 5) % 2 == 0, id: (80 + i).to_u8() },
+        1 => .ActorInteract { use_player_id: (i + 5) % 2 == 0, actor: -700 - int(i).to_i64(), interaction: (60 + i).to_u8(), actor_type: 300 - int(i) * 900, variant: 200 - int(i) * 900, color: (40 + i).to_u8() },
+        2 => .PortalBuilt { use_player_id: (i + 5) % 2 == 0, dimension: 400 - int(i) * 900 },
+        3 => .PortalUsed { use_player_id: (i + 5) % 2 == 0, from: 500 - int(i) * 900, to: 300 - int(i) * 900 },
+        4 => .MobKilled { use_player_id: (i + 5) % 2 == 0, killer: -500 - int(i).to_i64(), victim: -500 - int(i).to_i64(), killer_type: 100 - int(i) * 900, cause: 800 - int(i) * 900, trade_tier: 700 - int(i) * 900, trader_name: "trader_name ${i}" },
+        5 => .CauldronUsed { use_player_id: (i + 5) % 2 == 0, color: 400 + i * 90000, potion: 900 - int(i).to_i16(), fill_level: 200 - int(i).to_i16() },
+        6 => .PlayerDied { use_player_id: (i + 5) % 2 == 0, attacker: 200 - int(i) * 900, attacker_variant: 800 - int(i) * 900, cause: 800 - int(i) * 900, in_raid: (i + 7) % 2 == 0 },
+        7 => .BossKilled { use_player_id: (i + 5) % 2 == 0, boss: -800 - int(i).to_i64(), party_size: 100 - int(i) * 900, boss_type: 400 - int(i) * 900 },
+        8 => .CommandExecuted { use_player_id: (i + 5) % 2 == 0, successes: 600 - int(i) * 900, message_count: 400 - int(i) * 900, name: "name ${i}", messages: "messages ${i}" },
+        9 => .MobBorn { use_player_id: (i + 5) % 2 == 0, actor_type: 300 - int(i) * 900, variant: 200 - int(i) * 900, color: (40 + i).to_u8() },
+        10 => .CauldronInteract { use_player_id: (i + 5) % 2 == 0, interaction: (60 + i).to_u8(), item: 900 - int(i).to_i16() },
+        11 => .ComposterInteract { use_player_id: (i + 5) % 2 == 0, interaction: (60 + i).to_u8(), item: 900 - int(i).to_i16() },
+        12 => .BellUsed { use_player_id: (i + 5) % 2 == 0, item: 900 - int(i).to_i16() },
+        13 => .ActorDefinition { use_player_id: (i + 5) % 2 == 0, name: "name ${i}" },
+        14 => .RaidUpdate { use_player_id: (i + 5) % 2 == 0, wave: 400 - int(i) * 900, waves: 200 - int(i) * 900, won: (i + 8) % 2 == 0 },
+        15 => .TargetBlockHit { use_player_id: (i + 5) % 2 == 0, redstone_level: 600 - int(i) * 900 },
+        16 => .PiglinBarter { use_player_id: (i + 5) % 2 == 0, item: 900 - int(i) * 900, was_targeting_player: (i + 7) % 2 == 0 },
+        17 => .CopperWaxed { use_player_id: (i + 5) % 2 == 0, block: 200 - int(i) * 900 },
+        18 => .CodeBuilderAction { use_player_id: (i + 5) % 2 == 0, action: "action ${i}" },
+        19 => .CodeBuilderScore { use_player_id: (i + 5) % 2 == 0, objective: "objective ${i}", score: 100 - int(i) * 900 },
+        20 => .StriderRiddenInLava { use_player_id: (i + 5) % 2 == 0 },
+        21 => .SneakedNearSculkSensor { use_player_id: (i + 5) % 2 == 0 },
+        22 => .CarefulRestoration { use_player_id: (i + 5) % 2 == 0 },
+        _ => .ItemUsed { use_player_id: (i + 5) % 2 == 0, item: 900 - int(i).to_i16(), aux: int(i) * 70001 - 2, method: use_method(i), count: int(i) * 70001 - 5 },
+    }
+}
+
+fn pack_setting_value(i: u32) -> bedrock.wire.PackSettingValue {
+    match i % 4 {
+        0 => .Number(2.5 - float(i)),
+        1 => .Bool((i + 6) % 2 == 0),
+        2 => .Str("str ${i}"),
+        _ => .List(["list ${i}", "list ${i + 1}"]),
+    }
+}
+
+fn multiplayer_action(i: u32) -> bedrock.wire.MultiplayerAction {
+    match i % 3 { 0 => .Enable, 1 => .Disable, _ => .RefreshJoinCode }
+}
+
+fn memory_use(i: u32) -> bedrock.wire.MemoryUse {
+    bedrock.wire.MemoryUse { category: (80 + i).to_u8(), bytes: 30000000000 + (i).to_u64() }
+}
+
+fn actor_timing(i: u32) -> bedrock.wire.ActorTiming {
+    bedrock.wire.ActorTiming { name: "name ${i}", kind: "kind ${i}", nanos: 40000000000 + (i).to_u64(), percent: (70 + i).to_u8(), pos: opt(i, AT), dimension: opt(i, "dimension ${i}") }
+}
+
+fn system_timing(i: u32) -> bedrock.wire.SystemTiming {
+    bedrock.wire.SystemTiming { name: "name ${i}", index: 60000000000 + (i).to_u64(), nanos: 40000000000 + (i).to_u64(), percent: (70 + i).to_u8() }
+}
+
+fn system_category(i: u32) -> bedrock.wire.SystemCategory {
+    bedrock.wire.SystemCategory { name: "name ${i}", index: 60000000000 + (i).to_u64() }
+}
+
+fn scope_timing(i: u32) -> bedrock.wire.ScopeTiming {
+    bedrock.wire.ScopeTiming { label: "label ${i}", indentation: "indentation ${i}", high_nanos: 20000000000 + (i).to_u64(), mid_nanos: 80000000000 + (i).to_u64(), low_nanos: 50000000000 + (i).to_u64() }
+}
+
+fn structure_rotation(i: u32) -> bedrock.wire.StructureRotation {
+    match i % 3 { 0 => .None, 1 => .Half, _ => .ThreeQuarters }
+}
+
+fn agent_action_kind(i: u32) -> bedrock.wire.AgentActionKind {
+    match i % 3 { 0 => .Attack, 1 => .InspectItemCount, _ => .Turn }
+}
+
+fn photo_kind(i: u32) -> bedrock.wire.PhotoKind {
+    match i % 3 { 0 => .Portfolio, 1 => .PhotoItem, _ => .Book }
+}
+
+fn lab_table_action(i: u32) -> bedrock.wire.LabTableAction {
+    match i % 3 { 0 => .Combine, 1 => .React, _ => .Reset }
+}
+
+fn lesson_action(i: u32) -> bedrock.wire.LessonAction {
+    match i % 3 { 0 => .Start, 1 => .Complete, _ => .Restart }
+}
+
+fn web_link(i: u32) -> bedrock.wire.Link {
+    bedrock.wire.Link { name: "name ${i}", url: "url ${i}" }
+}
+
+fn agent_capabilities(i: u32) -> bedrock.wire.AgentCapabilities {
+    bedrock.wire.AgentCapabilities { can_modify_blocks: opt(i, (i + 1) % 2 == 0) }
+}
+
+fn external_link(i: u32) -> bedrock.wire.ExternalLink {
+    bedrock.wire.ExternalLink { url: "url ${i}", name: "name ${i}" }
+}
+
+fn generator(i: u32) -> bedrock.wire.Generator {
+    match i % 3 { 0 => .Legacy, 1 => .Nether, _ => .Void }
+}
+
+fn clock_state(i: u32) -> bedrock.wire.ClockState {
+    bedrock.wire.ClockState { id: (800 + i * 90000).to_u64(), time: 900 - int(i) * 900, paused: (i + 4) % 2 == 0 }
+}
+
+fn clock(i: u32) -> bedrock.wire.Clock {
+    bedrock.wire.Clock { id: (800 + i * 90000).to_u64(), name: "name ${i}", time: 900 - int(i) * 900, paused: (i + 4) % 2 == 0, markers: [time_marker(i), time_marker(i + 1)] }
+}
+
+fn time_marker(i: u32) -> bedrock.wire.TimeMarker {
+    bedrock.wire.TimeMarker { id: (800 + i * 90000).to_u64(), name: "name ${i}", time: 900 - int(i) * 900, period: opt(i, int(i) * 70001 - 5) }
+}
+
+fn structure_mirror(i: u32) -> bedrock.wire.StructureMirror {
+    match i % 3 { 0 => .None, 1 => .Z, _ => .Both }
+}
+
+fn structure_animation(i: u32) -> bedrock.wire.StructureAnimation {
+    match i % 3 { 0 => .None, 1 => .Layers, _ => .Blocks }
+}
+
+fn sound_target(i: u32) -> bedrock.wire.SoundTarget {
+    bedrock.wire.SoundTarget { runtime_id: (200 + i * 90000).to_u64() }
+}
+
+fn waypoint_position(i: u32) -> bedrock.wire.WaypointPosition {
+    bedrock.wire.WaypointPosition { pos: AT, dimension: 400 - int(i) * 900 }
+}
+
+fn waypoint_action(i: u32) -> bedrock.wire.WaypointAction {
+    match i % 3 { 0 => .None, 1 => .Remove, _ => .Update }
+}
+
+fn data_value(i: u32) -> bedrock.wire.DataValue {
+    match i % 3 {
+        0 => .Number(2.25),
+        1 => .Bool((i + 6) % 2 == 0),
+        _ => .Str("str ${i}"),
+    }
+}
+
+fn container_slot(i: u32) -> bedrock.wire.ContainerSlot {
+    match i % 3 { 0 => .AnvilInput, 1 => .CompoundCreatorOutput, _ => .VirtualContainer }
+}
+
+fn stack_status(i: u32) -> bedrock.wire.StackStatus {
+    match i % 3 { 0 => .Ok, 1 => .MissingInputSparseContainer, _ => .ScreenStackError }
+}
+
+fn container_result(i: u32) -> bedrock.wire.ContainerResult {
+    bedrock.wire.ContainerResult { container: container_name(i), slots: [stack_slot_result(i), stack_slot_result(i + 1)] }
+}
+
+fn enchantment(i: u32) -> bedrock.wire.Enchantment {
+    bedrock.wire.Enchantment { kind: (90 + i).to_u8(), level: (60 + i).to_u8() }
+}
+
+fn ingredient(i: u32) -> bedrock.wire.Ingredient {
+    bedrock.wire.Ingredient { item: ingredient_kind(i), count: 500 - int(i) * 900 }
+}
+
+fn unlock(i: u32) -> bedrock.wire.Unlock {
+    match i % 4 {
+        0 => .Items([ingredient(i), ingredient(i + 1)]),
+        1 => .Always,
+        2 => .InWater,
+        _ => .ManyItems,
+    }
+}
+
+fn reducer_output(i: u32) -> bedrock.wire.ReducerOutput {
+    bedrock.wire.ReducerOutput { item: 900 - int(i) * 900, count: 500 - int(i) * 900 }
+}
+
+fn chained_value(i: u32) -> bedrock.wire.ChainedValue {
+    bedrock.wire.ChainedValue { index: 600 + i * 90000, value: 200 + i * 90000 }
+}
+
+fn command_rank(i: u32) -> bedrock.wire.CommandRank {
+    match i % 6 { 0 => .Any, 1 => .GameDirectors, 2 => .Admin, 3 => .Host, 4 => .Owner, _ => .Internal }
+}
+
+fn command_overload(i: u32) -> bedrock.wire.CommandOverload {
+    bedrock.wire.CommandOverload { chaining: (i + 6) % 2 == 0, parameters: [command_parameter(i), command_parameter(i + 1)] }
+}
+
+fn origin_kind(i: u32) -> bedrock.wire.OriginKind {
+    match i % 16 { 0 => .Player, 1 => .CommandBlock, 2 => .MinecartCommandBlock, 3 => .DevConsole, 4 => .Test, 5 => .AutomationPlayer, 6 => .ClientAutomation, 7 => .DedicatedServer, 8 => .Entity, 9 => .Virtual, 10 => .GameArgument, 11 => .EntityServer, 12 => .Precompiled, 13 => .GameDirectorEntityServer, 14 => .Script, _ => .Executor }
+}
+
+fn command_block_mode(i: u32) -> bedrock.wire.CommandBlockMode {
+    match i % 3 { 0 => .Impulse, 1 => .Repeating, _ => .Chain }
+}
+
+fn audio_listener(i: u32) -> bedrock.wire.AudioListener {
+    match i % 2 { 0 => .Camera, _ => .Player }
+}
+
+fn preset_aim_assist(i: u32) -> bedrock.wire.PresetAimAssist {
+    bedrock.wire.PresetAimAssist { preset: opt(i, "preset ${i}"), mode: opt(i, target_mode(i)), angle: opt(i, vec2(i)), distance: opt(i, 7.5 - float(i)) }
+}
+
+fn camera_ease(i: u32) -> bedrock.wire.CameraEase {
+    bedrock.wire.CameraEase { kind: (90 + i).to_u8(), seconds: 5.5 - float(i) }
+}
+
+fn fade_times(i: u32) -> bedrock.wire.FadeTimes {
+    bedrock.wire.FadeTimes { fade_in: 9.5 - float(i), wait: 6.5 - float(i), fade_out: 3.5 - float(i) }
+}
+
+fn rgb(i: u32) -> bedrock.wire.Rgb {
+    bedrock.wire.Rgb { red: 1.0, green: 0.0, blue: float(i % 2) }
+}
+
+fn easing(i: u32) -> bedrock.wire.Easing {
+    match i % 33 { 0 => .Linear, 1 => .Spring, 2 => .InQuad, 3 => .OutQuad, 4 => .InOutQuad, 5 => .InCubic, 6 => .OutCubic, 7 => .InOutCubic, 8 => .InQuart, 9 => .OutQuart, 10 => .InOutQuart, 11 => .InQuint, 12 => .OutQuint, 13 => .InOutQuint, 14 => .InSine, 15 => .OutSine, 16 => .InOutSine, 17 => .InExpo, 18 => .OutExpo, 19 => .InOutExpo, 20 => .InCirc, 21 => .OutCirc, 22 => .InOutCirc, 23 => .InBounce, 24 => .OutBounce, 25 => .InOutBounce, 26 => .InBack, 27 => .OutBack, 28 => .InOutBack, 29 => .InElastic, 30 => .OutElastic, 31 => .InOutElastic, _ => .InverseLerp }
+}
+
+fn spline_kind(i: u32) -> bedrock.wire.SplineKind {
+    match i % 2 { 0 => .CatmullRom, _ => .Linear }
+}
+
+fn camera_progress(i: u32) -> bedrock.wire.CameraProgress {
+    bedrock.wire.CameraProgress { value: 2.5 - float(i), time: 9.5 - float(i), ease: easing(i) }
+}
+
+fn camera_rotation(i: u32) -> bedrock.wire.CameraRotation {
+    bedrock.wire.CameraRotation { value: AT, time: 9.5 - float(i), ease: easing(i) }
+}
+
+fn spline_progress(i: u32) -> bedrock.wire.SplineProgress {
+    bedrock.wire.SplineProgress { value: 2.5 - float(i), time: 9.5 - float(i), ease: opt(i, easing(i)) }
+}
+
+fn spline_rotation(i: u32) -> bedrock.wire.SplineRotation {
+    bedrock.wire.SplineRotation { value: AT, time: 9.5 - float(i), ease: opt(i, easing(i)) }
+}
+
+fn aim_priority(i: u32) -> bedrock.wire.AimPriority {
+    bedrock.wire.AimPriority { id: "id ${i}", priority: int(i) * 70001 - 8 }
+}
+
+fn aim_item(i: u32) -> bedrock.wire.AimItem {
+    bedrock.wire.AimItem { item: "item ${i}", category: "category ${i}" }
+}
+
+fn shape_kind(i: u32) -> bedrock.wire.ShapeKind {
+    match i % 3 { 0 => .Line, 1 => .Arrow, _ => .Cone }
+}
+
+fn shape_details(i: u32) -> bedrock.wire.ShapeDetails {
+    match i % 10 {
+        0 => .None,
+        1 => .Arrow { end: opt(i, AT), head_length: opt(i, 6.5 - float(i)), head_radius: opt(i, 3.5 - float(i)), segments: opt(i, (70 + i).to_u8()) },
+        2 => .Text { text: "text ${i}", use_rotation: (i + 4) % 2 == 0, background: opt(i, 400000 + i), line_gap: 4.5 - float(i), depth_test: (i + 6) % 2 == 0, show_backface: (i + 4) % 2 == 0, show_backface_text: (i + 3) % 2 == 0 },
+        3 => .Box { size: AT },
+        4 => .Line { end: AT },
+        5 => .Sphere { segments: (70 + i).to_u8() },
+        6 => .Cylinder { radius_x: vec2(i), radius_z: vec2(i), height: 4.5 - float(i), segments: (70 + i).to_u8() },
+        7 => .Pyramid { width: 5.5 - float(i), depth: opt(i, 3.5 - float(i)), height: 4.5 - float(i) },
+        8 => .Ellipsoid { radii: AT, segments: (70 + i).to_u8() },
+        _ => .Cone { radii: vec2(i), height: 4.5 - float(i), segments: (70 + i).to_u8() },
+    }
+}
+
+fn layer(i: u32) -> bedrock.wire.Layer {
+    bedrock.wire.Layer { name: "name ${i}", dimension: 400 - int(i) * 900, settings: layer_settings(i), attributes: [layer_attribute(i), layer_attribute(i + 1)] }
+}
+
+fn layer_settings(i: u32) -> bedrock.wire.LayerSettings {
+    bedrock.wire.LayerSettings { priority: int(i) * 70001 - 8, weight: 1.5 - float(i), enabled: (i + 5) % 2 == 0, paused: (i + 4) % 2 == 0 }
+}
+
+fn layer_attribute(i: u32) -> bedrock.wire.LayerAttribute {
+    bedrock.wire.LayerAttribute { name: "name ${i}", value: layer_attribute_value(i) }
+}
+
+fn map_object_kind(i: u32) -> bedrock.wire.MapObjectKind {
+    match i % 2 { 0 => .Actor, _ => .Block }
+}
+
+fn map_marker(i: u32) -> bedrock.wire.MapMarker {
+    match i % 3 { 0 => .White, 1 => .Monument, _ => .WarmOceanRuins }
+}
+
+fn stack_slot_result(i: u32) -> bedrock.wire.StackSlotResult {
+    bedrock.wire.StackSlotResult { slot: (10 + i).to_u8(), hotbar_slot: (70 + i).to_u8(), count: (50 + i).to_u8(), stack_id: opt(i, int(i) + 8), name: "name ${i}", filtered_name: opt(i, "filtered_name ${i}"), durability_correction: 700 - int(i) * 900 }
+}
+
+fn ingredient_kind(i: u32) -> bedrock.wire.IngredientKind {
+    match i % 2 {
+        0 => .None,
+        _ => .Item(descriptor(i)),
+    }
+}
+
+fn command_parameter(i: u32) -> bedrock.wire.CommandParameter {
+    bedrock.wire.CommandParameter { name: "name ${i}", kind: 900000 + i, optional: (i + 7) % 2 == 0, options: (70 + i).to_u8() }
+}
+
+fn layer_attribute_value(i: u32) -> bedrock.wire.LayerAttributeValue {
+    match i % 3 {
+        0 => .Constant(layer_value(i)),
+        1 => .Transition { from: layer_value(i), to: layer_value(i), over: layer_transition(i) },
+        _ => .Noise { from: layer_value(i), to: layer_value(i), over: layer_transition(i), local_ticks: 900 + i * 90000, noise: "noise ${i}", alignment: (60 + i).to_u8(), alignment_value: 300 + i * 90000 },
+    }
+}
+
+fn descriptor(i: u32) -> bedrock.wire.Descriptor {
+    match i % 3 {
+        0 => .Name { name: "name ${i}", meta: 100 - int(i) * 900 },
+        1 => .Molang { expression: "expression ${i}" },
+        _ => .Tag { tag: "tag ${i}" },
+    }
+}
+
+fn layer_value(i: u32) -> bedrock.wire.LayerValue {
+    match i % 4 {
+        0 => .Bool { value: (i + 2) % 2 == 0, operation: bool_operation(i) },
+        1 => .Float { value: 2.5 - float(i), operation: float_operation(i), min: opt(i, 1.5 - float(i)), max: opt(i, 3.5 - float(i)) },
+        2 => .Color { value: color_ints(i), operation: color_operation(i) },
+        _ => .Str { value: "value ${i}" },
+    }
+}
+
+fn layer_transition(i: u32) -> bedrock.wire.LayerTransition {
+    bedrock.wire.LayerTransition { ticks: 300 + i * 90000, current_tick: 700 + i * 90000, ease: 100 - int(i) * 900, clock: "clock ${i}" }
+}
+
+fn bool_operation(i: u32) -> bedrock.wire.BoolOperation {
+    match i % 8 { 0 => .Override, 1 => .AlphaBlend, 2 => .And, 3 => .Nand, 4 => .Or, 5 => .Nor, 6 => .Xor, _ => .Xnor }
+}
+
+fn float_operation(i: u32) -> bedrock.wire.FloatOperation {
+    match i % 7 { 0 => .Override, 1 => .AlphaBlend, 2 => .Add, 3 => .Subtract, 4 => .Multiply, 5 => .Minimum, _ => .Maximum }
+}
+
+fn color_ints(i: u32) -> bedrock.wire.ColorInts {
+    bedrock.wire.ColorInts { red: 255, green: int(i), blue: 7, alpha: 128 }
+}
+
+fn color_operation(i: u32) -> bedrock.wire.ColorOperation {
+    match i % 5 { 0 => .Override, 1 => .AlphaBlend, 2 => .Add, 3 => .Subtract, _ => .Multiply }
+}

@@ -187,7 +187,7 @@ fn join(client: bool) -> Vec<Vec<u8>> {
         }
         add(mut o, bedrock.wire.packet.ResourcePackChunkRequest { uuid: "u_1", index: 4 })
         add(mut o, bedrock.wire.packet.RequestChunkRadius { radius: 12, max_radius: 28 })
-        add(mut o, bedrock.wire.packet.ServerBoundLoadingScreen { state: .End, id: .Some(3) })
+        add(mut o, bedrock.wire.packet.ServerboundLoadingScreen { state: .End, id: .Some(3) })
         add(mut o, bedrock.wire.packet.SetLocalPlayerAsInitialized { runtime_id: 300 })
         add(mut o, bedrock.wire.packet.ClientCacheStatus { enabled: true })
         add(mut o, bedrock.wire.packet.ClientCacheBlobStatus { missing: [1], have: [2, 0xffffffffffffffff] })
