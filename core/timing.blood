@@ -11,3 +11,10 @@ pub struct Timing {
     pub bytes_in: u64 = 0
     pub bytes_out: u64 = 0
 }
+
+/// How long a front end handles what one client sent in a turn, in nanoseconds. The rest waits, and one that took
+/// longer is taken off the next turns, so a client who sends too much only slows down itself.
+pub const TURN_SHARE: u64 = 5_000_000
+
+/// The most that is taken off later, so that nobody waits long after the whole machine was busy.
+pub const TURN_DEBT: u64 = 50_000_000
