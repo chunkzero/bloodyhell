@@ -1,0 +1,162 @@
+/// The parts of the format that the schema can't say.
+namespace bedrock.wire
+
+pub fn put_varuint(mut o: std.bytes.Bytes, v: u32) { mc.put_varint(mut o, v.to_i32()) }
+
+pub fn get_varuint(mut r: std.bytes.Reader) -> Option<u32> { .Some(mc.get_varint(mut r)?.to_u32()) }
+
+pub fn put_varulong(mut o: std.bytes.Bytes, v: u64) { mc.put_varlong(mut o, v.to_i64()) }
+
+pub fn get_varulong(mut r: std.bytes.Reader) -> Option<u64> { .Some(mc.get_varlong(mut r)?.to_u64()) }
+
+pub fn put_be32(mut o: std.bytes.Bytes, v: i32) { o.push_u32_be(v.to_u32()) }
+
+pub fn get_be32(mut r: std.bytes.Reader) -> Option<i32> { r.i32_be() }
+
+pub fn put_uuid(mut o: std.bytes.Bytes, v: std.Uuid) {
+    o.push_u64_le(v.hi)
+    o.push_u64_le(v.lo)
+}
+
+pub fn get_uuid(mut r: std.bytes.Reader) -> Option<std.Uuid> { .Some(std.Uuid { hi: r.u64_le()?, lo: r.u64_le()? }) }
+
+pub fn put_nbt(mut o: std.bytes.Bytes, v: mc.Nbt) { v.put_named(mut o, .Var) }
+
+pub fn get_nbt(mut r: std.bytes.Reader) -> Option<mc.Nbt> { mc.get_named_nbt(mut r, .Var) }
+
+pub fn put_vec3(mut o: std.bytes.Bytes, v: mc.Vec3) { for x in [v.x, v.y, v.z] { o.push_u32_le(x.to_f32().to_bits()) } }
+
+pub fn get_vec3(mut r: std.bytes.Reader) -> Option<mc.Vec3> {
+    let v: [f64; 3] = [0.0; 3]
+    for i in 0..3u64 { v[i] = f32.from_bits(r.u32_le()?).to_f64() }
+    .Some(mc.Vec3.new(v[0], v[1], v[2]))
+}
+
+pub fn put_pos(mut o: std.bytes.Bytes, v: mc.BlockPos) { for x in [v.x, v.y, v.z] { mc.put_zigzag32(mut o, x) } }
+
+pub fn get_pos(mut r: std.bytes.Reader) -> Option<mc.BlockPos> {
+    .Some(mc.BlockPos { x: mc.get_zigzag32(mut r)?, y: mc.get_zigzag32(mut r)?, z: mc.get_zigzag32(mut r)? })
+}
+
+/// Sounds are placed to an eighth of a block.
+pub fn put_sound_pos(mut o: std.bytes.Bytes, v: mc.Vec3) {
+    for x in [v.x, v.y, v.z] { mc.put_zigzag32(mut o, (x * 8.0).to_i32()) }
+}
+
+pub fn get_sound_pos(mut r: std.bytes.Reader) -> Option<mc.Vec3> {
+    let p = get_pos(mut r)?
+    .Some(mc.Vec3.new(p.x.to_f64() / 8.0, p.y.to_f64() / 8.0, p.z.to_f64() / 8.0))
+}
+
+pub fn put_chunk(mut o: std.bytes.Bytes, v: mc.ChunkPos) {
+    mc.put_zigzag32(mut o, v.x)
+    mc.put_zigzag32(mut o, v.z)
+}
+
+pub fn get_chunk(mut r: std.bytes.Reader) -> Option<mc.ChunkPos> {
+    .Some(mc.ChunkPos { x: mc.get_zigzag32(mut r)?, z: mc.get_zigzag32(mut r)? })
+}
+
+/// Degrees in a byte.
+pub fn put_angle(mut o: std.bytes.Bytes, v: f32) { o.push_byte((v / 1.40625).to_i32().to_u8()) }
+
+pub fn get_angle(mut r: std.bytes.Reader) -> Option<f32> { .Some(r.u8()?.to_f32() * 1.40625) }
+
+/// Four bytes a pixel: red, green, blue, alpha.
+pub struct Image { pub width: u32 = 0, pub height: u32 = 0, pub pixels: Vec<u8> = [] }
+
+pub fn put_image(mut o: std.bytes.Bytes, v: Image) {
+    o.push_u32_le(v.width)
+    o.push_u32_le(v.height)
+    mc.put_bytes(mut o, v.pixels)
+}
+
+pub fn get_image(mut r: std.bytes.Reader) -> Option<Image> {
+    let v = Image { width: r.u32_le()?, height: r.u32_le()?, pixels: mc.get_bytes(mut r)? }
+    let n = v.pixels.len()
+    if n % 4 != 0 || v.width.to_u64() * v.height.to_u64() != n / 4 { return .None }
+    .Some(v)
+}
+
+/// Whether a skin is trusted, or nothing where nobody has said.
+pub fn put_trust(mut o: std.bytes.Bytes, v: Option<bool>) {
+    mc.put_string(mut o, match v { .None => "Unset", .Some(true) => "True", .Some(false) => "False" })
+}
+
+pub fn get_trust(mut r: std.bytes.Reader) -> Option<Option<bool>> {
+    let v: Option<bool> = match mc.get_string(mut r)?.lower() {
+        "unset" => .None,
+        "true" => .Some(true),
+        "false" => .Some(false),
+        _ => return .None,
+    }
+    .Some(v)
+}
+
+/// The surface of a chunk within one sub chunk, as `z * 16 + x`.
+pub fn put_heights(mut o: std.bytes.Bytes, v: [i8; 256]) {
+    for i in 0..256u64 {
+        if i % 16 == 0 { o.push_byte(16) }
+        o.push_byte(v[i].to_u8())
+    }
+}
+
+pub fn get_heights(mut r: std.bytes.Reader) -> Option<[i8; 256]> {
+    let v: [i8; 256] = [0; 256]
+    for i in 0..256u64 {
+        if i % 16 == 0 && r.u8()? != 16 { return .None }
+        v[i] = r.i8()?
+    }
+    .Some(v)
+}
+
+priv fn ActorFlag.bit(f: ActorFlag) -> u32 {
+    let o = std.bytes.Bytes.new()
+    f.put(mut o)
+    o.byte(0).to_u32()
+}
+
+/// The two entries of an actor's metadata that say which flags are on.
+pub fn flags(on: [ActorFlag]) -> Vec<Meta> {
+    let bits: [i64; 2] = [0, 0]
+    for f in on { if f.bit() < 128 { bits[(f.bit() / 64).to_u64()] |= 1i64 << (f.bit() % 64).to_i64() } }
+    [Meta { key: .Flags, value: .Long(bits[0]) }, Meta { key: .FlagsTwo, value: .Long(bits[1]) }]
+}
+
+/// The flags that are on, as one long varint of up to 19 bytes.
+pub fn put_actor_flags(mut o: std.bytes.Bytes, on: [ActorFlag]) {
+    let groups: [u8; 19] = [0; 19]
+    let last: u64 = 0
+    for f in on {
+        let i = (f.bit() / 7).to_u64()
+        groups[i] |= 1u8 << (f.bit() % 7).to_u8()
+        last = std.num.max(last, i)
+    }
+    for i in 0..last { o.push_byte(groups[i] | 0x80) }
+    o.push_byte(groups[last])
+}
+
+pub fn get_actor_flags(mut r: std.bytes.Reader) -> Option<Vec<ActorFlag>> {
+    let on: Vec<ActorFlag> = []
+    for i in 0..19u8 {
+        let b = r.u8()?
+        for j in 0..7u8 {
+            if b >> j & 1 == 0 { continue }
+            let one = std.bytes.Reader.new([i * 7 + j])
+            on.push(ActorFlag.get(mut one)?)
+        }
+        if b < 0x80 { return .Some(on) }
+    }
+    .None
+}
+
+/// The mask an ability layer has for these.
+pub fn abilities(on: [Ability]) -> u32 {
+    let mask: u32 = 0
+    for a in on {
+        let o = std.bytes.Bytes.new()
+        a.put(mut o)
+        mask |= 1u32 << (o.byte(0) / 2).to_u32()
+    }
+    mask
+}

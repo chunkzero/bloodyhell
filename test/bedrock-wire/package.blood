@@ -1,0 +1,1 @@
+Package { name: "wiretest", caps: [.Env, .Stdio], deps: [Dep { name: "mc" }, Dep { name: "bedrock.wire" }] }

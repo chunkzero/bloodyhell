@@ -1,0 +1,116 @@
+/// What a transport carries: batches of packets, compressed as a whole once the network settings are known.
+namespace bedrock.wire
+
+/// The most that a batch may hold, after decompression.
+const LARGEST_BATCH: u64 = 16_777_216
+
+const MOST_PACKETS: u64 = 812
+
+const DEFLATE: u8 = 0
+
+const UNCOMPRESSED: u8 = 0xff
+
+/// Who a packet is from and for, among the players that share a screen; 0 is the one who connected.
+@derive(Copy, Eq)
+pub struct Header { pub id: i32, pub sender: u8 = 0, pub target: u8 = 0 }
+
+/// One packet with its header, as `batch` takes it.
+pub fn put_packet<P: bedrock.wire.packet.Packet>(p: P, sender: u8 = 0, target: u8 = 0) -> Vec<u8> {
+    let o = std.bytes.Bytes.new()
+    p.encode(mut o)
+    if sender == 0 && target == 0 { return o.into_vec() }
+    let r = std.bytes.Reader.new(o)
+    let id = get_varuint(mut r).unwrap_or(0)
+    let out = std.bytes.Bytes.new()
+    put_varuint(mut out, id | (sender.to_u32() & 3) << 10 | (target.to_u32() & 3) << 12)
+    if r.take(r.remaining()) is .Some(rest) { out.push_bytes(rest) }
+    out.into_vec()
+}
+
+/// None for an unknown packet, and for one that is malformed or longer than its fields.
+pub fn get_packet(bytes: [u8]) -> Option<(Header, bedrock.wire.packet.Any)> {
+    let r = std.bytes.Reader.new(bytes)
+    let v = get_varuint(mut r)?
+    if v >> 14 != 0 { return .None }
+    let header = Header { id: (v & 0x3ff).to_i32(), sender: (v >> 10 & 3).to_u8(), target: (v >> 12 & 3).to_u8() }
+    let p = bedrock.wire.packet.Any.get_as(header.id, mut r)?
+    if r.is_empty() { .Some((header, p)) } else { .None }
+}
+
+/// `threshold` is the size from which to compress, or None until the network settings have been sent. A client refuses
+/// more than 812 packets at once.
+pub fn batch(packets: [Vec<u8>], threshold: Option<u64>) -> Vec<u8> {
+    let inner = std.bytes.Bytes.new()
+    for p in packets { mc.put_bytes(mut inner, p) }
+    let .Some(from) = threshold else { return inner.into_vec() }
+    let o = std.bytes.Bytes.new()
+    if inner.len() < from {
+        o.push_byte(UNCOMPRESSED)
+        o.push_bytes(inner)
+    } else {
+        o.push_byte(DEFLATE)
+        o.push_bytes(std.compress.deflate.deflate_level(inner, 1))
+    }
+    o.into_vec()
+}
+
+/// The packets of a batch, or None if it is malformed, too large, or compressed with Snappy, which the server never picks.
+pub fn unbatch(raw: [u8], compressed: bool) -> Option<Vec<Vec<u8>>> {
+    if !compressed { return split(raw) }
+    let r = std.bytes.Reader.new(raw)
+    let algorithm = r.u8()?
+    let body = r.take(r.remaining())?
+    if algorithm == UNCOMPRESSED { return split(body) }
+    if algorithm != DEFLATE { return .None }
+    split((try std.compress.deflate.inflate_raw(body, LARGEST_BATCH)).ok()?)
+}
+
+priv fn split(bytes: [u8]) -> Option<Vec<Vec<u8>>> {
+    if bytes.len() > LARGEST_BATCH { return .None }
+    let r = std.bytes.Reader.new(bytes)
+    let out: Vec<Vec<u8>> = []
+    while !r.is_empty() {
+        if out.len() == MOST_PACKETS { return .None }
+        let p = mc.get_bytes(mut r)?
+        if p.is_empty() { return .None }
+        out.push(p)
+    }
+    .Some(out)
+}
+
+test "a batch comes back whole, compressed or not" {
+    let long = put_packet(bedrock.wire.packet.ToastRequest { title: "a".repeat(5000), message: "b" })
+    let short = put_packet(bedrock.wire.packet.SetHealth { health: 20 }, 1, 2)
+    for threshold in [Option<u64>.None, .Some(0), .Some(256), .Some(100_000)] {
+        let raw = batch([long.clone(), short.clone()], threshold)
+        assert unbatch(raw, threshold.is_some()) == .Some([long.clone(), short.clone()])
+    }
+    assert batch([long.clone()], .Some(256)).len() < 200
+    let .Some((header, .SetHealth(p))) = get_packet(short) else { assert false }
+    assert header == Header { id: 42, sender: 1, target: 2 } && p.health == 20
+}
+
+test "a batch that is broken or too large is refused" {
+    assert unbatch([], true).is_none()
+    assert unbatch([1u8, 0], true).is_none()
+    assert unbatch([0u8, 1, 2, 3], true).is_none()
+    assert unbatch([5u8, 1], false).is_none()
+    assert unbatch([0u8], false).is_none()
+    let bomb = std.bytes.Bytes.new()
+    bomb.push_byte(DEFLATE)
+    bomb.push_bytes(std.compress.deflate.deflate_level(Vec.filled(20_000_000, 0u8), 1))
+    assert unbatch(bomb, true).is_none()
+    let many: Vec<Vec<u8>> = Vec.filled(813, [42u8, 0])
+    assert unbatch(batch(many, .None), false).is_none()
+    assert get_packet([42u8, 40, 0]).is_none()
+    assert get_packet([42u8, 0x80]).is_none()
+}
+
+test "numbers that fit nowhere are still written" {
+    for v in [f64.NAN, f64.INFINITY, -1e300] {
+        let o = std.bytes.Bytes.new()
+        put_angle(mut o, v.to_f32())
+        put_sound_pos(mut o, mc.Vec3.new(v, v, v))
+        assert o.len() > 3
+    }
+}

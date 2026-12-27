@@ -1,0 +1,119 @@
+namespace bedrock.wire
+
+/// A stack of items, or nothing when `id` is 0. The ids are the ones item_registry gave.
+pub struct Item {
+    pub id: i32 = 0
+    pub count: u16 = 1
+    pub meta: u32 = 0
+    /// Names this stack in item stack requests; 0 when the server doesn't track it. Creative content and recipes
+    /// have no place for it.
+    pub stack_id: i32 = 0
+    /// The state an item that is a block places.
+    pub block: u32 = 0
+    pub extra: ItemExtra = ItemExtra {}
+}
+
+pub struct ItemExtra {
+    pub nbt: Option<mc.Nbt> = .None
+    /// Names of blocks, for adventure mode.
+    pub can_place_on: Vec<str> = []
+    pub can_break: Vec<str> = []
+    /// Only a shield has this, and a shield must.
+    pub blocking_tick: Option<i64> = .None
+}
+
+pub fn put_item(mut o: std.bytes.Bytes, v: Item) {
+    o.push_u16_le(v.id.to_u16())
+    put_count(mut o, v)
+    mc.put_bool(mut o, v.stack_id != 0)
+    if v.stack_id != 0 { mc.put_zigzag32(mut o, v.stack_id) }
+    put_varuint(mut o, v.block)
+    put_extra(mut o, v)
+}
+
+pub fn get_item(mut r: std.bytes.Reader) -> Option<Item> {
+    .Some(Item {
+        id: r.i16_le()?.to_i32(),
+        count: r.u16_le()?,
+        meta: get_varuint(mut r)?,
+        stack_id: if mc.get_bool(mut r)? { mc.get_zigzag32(mut r)? } else { 0 },
+        block: get_varuint(mut r)?,
+        extra: get_item_extra(mut r)?,
+    })
+}
+
+pub fn put_plain_item(mut o: std.bytes.Bytes, v: Item) {
+    mc.put_zigzag32(mut o, v.id)
+    put_count(mut o, v)
+    mc.put_zigzag32(mut o, v.block.to_i32())
+    put_extra(mut o, v)
+}
+
+pub fn get_plain_item(mut r: std.bytes.Reader) -> Option<Item> {
+    .Some(Item {
+        id: mc.get_zigzag32(mut r)?,
+        count: r.u16_le()?,
+        meta: get_varuint(mut r)?,
+        block: mc.get_zigzag32(mut r)?.to_u32(),
+        extra: get_item_extra(mut r)?,
+    })
+}
+
+priv fn put_count(mut o: std.bytes.Bytes, v: Item) {
+    o.push_u16_le(if v.id == 0 { 0 } else { v.count })
+    put_varuint(mut o, v.meta)
+}
+
+priv fn put_extra(mut o: std.bytes.Bytes, v: Item) { if v.id == 0 { o.push_byte(0) } else { put_item_extra(mut o, v.extra) } }
+
+pub fn put_item_extra(mut o: std.bytes.Bytes, v: ItemExtra) {
+    let e = std.bytes.Bytes.new()
+    if v.nbt is .Some(n) {
+        e.push_u16_le(0xffff)
+        e.push_byte(1)
+        n.put_named(mut e, .Little)
+    } else { e.push_u16_le(0) }
+    put_names(mut e, v.can_place_on)
+    put_names(mut e, v.can_break)
+    if v.blocking_tick is .Some(t) { e.push_u64_le(t.to_u64()) }
+    mc.put_bytes(mut o, e)
+}
+
+pub fn get_item_extra(mut r: std.bytes.Reader) -> Option<ItemExtra> {
+    let raw = mc.get_bytes(mut r)?
+    if raw.is_empty() { return .Some(ItemExtra {}) }
+    let e = std.bytes.Reader.new(raw)
+    let nbt: Option<mc.Nbt> = match e.i16_le()? {
+        0 => .None,
+        -1 => {
+            if e.u8()? != 1 { return .None }
+            .Some(mc.get_named_nbt(mut e, .Little)?)
+        }
+        _ => return .None,
+    }
+    .Some(ItemExtra {
+        nbt,
+        can_place_on: get_names(mut e)?,
+        can_break: get_names(mut e)?,
+        blocking_tick: if e.is_empty() { .None } else { .Some(e.i64_le()?) },
+    })
+}
+
+priv fn put_names(mut o: std.bytes.Bytes, names: Vec<str>) {
+    o.push_u32_le(names.len().to_u32())
+    for s in names {
+        o.push_u16_le(s.len().to_u16())
+        o.push_str(s)
+    }
+}
+
+priv fn get_names(mut r: std.bytes.Reader) -> Option<Vec<str>> {
+    let count = r.u32_le()?.to_i64()
+    let n = mc.get_count(r, count)?
+    let out: Vec<str> = []
+    for _ in 0..n {
+        let len = r.u16_le()?.to_u64()
+        out.push((try std.text.from_utf8(std.slice.to_vec(r.take(len)?))).ok()?)
+    }
+    .Some(out)
+}

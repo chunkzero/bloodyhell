@@ -15,7 +15,7 @@
 /// In a field, `[]T` is a varint count and that many `T`, `[u8]T` counts with a `u8`, `[4]T` is always
 /// four, `?T` is a bool and maybe a `T`, `*T` is a boxed `T` for types that contain themselves, `@T` is a
 /// `Holder`: one plus a registry id, or zero and a `T`. `=` gives a default, and a name starting with `_`
-/// is a constant that is written and never seen. The only field of a variant can go without a name, as in
+/// is a constant that is written and never seen. The only field one sees of a variant can go without a name, as in
 /// `Health :f32`, to be `.Health(1.0)`. A number after the byte order is how deep types may nest; readers
 /// of `type`, `enum`, `union` and `bits` then take the depth they are at. A packet takes its id from Mojang's report, or from `name#7`;
 /// `Rename=name` keeps the id of `name`. A line ending in `\` goes on in the next one.
@@ -108,7 +108,8 @@ pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fai
 priv fn finish(dir: str, s: Section, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let o = "$body/// Something that can be sent here: its id, then its fields.\npub trait ${s.ns}.Packet { fn encode(p: Self, mut o: std.bytes.Bytes); }\n\npub enum ${s.ns}.Any {\n"
     for p in s.packets { o.push("    ${p.0}(${s.ns}.${p.0})\n") }
-    o.push("}\n\npub fn ${s.ns}.Any.get(mut r: std.bytes.Reader) -> Option<${s.ns}.Any> {\n    .Some(match mc.get_varint(mut r)? {\n")
+    o.push("}\n\npub fn ${s.ns}.Any.get(mut r: std.bytes.Reader) -> Option<${s.ns}.Any> {\n    let id = mc.get_varint(mut r)?\n    ${s.ns}.Any.get_as(id, mut r)\n}\n\n")
+    o.push("/// The rest of a packet whose id has been read already.\npub fn ${s.ns}.Any.get_as(id: i32, mut r: std.bytes.Reader) -> Option<${s.ns}.Any> {\n    .Some(match id {\n")
     for p in s.packets { if !p.1.starts_with("-") { o.push("        ${p.1} => .${p.0}(${s.ns}.${p.0}.get(mut r)?),\n") } }
     o.push("        _ => return .None,\n    })\n}\n\nimpl ${s.ns}.Packet for ${s.ns}.Any {\n    fn encode(p: ${s.ns}.Any, mut o: std.bytes.Bytes) {\n        match p {\n")
     for p in s.packets { o.push("            .${p.0}(p) => p.encode(mut o),\n") }
@@ -191,14 +192,14 @@ priv fn bits(s: Schema, name: str, tag: str, fs: Vec<Field>) -> str fails { Bad 
     o
 }
 
-priv fn build(s: Schema, fs: Vec<Field>, name: str) -> str fails { Bad } {
+priv fn build(s: Schema, fs: Vec<Field>, name: str, bare: bool = false) -> str fails { Bad } {
     let o = ""
     let made = ""
     for f in fs {
         o.push("    let ${if f.name.starts_with("_") { "_" } else { f.name }} = ${get(s, f.ty)?}\n")
         if !f.name.starts_with("_") { made.push(if made.is_empty() { f.name } else { ", ${f.name}" }) }
     }
-    o.push(if made.is_empty() && name.starts_with(".") { "    .Some($name)\n" } else { "    .Some($name { $made })\n" })
+    o.push(if bare { "    .Some($name(v))\n" } else if made.is_empty() && name.starts_with(".") { "    .Some($name)\n" } else { "    .Some($name { $made })\n" })
     o
 }
 
@@ -217,29 +218,26 @@ priv fn union(s: Schema, name: str, tag: str, variants: Vec<Vec<str>>) -> str fa
             "${next - 1}"
         }
         let fs = fields(v[1..])
-        if fs.len() == 1 && fs[0].name.is_empty() {
-            let ty = fs[0].ty.clone()
-            o.push("    $of(${blood(s, ty)?})\n")
-            puts.push("        .$of(v) => {\n")
-            put(s, tag, value, 3, mut puts)?
-            put(s, ty, "v", 3, mut puts)?
-            puts.push("        }\n")
-            gets.push("        $value => .Some(.$of(${get(s, ty)?})),\n")
-            continue
-        }
+        let bare = fs.any { f => f.name.is_empty() }
+        for f in mut fs { if f.name.is_empty() { f.name = "v" } }
         let shown = ""
         let bound = ""
         for f in fs {
             if f.name.starts_with("_") { continue }
+            if bare {
+                shown = blood(s, f.ty)?
+                bound = "v"
+                continue
+            }
             shown.push("${if shown.is_empty() { "" } else { ", " }}${f.name}: ${blood(s, f.ty)?}${if f.value.is_empty() { "" } else { " = ${f.value}" }}")
             bound.push("${if bound.is_empty() { "" } else { ", " }}${f.name}")
         }
-        o.push(if shown.is_empty() { "    $of\n" } else { "    $of { $shown }\n" })
-        puts.push("        .$of${if bound.is_empty() { "" } else { " { $bound }" }} => {\n")
+        o.push(if shown.is_empty() { "    $of\n" } else if bare { "    $of($shown)\n" } else { "    $of { $shown }\n" })
+        puts.push("        .$of${if bound.is_empty() { "" } else if bare { "(v)" } else { " { $bound }" }} => {\n")
         put(s, tag, value, 3, mut puts)?
         for f in fs { put(s, f.ty, if f.name.starts_with("_") { f.value } else { f.name }, 3, mut puts)? }
         puts.push("        }\n")
-        gets.push("        $value => {\n${build(s, fs, ".$of")?}        }\n")
+        gets.push("        $value => {\n${build(s, fs, ".$of", bare)?}        }\n")
     }
     o.push("}\n\npub fn $name.put(p: $name, mut o: std.bytes.Bytes) {\n    match p {\n$puts    }\n}\n\n")
     o.push("${reader(s, name)}    match ${get(s, tag)?} {\n$gets        _ => .None,\n    }\n}\n\n")
@@ -295,6 +293,7 @@ priv fn put(s: Schema, ty: str, v: str, depth: u64, mut o: str) fails { Bad } {
         o.push("$pad}\n")
     } else if s.prims.get_view(ty) is .Some(p) { o.push("${pad}${p.owner}.put_$ty(mut o, $v)\n") } else if fixed(ty) {
         let bits = ty[1..]
+        let v = if is_count(v) || v.starts_with("-") { "($v$ty)" } else { v.clone() }
         o.push(match ty {
             "u8" => "${pad}o.push_byte($v)\n",
             "i8" => "${pad}o.push_byte($v.to_u8())\n",
