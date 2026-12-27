@@ -127,7 +127,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
     let unix = std.sys.Clock.wall().ns / 1_000_000_000
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
-        l.work(f.options, f.accounts, unix, mut f.skins, mut s, mut g)
+        l.work(f.options, f.accounts, bloodyhell.turn_share(std.perf.now_ns() - from), unix, mut f.skins, mut s, mut g)
         if l.closing { f.part(mut l, mut s, mut g) }
         f.links.insert(id, l)
     }

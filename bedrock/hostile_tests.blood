@@ -69,7 +69,7 @@ test "what a grid shows isn't theirs before they take it" {
     assert s.stack_at(id, .Window(0)).count == 4
 }
 
-priv fn Link.turn(mut l: Link, mut s: bloodyhell.Server, mut g: Lobby) { l.work(Options { identity: [1; 48] }, Accounts {}, 0, mut Map.new(), mut s, mut g) }
+priv fn Link.turn(mut l: Link, mut s: bloodyhell.Server, mut g: Lobby) { l.work(Options { identity: [1; 48] }, Accounts {}, bloodyhell.TURN_SHARE, 0, mut Map.new(), mut s, mut g) }
 
 test "who sends a lot in one message waits for it" {
     let (s, g, l, id) = seat()

@@ -87,13 +87,13 @@ fn Link.refuse(mut l: Link, why: mc.Text) {
 }
 
 /// One turn of a connection: what it sent, up to a limit, and what the game or an account service decided.
-fn Link.work<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, accounts: Accounts, unix: i64, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G) {
+fn Link.work<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, accounts: Accounts, share: u64, unix: i64, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G) {
     l.effort = 0
     l.age += 1
     let done: u64 = 0
     let from = std.perf.now_ns()
-    l.spent = l.spent.saturating_sub(bloodyhell.TURN_SHARE)
-    while l.effort < WORK_LIMIT && !l.closing && l.spent + std.perf.now_ns() - from < bloodyhell.TURN_SHARE {
+    l.spent = l.spent.saturating_sub(share)
+    while l.effort < WORK_LIMIT && !l.closing && l.spent + std.perf.now_ns() - from < share {
         l.effort += PACKET_COST
         if l.packets.try_pop() is .Some(packet) {
             l.effort += packet.len()
