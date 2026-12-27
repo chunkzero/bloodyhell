@@ -6,13 +6,23 @@ pub const VERSION: str = "1.26.70"
 pub const PROTOCOL: i32 = 2259
 
 @derive(Copy, Eq)
-enum Stage { Hello, Login, Packs, Play }
+enum Stage { Hello, Login, Account, Game, Packs, Play }
 
 struct Link {
     stage: Stage = .Hello
     /// Whether batches say how they are packed.
     settled: bool = false
+    /// Who is at the other end of the connection. The login has to be theirs too.
+    client: Option<bedrock.net.Client> = .None
     who: Who
+    login: Option<bloodyhell.EntityId> = .None
+    /// Messages yet to be handled, and their bytes.
+    inbox: Vec<Vec<u8>> = []
+    waiting: u64 = 0
+    effort: u64 = 0
+    age: u32 = 0
+    /// Turns spent waiting for the issuer's keys.
+    patience: u32 = 0
     player: Option<bloodyhell.EntityId> = .None
     /// It got the packets that start the game.
     entered: bool = false
@@ -25,7 +35,7 @@ struct Link {
     closing: bool = false
 }
 
-fn Link.new() -> Link { Link { who: Who { name: "", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
+fn Link.new() -> Link { Link { who: Who { token: "", data: "", name: "", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
 
 fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.out.push(bedrock.wire.put_packet(p)) }
 
@@ -35,12 +45,69 @@ fn Link.refuse(mut l: Link, why: mc.Text) {
     l.closing = true
 }
 
+/// One turn of a connection: what it sent, up to a limit, and what the game or an account service decided.
+fn Link.work<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, accounts: Accounts, unix: i64, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G) {
+    l.effort = 0
+    l.age += 1
+    let done: u64 = 0
+    while done < l.inbox.len() && l.effort < WORK_LIMIT && !l.closing {
+        let raw = std.mem.take(mut l.inbox[done])
+        done += 1
+        l.waiting -= raw.len()
+        l.effort += raw.len()
+        if !handle(mut l, mut skins, mut s, mut g, raw) { l.closing = true }
+    }
+    l.inbox.drop_front(done)
+    if l.closing { return }
+    if l.stage is .Account { l.check(options, accounts, unix, mut s, mut g) }
+    if l.stage is .Game { l.settle(s) }
+    if l.player is .None && l.age > options.limits.login { l.closing = true }
+}
+
+/// Holds the login token against the issuer's keys and the key of this connection.
+priv fn Link.check<G: bloodyhell.Game>(mut l: Link, options: Options, accounts: Accounts, unix: i64, mut s: bloodyhell.Server, mut g: G) {
+    let .Online { issuer } = options.login else { return l.knock(options, mut s, mut g, false) }
+    let .Some(client) = l.client else { return }
+    if !accounts.has(bedrock.net.token_issuer(l.who.token)) && l.patience < 200 {
+        l.patience += 1
+        return
+    }
+    if !accounts.vouch(issuer, l.who.token, l.who.data, client.key, unix) { return l.refuse(mc.Text.of("Your account could not be checked. Sign in and try again")) }
+    l.knock(options, mut s, mut g, true)
+}
+
+/// Shows the game who it is. `settle` goes on once it has decided.
+priv fn Link.knock<G: bloodyhell.Game>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, verified: bool) {
+    let full = s.players.len() + s.logins.len() >= options.max_players.to_u64()
+    l.stage = .Game
+    l.login = .Some(s.log_in(mut g, bloodyhell.Login {
+        edition: .Bedrock, name: l.who.name.clone(), uuid: l.who.uuid, verified,
+        address: if l.client is .Some(c) { .Some(c.address.ip()) } else { .None },
+        answer: if full { .Refused { why: mc.Text.of("The server is full") } } else { .Allowed },
+    }))
+}
+
+priv fn Link.settle(mut l: Link, s: bloodyhell.Server) {
+    let .Some(id) = l.login else { return }
+    let .Some(who) = s.logins.get_view(id) else { return }
+    match who.answer {
+        .Waiting => (),
+        .Refused { why } => l.refuse(why.clone()),
+        .Allowed => {
+            l.stage = .Packs
+            l.send(bedrock.wire.packet.PlayStatus { status: .LoginSuccess })
+            l.send(bedrock.wire.packet.ResourcePacksInfo {})
+        }
+    }
+}
+
 /// Takes one message. False ends the connection at once.
 fn handle<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
     let .Some(packets) = bedrock.wire.unbatch(raw, l.settled) else { return false }
     for bytes in packets {
         // One that can't be read is of no use to the server, but newer clients may send some.
         let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
+        l.effort += PACKET_COST
         if l.closing { return true }
         if l.stage is .Play {
             let .Some(id) = l.player else { return false }
@@ -66,9 +133,7 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
             let .Some(who) = read_login(p.request) else { return false }
             if l.stage != .Login || !is_name(who.name) { return false }
             l.who = who
-            l.stage = .Packs
-            l.send(bedrock.wire.packet.PlayStatus { status: .LoginSuccess })
-            l.send(bedrock.wire.packet.ResourcePacksInfo {})
+            l.stage = .Account
         }
         .ResourcePackClientResponse(r) => match r.response {
             _ if l.stage != .Packs => return false,
@@ -76,7 +141,9 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
             .AllDownloaded => l.send(bedrock.wire.packet.ResourcePackStack { game_version: VERSION }),
             .Completed => {
                 l.stage = .Play
-                let id = s.join(mut g, .Bedrock, l.who.name, l.who.uuid) catch {
+                let .Some(id) = l.login else { return false }
+                l.login = .None
+                s.enter(mut g, id) catch {
                     bloodyhell.Refused { why } => {
                         l.refuse(why)
                         return true

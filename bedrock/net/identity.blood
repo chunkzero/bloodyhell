@@ -66,24 +66,68 @@ priv fn read_identity(encoded: str, digest: str) -> Option<(str, Vec<u8>)> {
     let key = try {
         let head = std.enc.base64_decode_vec(proof[0], .UrlNoPad)?
         if std.json.Cursor.new(head).field("alg")?.as_str()? != "ES384" { return .None }
-        let claims = std.enc.base64_decode_vec(token[1], .UrlNoPad)?
+        token_key(std.enc.base64_decode_vec(token[1], .UrlNoPad)?) ?? { return .None }
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => return .None }
+    let signature = std.enc.base64_decode_vec(proof[2], .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    if !signed(key, signed_part(proof[0], signed_fingerprint(digest)), signature) { return .None }
+    .Some((read.0, key))
+}
+
+/// The key in a token's claims, as an uncompressed P-384 point.
+pub fn token_key(claims: [u8]) -> Option<Vec<u8>> {
+    try {
         let cpk = std.json.Cursor.new(claims).field("cpk")?
         if cpk.kind()? == .Str {
             let der = std.enc.base64_decode_vec(cpk.as_str()?, .Standard)?
             if der.len() != 120 || !std.bytes.starts_with(der, P384_KEY_HEAD) { return .None }
-            std.slice.to_vec(der[23..])
+            .Some(std.slice.to_vec(der[23..]))
         } else {
             let point: Vec<u8> = [4]
             point.push_bytes(std.enc.base64_decode_vec(cpk.field("x")?.as_str()?, .UrlNoPad)?)
             point.push_bytes(std.enc.base64_decode_vec(cpk.field("y")?.as_str()?, .UrlNoPad)?)
-            point
+            .Some(point)
         }
-    } catch { std.Malformed { .. } | std.json.Bad { .. } => return .None }
-    let signature = std.enc.base64_decode_vec(proof[2], .UrlNoPad) catch { std.Malformed { .. } => return .None }
-    if signature.len() != 96 { return .None }
-    let hash = std.crypto.sha384(signed_part(proof[0], signed_fingerprint(digest)))
-    if (try tls.ecdsa_verify(.P384, key, hash, der_signature(signature))).is_err() { return .None }
-    .Some((read.0, key))
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => .None }
+}
+
+priv fn signed(key: [u8], text: str, signature: [u8]) -> bool {
+    signature.len() == 96 && (try tls.ecdsa_verify(.P384, key, std.crypto.sha384(text), der_signature(signature))).is_ok()
+}
+
+/// The claims of a token that this P-384 key signed.
+pub fn read_es384(token: str, key: [u8]) -> Option<Vec<u8>> {
+    let (text, signature, claims) = parts(token, "ES384")?
+    if signed(key, text, signature) { .Some(claims) } else { .None }
+}
+
+/// An RSA key that signs tokens.
+pub struct Issuer { pub id: str, pub n: Vec<u8>, pub e: Vec<u8> }
+
+/// The claims of a token that one of these signed.
+pub fn read_rs256(token: str, issuers: [Issuer]) -> Option<Vec<u8>> {
+    let (text, signature, claims) = parts(token, "RS256")?
+    let id = token_issuer(token)
+    for i in issuers {
+        if i.id == id && (try tls.rsa_pkcs1_verify(i.n, i.e, .Sha256, std.crypto.sha256(text), signature)).is_ok() { return .Some(claims) }
+    }
+    .None
+}
+
+/// Which key a token says it was signed with, or nothing.
+pub fn token_issuer(token: str) -> str {
+    try { std.json.Cursor.new(std.enc.base64_decode_vec(std.text.split(token, ".")[0], .UrlNoPad)?).field("kid")?.as_str()? } catch {
+        std.Malformed { .. } | std.json.Bad { .. } => ""
+    }
+}
+
+/// What a token's signature covers, the signature, and the claims.
+priv fn parts(token: str, algorithm: str) -> Option<(str, Vec<u8>, Vec<u8>)> {
+    let p = std.text.split(token, ".")
+    if p.len() != 3 { return .None }
+    try {
+        if std.json.Cursor.new(std.enc.base64_decode_vec(p[0], .UrlNoPad)?).field("alg")?.as_str()? != algorithm { return .None }
+        .Some(("${p[0]}.${p[1]}", std.enc.base64_decode_vec(p[2], .UrlNoPad)?, std.enc.base64_decode_vec(p[1], .UrlNoPad)?))
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => .None }
 }
 
 priv fn signed_fingerprint(digest: str) -> str {

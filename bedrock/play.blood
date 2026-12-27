@@ -19,6 +19,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             if i.inputs.contains(.MissedSwing) { s.swing(id) }
             for a in i.block_actions ?? [] { if a.action is .PredictDestroyBlock { s.dig(mut g, id, a.pos) } }
         }
+        .ScriptMessage(m) => { let _ = g.on(mut s, .Message { player: id, channel: m.id.clone(), data: m.data.clone() }) }
         .Animate(a) => if a.action is .Swing { s.swing(id) },
         .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
         .InventoryTransaction(t) => if t.transaction is .UseItem { use: u, .. } {

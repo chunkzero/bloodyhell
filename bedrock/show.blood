@@ -7,6 +7,7 @@ struct Cache { packets: Map<u32, Vec<Vec<u8>>> = Map.new() }
 /// Queues a player's updates of this turn.
 fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut known: Vec<u16>, s: bloodyhell.Server, mut g: G) {
     let .Some(id) = l.player else { return }
+    if s.parted.get_cloned(id) is .Some(why) { return l.refuse(why) }
     let .Some(p) = s.players.get_view(id) else { return }
     let mail = p.mail.clone()
     let watched = g.watches(Player { id })
