@@ -83,7 +83,7 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
     let all = s.everyone()
     match c {
         .Sign => {
-            let front = bloodyhell.SignSide { color: .Red, glows: true, ..bloodyhell.SignSide.of(["Write", "here"]) }
+            let front = bloodyhell.SignSide { color: mc.dye.RED, glows: true, ..bloodyhell.SignSide.of(["Write", "here"]) }
             let _ = s.set_block(g.world, SIGN, mc.block.OAK_SIGN, bloodyhell.sign(front))
             let _ = s.edit_sign(who, SIGN)
         }
@@ -157,7 +157,7 @@ fn Game.kit(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId) {
         (mc.item.FIREWORK_ROCKET, bloodyhell.Extra { firework: .Some(bloodyhell.Firework { bursts: [burst], flight: 2 }) }),
         (mc.item.IRON_CHESTPLATE, bloodyhell.Extra { trim: .Some(g.trim) }),
         (mc.item.GOLDEN_CHESTPLATE, bloodyhell.Extra { trim: .Some(bloodyhell.Trim { pattern: mc.trim_pattern.COAST, material: mc.trim_material.DIAMOND }) }),
-        (mc.item.WHITE_BANNER, bloodyhell.Extra { patterns: [bloodyhell.BannerLayer { pattern: g.banner, color: .Red }, bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: .Green }] }),
+        (mc.item.WHITE_BANNER, bloodyhell.Extra { patterns: [bloodyhell.BannerLayer { pattern: g.banner, color: mc.dye.RED }, bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: mc.dye.GREEN }] }),
         (mc.item.GOAT_HORN, bloodyhell.Extra { instrument: .Some(g.horn) }),
         (mc.item.DIAMOND, bloodyhell.Extra { song: .Some(g.song) }),
         (mc.item.STICK, bloodyhell.Extra { wear: .Some(bloodyhell.Wear { on: .Head }), consume: .Some(bloodyhell.Consume { seconds: 0.5, how: .Drink }), durability: .Some(9) }),

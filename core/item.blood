@@ -77,7 +77,7 @@ pub struct Extra {
     /// Whose head it is.
     pub head: Option<Skin> = .None
     /// The color of a shield's back.
-    pub base: Option<Dye> = .None
+    pub base: Option<mc.Dye> = .None
     /// What a goat horn plays, and what a jukebox does with any item.
     pub instrument: Option<mc.Instrument> = .None
     pub song: Option<mc.Song> = .None
@@ -92,22 +92,6 @@ pub struct Extra {
 
 @derive(Copy, Eq, std.Json)
 pub struct Enchanted { pub kind: mc.Enchantment, pub level: u8 = 1 }
-
-/// In the order dyes are numbered.
-@derive(Copy, Eq, std.Json)
-pub enum Dye { White, Orange, Magenta, LightBlue, Yellow, Lime, Pink, Gray, LightGray, Cyan, Purple, Blue, Brown, Green, Red, Black }
-
-pub const DYES: [Dye; 16] = [.White, .Orange, .Magenta, .LightBlue, .Yellow, .Lime, .Pink, .Gray, .LightGray, .Cyan, .Purple, .Blue, .Brown, .Green, .Red, .Black]
-
-/// As blocks and signs name them.
-pub const DYE_NAMES: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
-
-pub fn Dye.id(d: Dye) -> u64 {
-    for i in 0..16u64 { if DYES[i] == d { return i } }
-    0
-}
-
-pub fn Dye.from_id(id: i32) -> Option<Dye> { if id >= 0 && id < 16 { .Some(DYES[id.to_u64()]) } else { .None } }
 
 @derive(Eq, std.Json)
 pub struct Potion { pub kind: Option<mc.Potion> = .None, pub color: Option<u32> = .None, pub effects: Vec<Brew> = [] }
@@ -133,7 +117,7 @@ pub enum BurstShape { Small, Large, Star, Creeper, Spray }
 pub struct Trim { pub pattern: mc.TrimPattern, pub material: mc.TrimMaterial }
 
 @derive(Copy, Eq, std.Json)
-pub struct BannerLayer { pub pattern: mc.BannerPattern, pub color: Dye }
+pub struct BannerLayer { pub pattern: mc.BannerPattern, pub color: mc.Dye }
 
 @derive(Copy, Eq, std.Json)
 pub struct Consume { pub seconds: f32 = 1.6, pub how: Consuming = .Eat, pub sound: Option<mc.Sound> = .None, pub particles: bool = true }

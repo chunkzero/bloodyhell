@@ -37,7 +37,7 @@ fn line(s: bloodyhell.Server, g: Desk, side: str) -> str {
 
 test "only who was asked writes on a sign, and its color stays" {
     let (s, g, id) = start()
-    let front = bloodyhell.SignSide { color: .Red, ..bloodyhell.SignSide.of(["Old"]) }
+    let front = bloodyhell.SignSide { color: mc.dye.RED, ..bloodyhell.SignSide.of(["Old"]) }
     assert !s.edit_sign(id, AT) && s.set_block(g.world, AT, mc.block.OAK_SIGN, bloodyhell.sign(front))
     s.signed(mut g, id, AT, ["Sneaky"])
     assert g.heard == "" && line(s, g, "front_text") == "Old" && s.edit_sign(id, AT)

@@ -67,8 +67,8 @@ fn wire_stack(s: bloodyhell.Stack) -> java.wire.Stack {
         }
     }
     if x.trim is .Some(t) { c.push(.Trim { material: .Id(t.material.id.to_i32()), pattern: .Id(t.pattern.id.to_i32()) }) }
-    if !x.patterns.is_empty() { c.push(.BannerPatterns([java.wire.BannerLayer { pattern: .Id(l.pattern.id.to_i32()), color: DYES[l.color.id()] } for l in x.patterns])) }
-    if x.base is .Some(d) { c.push(.BaseColor(DYES[d.id()])) }
+    if !x.patterns.is_empty() { c.push(.BannerPatterns([java.wire.BannerLayer { pattern: .Id(l.pattern.id.to_i32()), color: DYES[l.color.id] } for l in x.patterns])) }
+    if x.base is .Some(d) { c.push(.BaseColor(DYES[d.id])) }
     if x.map is .Some(id) { c.push(.MapId(id.to_i32())) }
     if !x.breaks.is_empty() { c.push(.CanBreak(any_of(x.breaks))) }
     if !x.places_on.is_empty() { c.push(.CanPlaceOn(any_of(x.places_on))) }
@@ -115,9 +115,9 @@ priv fn at_animation(how: bloodyhell.Consuming) -> u64 {
     0
 }
 
-priv fn core_dye(d: java.wire.Dye) -> bloodyhell.Dye {
-    for i in 0..16u64 { if DYES[i] == d { return bloodyhell.DYES[i] } }
-    .White
+priv fn core_dye(d: java.wire.Dye) -> mc.Dye {
+    for i in 0..16u64 { if DYES[i] == d { return mc.Dye { id: i.to_u16() } } }
+    mc.dye.WHITE
 }
 
 priv fn heard(s: mc.Sound) -> java.wire.Holder<java.wire.Sound> { .Id(s.id.to_i32()) }
@@ -262,8 +262,8 @@ test "stacks go both ways" {
         x.book = .Some(bloodyhell.Book { pages: [mc.Text.of("One").bolded()], title: "T", author: "A" })
         x.firework = .Some(bloodyhell.Firework { bursts: [bloodyhell.Burst { shape: .Spray, colors: [0xff0000], trail: true }], flight: 2 })
         x.trim = .Some(bloodyhell.Trim { pattern: mc.trim_pattern.WILD, material: mc.trim_material.GOLD })
-        x.patterns = [bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: .Lime }]
-        x.base = .Some(.Black)
+        x.patterns = [bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: mc.dye.LIME }]
+        x.base = .Some(mc.dye.BLACK)
         x.map = .Some(4)
         x.breaks = [mc.block.STONE]
         x.places_on = [mc.block.DIRT]

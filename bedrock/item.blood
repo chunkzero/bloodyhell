@@ -106,7 +106,7 @@ priv fn nbt(s: bloodyhell.Stack) -> Option<mc.Nbt> {
     }
     if x.trim is .Some(t) { o.push(("Trim", .Compound([("Material", .Str(t.material.name())), ("Pattern", .Str(t.pattern.name()))]))) }
     if !x.patterns.is_empty() {
-        let layers: Vec<mc.Nbt> = [.Compound([("pattern", .Str(l.pattern.name())), ("color", .Str(bloodyhell.DYE_NAMES[l.color.id()].clone()))]) for l in x.patterns]
+        let layers: Vec<mc.Nbt> = [.Compound([("pattern", .Str(l.pattern.name())), ("color", .Str(l.color.name()))]) for l in x.patterns]
         o.push(("Patterns", .List(patterns(.Compound([("patterns", .List(layers))])))))
     }
     if x.map is .Some(id) { o.append_move([("map_uuid", .Long(id.to_i64())), ("map_display_players", .Byte(1))]) }
@@ -140,7 +140,7 @@ test "what makes an item special becomes NBT" {
     let s = bloodyhell.Stack.of(mc.item.FIREWORK_ROCKET).with { x =>
         x.firework = .Some(bloodyhell.Firework { bursts: [bloodyhell.Burst { colors: [0xb02e26] }] })
         x.trim = .Some(bloodyhell.Trim { pattern: mc.trim_pattern.WILD, material: mc.trim_material.GOLD })
-        x.patterns = [bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: .White }]
+        x.patterns = [bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: mc.dye.WHITE }]
         x.breaks = [mc.block.STONE]
         x.contents = [bloodyhell.Stack {}, bloodyhell.Stack.of(mc.item.DIRT)]
     }

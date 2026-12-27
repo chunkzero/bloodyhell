@@ -5,7 +5,7 @@ const MAX_PAGES: u64 = 100
 
 /// One side of a sign, for `sign`.
 @derive(Eq)
-pub struct SignSide { pub lines: Vec<mc.Text> = [], pub color: Dye = .Black, pub glows: bool = false }
+pub struct SignSide { pub lines: Vec<mc.Text> = [], pub color: mc.Dye = mc.dye.BLACK, pub glows: bool = false }
 
 pub fn SignSide.of(lines: [str]) -> SignSide { SignSide { lines: [mc.Text.of(l) for l in lines] } }
 
@@ -16,7 +16,7 @@ fn SignSide.to_nbt(x: SignSide) -> mc.Nbt {
     // A list holds one kind of thing, so lines without a look are written out too.
     let lines: Vec<mc.Nbt> = [if i < x.lines.len() { x.lines[i].to_nbt() } else { .Str("") } for i in 0..4u64]
     let messages: Vec<mc.Nbt> = [if l is .Str(t) { .Compound([("text", .Str(t.clone()))]) } else { l.clone() } for l in lines]
-    .Compound([("messages", .List(messages)), ("color", .Str(DYE_NAMES[x.color.id()].clone())), ("has_glowing_text", .Byte(if x.glows { 1 } else { 0 }))])
+    .Compound([("messages", .List(messages)), ("color", .Str(x.color.name())), ("has_glowing_text", .Byte(if x.glows { 1 } else { 0 }))])
 }
 
 /// Lets a player write on a sign, whose text then comes as `Event.Sign`. False if there is none in their reach.

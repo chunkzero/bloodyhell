@@ -11,7 +11,7 @@ const PATTERNS: str = "square_bottom_left=bl square_bottom_right=br square_top_l
 
 /// The dye a name starts with, such as that of `light_blue_bed`.
 priv fn dye(name: str) -> u64 {
-    for i in 0..16u64 { if name == bloodyhell.DYE_NAMES[i] || name.starts_with("${bloodyhell.DYE_NAMES[i]}_") { return i } }
+    for i in 0..16u64 { if name == mc.dye.NAMES[i] || name.starts_with("${mc.dye.NAMES[i]}_") { return i } }
     0
 }
 
