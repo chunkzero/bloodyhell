@@ -1,0 +1,122 @@
+/// A meadow to build on that is still there after a restart, or a crash. It's in the file given as the argument.
+namespace keep
+
+pub struct Game {
+    world: bloodyhell.WorldId
+    file: save.File
+    /// When to look for changes, or try again after the disk refused.
+    next: u64 = 0
+    /// What to tell whoever runs this: events can't print.
+    trouble: Vec<str> = []
+    over: bool = false
+}
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => {
+            let visits = if g.file.data() is .Long(n) { n + 1 } else { 1 }
+            g.note(try g.file.set_data(.Long(visits)))
+            s.set_mode(player, .Creative)
+            s.spawn(player, g.world, mc.Pos.new(0.5, -60.0, 0.5))
+            s.say([player], mc.Text.of("Visit $visits"))
+            for (i, item) in [(0u32, mc.item.OAK_STAIRS), (1, mc.item.CHEST), (2, mc.item.GLOWSTONE)] { s.set_slot(player, i, bloodyhell.Stack { item, count: 64 }) }
+        }
+        .NeedChunk { world, at } => if g.file.has(at) { g.file.want(at) } else {
+            let c = bloodyhell.Chunk.blank()
+            c.fill(0, 4, mc.block.GRASS_BLOCK)
+            s.set_chunk(world, at, c)
+        },
+        .Unload { at, .. } => if s.chunk(g.world, at) is .Some(c) && (c.edited() || g.file.has(at)) { g.keep(s, at) },
+        .Command { player, line } => {
+            let .Some(e) = s.entities.get_view(player) else { return .Deny }
+            match line {
+                "sign" => {
+                    let front: mc.Nbt = .Compound([("messages", .List([.Str("Still"), .Str("here"), .Str(""), .Str("")]))])
+                    let _ = s.set_block(g.world, mc.BlockPos.new(4, -60, 4), mc.block.OAK_SIGN, .Compound([("front_text", front)]))
+                }
+                "cow" => {
+                    let pos = e.pos
+                    let _ = s.add_entity(mc.entity.COW, g.world, pos)
+                    g.keep(s, pos.at.block().chunk())
+                }
+                "stop" => g.over = true,
+                _ => return .Allow,
+            }
+            return .Deny
+        }
+        _ => (),
+    }
+    .Allow
+}
+
+/// Hands a chunk to the file, with the cows in it.
+fn Game.keep(mut g: Game, s: bloodyhell.Server, at: mc.ChunkPos) {
+    let .Some(c) = s.chunk(g.world, at) else { return }
+    let entities: Vec<mc.Nbt> = []
+    for e in s.entities.values_view() {
+        let p = e.pos.at
+        if e.kind == mc.entity.COW && p.block().chunk() == at { entities.push(.Compound([("id", .Str("cow")), ("x", .Double(p.x)), ("y", .Double(p.y)), ("z", .Double(p.z))])) }
+    }
+    g.note(try g.file.put(at, save.Stored { chunk: c.to_owned(), entities }))
+}
+
+fn Game.note(mut g: Game, r: Result<(), save.Error>) { if r is .Err(e) { g.trouble.push("$e") } }
+
+/// Brings what players wait for and saves a little, once a turn.
+fn Game.file(mut g: Game, mut s: bloodyhell.Server) needs { std.sys.Fs, std.sys.Stdio } {
+    for t in std.mem.take(mut g.trouble) { std.sys.Stdio.eprintln("keep: $t") }
+    for l in g.file.load() {
+        // A chunk that can't be read stays missing, or the next change would replace what may still be rescued.
+        match l.found {
+            .Ok(.Some(c)) => {
+                s.set_chunk(g.world, l.at, c.chunk.clone())
+                for n in c.entities {
+                    if n.get_view("x") is .Some(.Double(x)) && n.get_view("y") is .Some(.Double(y)) && n.get_view("z") is .Some(.Double(z)) { let _ = s.add_entity(mc.entity.COW, g.world, mc.Pos.new(x, y, z)) }
+                }
+            }
+            .Ok(.None) => (),
+            .Err(e) => std.sys.Stdio.eprintln("keep: ${l.at.x} ${l.at.z}: $e"),
+        }
+    }
+    if s.ticks < g.next { return }
+    if s.ticks % 40 == 0 { for at in s.take_edited(g.world) { g.keep(s, at) } }
+    let _ = g.file.work() catch { e => {
+        std.sys.Stdio.eprintln("keep: $e")
+        g.next = s.ticks + 100
+        false
+    } }
+}
+
+pub fn main() fails { std.sys.IoError, save.Error } {
+    provide { std.sys.Host } {
+        let server = bloodyhell.Server.new()
+        let world = server.add_world(bloodyhell.World { keep_edited: false, joins: true })
+        let args = std.os.args()
+        let file = save.open(if args.is_empty() { ".cache/keep.world" } else { args[0] }, server, world, save.keep)?
+        let game = Game { world, file }
+        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25670) })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25671), identity: [1; 48] })?
+        while !game.over {
+            java.receive(mut server, mut game)
+            bedrock.receive(mut server, mut game)
+            server.tick(mut game)
+            game.file(mut server)
+            java.flush(server, mut game)
+            bedrock.flush(server, mut game)
+            server.clear()
+            std.sys.Clock.sleep(server.rest())
+        }
+        for at in server.take_edited(world) { game.keep(server, at) }
+        game.file.save()?
+        java.close()
+        bedrock.close()
+    }
+}

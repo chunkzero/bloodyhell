@@ -4,7 +4,7 @@
 
 | Input | Source | License | What we take |
 | --- | --- | --- | --- |
-| `server.jar` | Mojang, Java server 26.4.1 | [Minecraft EULA](https://www.minecraft.net/en-us/eula), not open | What its own data generator reports: registries, tags, packet ids |
+| `server.jar` | Mojang, Java server 26.4.1 | [Minecraft EULA](https://www.minecraft.net/en-us/eula), not open | What its own data generator reports: registries, tags, packet ids. Its data version |
 | `minestom-data.jar` | [MinestomDataGenerator](https://github.com/Minestom/MinestomDataGenerator) 26.4.1-rv1 | Apache-2.0 in the published package, MIT in the repository | Properties of blocks and their states, sizes of entities, how items stack, wear out and are worn |
 | `minestom_metadata.java` | [Minestom/Minestom](https://github.com/Minestom/Minestom) `MetadataDef.java` | Apache-2.0 | Which metadata each kind of entity has on Java, and its types |
 | `geyser_blocks.nbt` | [GeyserMC/mappings](https://github.com/GeyserMC/mappings) `blocks.nbt` | MIT | The Bedrock block for each Java state |

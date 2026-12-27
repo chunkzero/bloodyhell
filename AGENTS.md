@@ -14,6 +14,7 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 | `just dev room` | runs `examples/room` and reloads it on save |
 | `test/room.sh` | a Java and a Bedrock client play in the room, across a reload. About 15 s |
 | `test/shop.sh` | the same two buy in a shop and click in shared windows, in `examples/shop` |
+| `test/keep.sh` | the same two build in `examples/keep`, which is killed and restarted |
 | `test/java/run.sh`, `test/bedrock/run.sh` | the independent clients and packet decoders behind it |
 
 ## Modules
@@ -25,6 +26,7 @@ Each may use only what is listed. The core knows neither edition, and the editio
 | `mc/` | `mc` | bytes, NBT, text, positions | |
 | `data/` | `mc.data` | blocks, items, entity kinds and other registries | `mc` |
 | `core/` | `bloodyhell` | the server: worlds, entities, players, events | `mc`, `mc.data` |
+| `save/` | `save` | worlds in files, `docs/world-format.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
 | `java/wire/`, `bedrock/wire/` | `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
 | `bedrock/net/` | `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
 | `java/`, `bedrock/` | `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |
