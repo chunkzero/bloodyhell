@@ -178,6 +178,26 @@ test "players see and use what they are allowed" {
     assert out.ok && out.answers == [mc.Text.of("none")]
 }
 
+struct Quiet { world: bloodyhell.WorldId }
+
+impl bloodyhell.Game for Quiet {
+    fn on(mut g: Quiet, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        if e is .Join { player } { s.spawn(player, g.world, mc.Pos.new(0.0, 64.0, 0.0)) }
+        .Allow
+    }
+}
+
+test "a game without commands says so once" {
+    let s = bloodyhell.Server.new()
+    let g = Quiet { world: s.add_world(bloodyhell.World {}) }
+    let _ = try s.join(mut g, .Java, "Ann", mc.name_uuid("Ann"))
+    s.tick(mut g)
+    assert listed(s, ANN) is .Some(words) && words.is_empty()
+    s.clear()
+    s.tick(mut g)
+    assert listed(s, ANN).is_none()
+}
+
 test "half a line is completed" {
     let (s, g) = start()
     s.tick(mut g)

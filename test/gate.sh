@@ -46,6 +46,8 @@ offline() {
     for who in alice bob slow modded plain nick; do expect $who '"spawned"'; done
     expect eve '"disconnected".*Not you, Eve';  expect eve2 'Not you, Eve'
     expect alice '"player_listed".*"Renamed","properties":1'
+    # Proxies wait for the list of commands, which this game has none of.
+    expect alice '"commands","usage":\[\]'
     expect alice '"brand","text":"bloodyhell"'
     java faker 25660 Modded;                    expect faker '"disconnected".*You need the gate mod'
     java again 25660 Alice;                     expect again '"disconnected".*playing'
