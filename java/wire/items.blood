@@ -62,9 +62,13 @@ priv fn Stack.put_counts(s: Stack, mut o: std.bytes.Bytes) {
     mc.put_varint(mut o, s.removed.len().to_i32())
 }
 
+/// There are about a hundred kinds of components, and a stack has each at most once.
+const MOST_COMPONENTS: i32 = 256
+
 priv fn get_counts(mut r: std.bytes.Reader) -> Option<(u64, u64)> {
     let set = mc.get_varint(mut r)?
     let removed = mc.get_varint(mut r)?
+    if set > MOST_COMPONENTS || removed > MOST_COMPONENTS { return .None }
     .Some((mc.get_count(r, set.to_i64())?, mc.get_count(r, removed.to_i64())?))
 }
 
@@ -85,7 +89,11 @@ pub fn put_creative_slot(mut o: std.bytes.Bytes, s: Slot) {
     for id in stack.removed { mc.put_varint(mut o, id) }
 }
 
+/// In bytes. A shulker box of written books fits, and what takes long to read doesn't.
+const LONGEST_CREATIVE: u64 = 262_144
+
 pub fn get_creative_slot(mut r: std.bytes.Reader) -> Option<Slot> {
+    if r.remaining() > LONGEST_CREATIVE { return .None }
     let count = mc.get_varint(mut r)?
     if count <= 0 { return .Some(.Empty) }
     let s = Stack { item: mc.get_varint(mut r)?, count }

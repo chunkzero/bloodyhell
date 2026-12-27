@@ -82,11 +82,11 @@ fn Link.close(mut l: Link) {
 /// Sends the slots that changed, unless the client already shows them right.
 fn Link.show_slots(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     let agreed = std.mem.replace(mut l.window.agreed, Map.new())
+    let sent: std.Set<bloodyhell.Slot> = std.Set.new()
     for at in std.mem.take(mut l.window.dirty) {
+        if !sent.insert(at) { continue }
         let now = look(s, id, at)
         if agreed.get_view(at) is .Some(a) && a == now { continue }
-        // Once is enough.
-        agreed.insert(at, now.clone())
         if at == HAND {
             l.send(java.wire.server.SetCursorItem { item: slot(now) })
             continue
@@ -140,7 +140,8 @@ fn Link.click<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: 
     let current = c.state == l.window.state
     if l.read_click(c) is .Some(click) { let _ = s.click(mut g, id, click) }
     // The game may have opened or closed something, or the player is gone.
-    for n in c.changed { if l.window.spot(n.slot.to_i32()) is .Some(at) { l.compare(at, look(s, id, at), n.item, current) } }
+    // Vanilla takes no more either.
+    if c.changed.len() <= 128 { for n in c.changed { if l.window.spot(n.slot.to_i32()) is .Some(at) { l.compare(at, look(s, id, at), n.item, current) } } }
     l.compare(HAND, look(s, id, HAND), c.carried, current)
 }
 
