@@ -1,6 +1,12 @@
 /// One flat room for both editions. `just dev room` runs it and reloads it when you save.
 namespace room
 
+@derive(bloodyhell.Arg)
+enum Cmd {
+    /// Says hello.
+    Hello
+}
+
 pub struct Game { spawn: bloodyhell.WorldId }
 
 /// Everything that outlives a turn.
@@ -19,6 +25,8 @@ impl bedrock.Tap for Game {}
 // The code is in a function of its own because Blood reloads those twice as fast as what is in an `impl`.
 impl bloodyhell.Game for Game {
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
 }
 
 fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
@@ -39,8 +47,10 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             } }
             s.set_chunk(world, at, c)
         }
-        .Command { player, line } if line == "hello" => {
-            s.say([player], mc.Text.of("Hello from the room"))
+        .Command { player, line } => {
+            if s.parse<Cmd>(player, line) is .Some(c) {
+                match c { .Hello => s.say([player], mc.Text.of("Hello from the room")) }
+            }
             return .Deny
         }
         _ => (),
