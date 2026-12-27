@@ -8,7 +8,7 @@ A Minecraft server library in [Blood](https://github.com/anomalyco/blood), for J
 
 Most of the checklist works, for players of both editions in one world: worlds, entities, physics, pathfinding, items and inventories, commands, forms, scoreboards, resource packs, saving and more. The checklist says for each feature what Bedrock can't show. The games in [examples](examples) each show a part of it.
 
-A game chooses how players log in: unchecked, with their Mojang or Microsoft account, or for Java through Velocity, BungeeCord or a PROXY protocol. Everything was tested with protocol-level clients and stand-ins for the account services, not with the real games or accounts.
+A game chooses how players log in: unchecked, with their Mojang or Microsoft account, or for Java through Velocity, BungeeCord or a PROXY protocol. The example games have been joined with the real Java client, without accounts. Everything else was tested with protocol-level clients and stand-ins for the account services: no real Bedrock client and no real account has been used yet.
 
 Encryption and account checks, for both editions, use Blood's own TLS and crypto packages and a small AES of ours for Java, which isn't constant-time. Nobody has audited any of it.
 
