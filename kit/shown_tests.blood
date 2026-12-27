@@ -178,3 +178,22 @@ test "a teleport takes a rider off, and tells who steers what is teleported" {
     let e = k.server.entities.get(a)?
     assert e.vehicle.is_none() && e.pos.at.x == 4.5 && k.server.entities.get(one)?.passengers.is_empty()
 }
+
+test "who changes worlds or comes back has nothing open or in hidden slots" {
+    let (k, a, _) = hall()
+    let chest = k.server.add_inventory(mc.menu.GENERIC_9X3, mc.Text.of("Chest"))
+    let stone = bloodyhell.Stack { item: mc.item.STONE, count: 5 }
+    for resumes in [false, true] {
+        k.server.open(a, chest)
+        k.server.set_slot(a, 0, bloodyhell.Stack {})
+        k.server.set_slot(a, bloodyhell.CURSOR, stone)
+        let _ = k.got(a)
+        if resumes {
+            k.server.suspend(a)
+            k.server.resume(a)
+        } else { k.server.spawn(a, k.game.game.world, mc.Pos.new(0.5, 1.0, 0.5)) }
+        let p = k.server.players.get(a)?
+        assert p.open.is_none() && p.slots[0] == stone && p.slots[bloodyhell.CURSOR].is_empty()
+        assert resumes || k.got(a).any { u => u is .Close { .. } }
+    }
+}

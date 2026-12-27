@@ -155,7 +155,7 @@ fn Server.add_player<G: Game>(mut s: Server, mut g: G, move p: Player) fails { R
 pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
-    s.detach(id)
+    s.put_away(id)
     if s.entities.contains(id) {
         let _ = g.on(mut s, .Quit { player: id })
         s.forget_view(id)
@@ -176,7 +176,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let first = !s.entities.contains(id)
     let epoch = if s.entities.get_view(id) is .Some(e) { e.epoch + 1 } else { 0 }
     if !first {
-        s.detach(id)
+        s.put_away(id)
         s.forget_view(id)
         s.remove_entity(id)
     }
