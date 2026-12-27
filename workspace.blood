@@ -1,4 +1,8 @@
 Workspace {
-    members: ["mc", "data", "core", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "dev", "examples/room", "test/bedrock-net"]
+    members: ["mc", "data", "core", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "web", "dev", "examples/room", "test/bedrock-net"]
     toolchain: "0.0.25"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }
