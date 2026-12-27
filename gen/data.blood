@@ -29,10 +29,13 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
         named(ns, ty, by_id(registries.get("minecraft:$registry") catch { _ => fail Bad { what: "no registry $registry" } })?)?
     }
     entity_table(std.json.Value.parse_bytes(jar.bytes("$JAR/entity_type.json", zip.Options.default())?)?)?
+    let events = std.json.Value.parse_bytes(jar.bytes("$JAR/world_events.json", zip.Options.default())?)?
+    world_events(events)?
     java_registries(registries)?
     bedrock_blocks(states)?
     bedrock_items(registries)?
     bedrock_join(registries)?
+    bedrock_shows(registries, events)?
 }
 
 fn members(v: std.json.Value) -> Vec<str> {
@@ -42,7 +45,7 @@ fn members(v: std.json.Value) -> Vec<str> {
 
 fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
 
-priv fn float(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { std.text.show(x.as_f64() ?? 0.0) } else { "0.0" } }
+fn float(v: std.json.Value, key: str, other: f64 = 0.0) -> str { std.text.show(if v.get_view(key) is .Some(x) { x.as_f64() ?? other } else { other }) }
 
 fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
 
