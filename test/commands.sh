@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
 # Types commands and fills in forms in examples/commands with a Java and a Bedrock client at once. Both are independent of our own
 # packet code, and the Java one checks lines with Mojang's own command parser. Needs ports 25630 and 25631.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-work=$(mktemp -d)
-finish() {
-    kill $(jobs -p) 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$work"
-}
-trap finish EXIT
-
-die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log; exit 1; }
-
-# Waits until a new line of someone's log matches.
-expect() {
-    local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
-        if tail -n "+$((from + 1))" "$work/$who.log" | grep -qE -- "$what"; then echo "ok $who: $what"; return; fi
-        sleep 0.05
-    done
-    die "$who never got $what"
-}
-# Tells a client to do something. What it and the other get from here on counts as new.
-declare -A seen to
-act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
+source "$(dirname "$0")/shared.bash"
 
 ${BLOOD:-blood} build commands.main --dev -o .cache/bloodyhell-commands >/dev/null
 touch "$work"/{java,bedrock,host}.log

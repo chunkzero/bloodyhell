@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
 # Goes through everything `examples/show` can show, and checks what a Java and a Bedrock client get of it.
 # The clients are independent of our own packet code. Needs ports 25640 and 25641.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-work=$(mktemp -d)
-finish() {
-    kill $(jobs -p) 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$work"
-}
-trap finish EXIT
+source "$(dirname "$0")/shared.bash"
 
-declare -A seen to
 failed=0 tries=400
 # Waits until a line someone got since the last `act` matches. Goes on after a failure, to find them all in one run.
 expect() {
@@ -24,8 +15,6 @@ expect() {
     tail -n "+$((${seen[$who]:-0} + 1))" "$work/$who.log" | grep -vE '"chunk"|set_time|SetTime' | cut -c 1-500
     failed=1
 }
-# Tells a client to do something.
-act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
 show() { act "${2:-java}" "command $1"; }
 
 mkdir -p .cache/show

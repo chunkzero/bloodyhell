@@ -12,22 +12,9 @@ if [ -z "${1-}" ]; then
     bad=0; for p in $a $b $c; do wait $p || bad=1; done
     exit $bad
 fi
-work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
-die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log; exit 1; }
+source "$(dirname "$0")/shared.bash"
 
-declare -A seen to
-# Waits until a new line of someone's log matches.
-expect() {
-    local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
-        if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE "$what"; then echo "ok $who: $what"; return; fi
-        sleep 0.05
-    done
-    die "$who never got $what"
-}
 never() { if grep -E "$2" "$work/$1.log"; then die "$1 got $2"; fi; }
-act() { for log in "$work"/*.log; do log=${log##*/}; seen[${log%.log}]=$(wc -l < "$work/$log"); done; echo "$2" >&"${to[$1]}"; }
 # Starts something whose input stays open: start NAME COMMAND...
 start() {
     local who=$1 fd; shift

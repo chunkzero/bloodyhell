@@ -121,6 +121,18 @@ test "effects run out by themselves" {
     assert g.got == ["speed"] && e.life.effects.len() == 1
 }
 
+test "haste and fatigue change how long digging takes" {
+    let s = bloodyhell.Server.new()
+    let (_, a, _) = arena(mut s)
+    let stone = mc.block.STONE
+    let _ = s.entities.modify(a) { e => e.on_ground = true }
+    assert s.break_ticks(a, stone) == .Some(150)
+    s.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.HASTE })
+    assert s.break_ticks(a, stone) == .Some(125)
+    s.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.MINING_FATIGUE })
+    assert s.break_ticks(a, stone) == .Some(417)
+}
+
 test "players only touch what is near and shown to them" {
     let s = bloodyhell.Server.new()
     let (g, a, b) = arena(mut s)
