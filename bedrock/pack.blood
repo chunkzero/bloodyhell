@@ -7,16 +7,23 @@ pub struct Pack {
     pub version: str = "1.0.0"
     /// The zip file.
     pub data: Vec<u8>
+    hash: Vec<u8> = []
 }
 
 const PIECE: u64 = 131_072
 
-/// How much of a pack a client gets each turn, so that a slow one isn't buried.
+/// How much of a pack a client gets each turn, if it took what came before.
 const PIECES: u64 = 2
 
 priv fn Pack.name(p: Pack) -> str { "${p.id.text()}_${p.version}" }
 
 priv fn Pack.pieces(p: Pack) -> u64 { (p.data.len() + PIECE - 1) / PIECE }
+
+fn Pack.sum(mut p: Pack) {
+    let h = std.crypto.Sha256.new()
+    h.update(p.data)
+    p.hash = std.slice.to_vec(h.finish())
+}
 
 fn packs_info(packs: Vec<Pack>, required: bool) -> bedrock.wire.packet.ResourcePacksInfo {
     bedrock.wire.packet.ResourcePacksInfo { required, packs: [bedrock.wire.PackInfo { uuid: p.id, version: p.version.clone(), size: p.data.len() } for p in packs] }
@@ -34,11 +41,9 @@ fn Link.queue_packs(mut l: Link, packs: Vec<Pack>, names: Vec<str>) {
 
 priv fn Link.start_pack(mut l: Link, packs: Vec<Pack>) {
     if l.packs.is_empty() { return }
-    let p = packs[l.packs[0]].clone()
-    let h = std.crypto.Sha256.new()
-    h.update(p.data)
+    let i = l.packs[0]
     l.send(bedrock.wire.packet.ResourcePackDataInfo {
-        uuid: p.name(), chunk_size: PIECE.to_u32(), chunk_count: p.pieces().to_u32(), size: p.data.len(), hash: std.slice.to_vec(h.finish()),
+        uuid: packs[i].name(), chunk_size: PIECE.to_u32(), chunk_count: packs[i].pieces().to_u32(), size: packs[i].data.len(), hash: packs[i].hash.clone(),
     })
 }
 

@@ -104,7 +104,7 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins
 
 /// A player changed their skin in the menu. Everyone gets it, so not too often.
 priv fn Link.dress(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, id: bloodyhell.EntityId, x: bedrock.wire.Skin) {
-    if s.ticks < l.skin_at || x.image.width > 512 || x.image.height > 512 || x.image.pixels.is_empty() || x.cape.width > 512 || x.cape.height > 512 { return }
+    if s.ticks < l.skin_at || x.image.pixels.is_empty() || !is_image(x.image) || !is_image(x.cape) || x.geometry.len() > 1 << 18 { return }
     l.skin_at = s.ticks + 100
     skins.insert(id, bedrock.wire.Skin { animations: [], pieces: [], tints: [], trusted: .Some(true), ..x.clone() })
     s.show_skin(id)
