@@ -16,33 +16,36 @@ impl java.Tap for Game {}
 
 impl bedrock.Tap for Game {}
 
+// The code is in a function of its own because Blood reloads those twice as fast as what is in an `impl`.
 impl bloodyhell.Game for Game {
-    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
-        match e {
-            .Join { player } => {
-                s.set_mode(player, .Creative)
-                s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5))
-                let items = [mc.item.STONE, mc.item.OAK_PLANKS, mc.item.GLASS]
-                for i in 0..items.len() { s.set_slot(player, i.to_u32(), bloodyhell.Stack { item: items[i], count: 64 }) }
-            }
-            .NeedChunk { world, at } => {
-                let c = bloodyhell.Chunk.blank()
-                for x in 0..16i32 { for z in 0..16i32 {
-                    c.set(x, 0, z, mc.block.BEDROCK)
-                    c.set(x, 1, z, mc.block.DIRT)
-                    c.set(x, 2, z, mc.block.DIRT)
-                    c.set(x, 3, z, mc.block.GRASS_BLOCK)
-                } }
-                s.set_chunk(world, at, c)
-            }
-            .Command { player, line } if line == "hello" => {
-                s.say([player], mc.Text.of("Hello from the room"))
-                return .Deny
-            }
-            _ => (),
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => {
+            s.set_mode(player, .Creative)
+            s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5))
+            let items = [mc.item.STONE, mc.item.OAK_PLANKS, mc.item.GLASS]
+            for i in 0..items.len() { s.set_slot(player, i.to_u32(), bloodyhell.Stack { item: items[i], count: 64 }) }
         }
-        .Allow
+        .NeedChunk { world, at } => {
+            let c = bloodyhell.Chunk.blank()
+            for x in 0..16i32 { for z in 0..16i32 {
+                c.set(x, 0, z, mc.block.BEDROCK)
+                c.set(x, 1, z, mc.block.DIRT)
+                c.set(x, 2, z, mc.block.DIRT)
+                c.set(x, 3, z, mc.block.GRASS_BLOCK)
+            } }
+            s.set_chunk(world, at, c)
+        }
+        .Command { player, line } if line == "hello" => {
+            s.say([player], mc.Text.of("Hello from the room"))
+            return .Deny
+        }
+        _ => (),
     }
+    .Allow
 }
 
 fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {

@@ -24,7 +24,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: RakNet over UDP |
+| Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: NetherNet, WebRTC over UDP |
 | Connection states | Handshake, status, login, configuration, play | 1 | differs |
 | Packets | About 80 from the client and 157 from the server, each a typed record | 1 | differs: its own set |
 | Buffer and templates | Typed binary reader and writer; a packet is declared as a list of fields | 1 | same idea |
