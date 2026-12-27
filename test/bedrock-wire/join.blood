@@ -1,0 +1,310 @@
+/// What it takes to join, see players, move, chat, dig and place.
+namespace wiretest
+
+const ID: std.Uuid = std.Uuid { hi: 0x0123456789abcdef, lo: 0xfedcba9876543210 }
+
+const AT: mc.Vec3 = mc.Vec3 { x: 1.5, y: -64.25, z: 30000.0 }
+
+const BLOCK: mc.BlockPos = mc.BlockPos { x: -7, y: 319, z: 70000 }
+
+fn nbt() -> mc.Nbt {
+    .Compound([("n", .Int(-3)), ("s", .Str("wörd")), ("l", .List([.Short(1), .Short(-2)])), ("b", .Byte(1)), ("d", .Double(0.5)), ("in", .Compound([("x", .Long(9))]))])
+}
+
+fn sword() -> bedrock.wire.Item {
+    bedrock.wire.Item {
+        id: 325, count: 3, meta: 9, stack_id: 17,
+        extra: bedrock.wire.ItemExtra { nbt: .Some(nbt()), can_place_on: ["minecraft:stone"], can_break: ["minecraft:dirt", "minecraft:sand"] },
+    }
+}
+
+fn stone() -> bedrock.wire.Item { bedrock.wire.Item { id: -12, count: 64, block: 2532 } }
+
+fn skin() -> bedrock.wire.Skin {
+    let image = bedrock.wire.Image { width: 2, height: 1, pixels: [1, 2, 3, 4, 5, 6, 7, 8] }
+    bedrock.wire.Skin {
+        id: "skin", resource_patch: [123, 125], image,
+        animations: [bedrock.wire.SkinAnimation { image: bedrock.wire.Image { width: 1, height: 1, pixels: [9, 9, 9, 9] }, kind: .Body128, frames: 2.0, expression: .Blinking }],
+        cape: bedrock.wire.Image { width: 1, height: 1, pixels: [4, 3, 2, 1] }, geometry: [1], geometry_version: [50], animation_data: [3],
+        cape_id: "cape", full_id: "skincape", arm_size: .Slim, color: 0x80112233,
+        pieces: [bedrock.wire.SkinPiece { id: "piece", kind: .Hair, pack: ID, is_default: true, product: "p" }],
+        tints: [bedrock.wire.SkinTint { piece: "facialhair", colors: [1, 2, 3, 0xff00ff00] }],
+        premium: true, persona: true, cape_on_classic: true, primary_user: false, override_appearance: false, trusted: .Some(false), profile_hash: "h",
+    }
+}
+
+fn metadata() -> Vec<bedrock.wire.Meta> {
+    let m = bedrock.wire.flags([.OnFire, .Breathing, .HasGravity, .Sleeping, .NotPickableFromInside])
+    let more: Vec<bedrock.wire.Meta> = [
+        bedrock.wire.Meta { key: .Variant, value: .Int(-9) },
+        bedrock.wire.Meta { key: .ColorIndex, value: .Byte(4) },
+        bedrock.wire.Meta { key: .Name, value: .Str("steve") },
+        bedrock.wire.Meta { key: .AirSupply, value: .Short(300) },
+        bedrock.wire.Meta { key: .Scale, value: .Float(1.25) },
+        bedrock.wire.Meta { key: .DisplayBlockState, value: .Nbt(nbt()) },
+        bedrock.wire.Meta { key: .BedPosition, value: .Pos(BLOCK) },
+        bedrock.wire.Meta { key: .SeatOffset, value: .Vec3(AT) },
+        bedrock.wire.Meta { key: .NameplateRenderDistance, value: .Float(64.0) },
+    ]
+    for x in more { m.push(bedrock.wire.Meta { key: x.key, value: x.value.clone() }) }
+    m
+}
+
+fn properties() -> bedrock.wire.Properties {
+    bedrock.wire.Properties {
+        ints: [bedrock.wire.IntProperty { index: 1, value: -2 }], floats: [bedrock.wire.FloatProperty { index: 300, value: 0.5 }],
+    }
+}
+
+fn link() -> bedrock.wire.ActorLink {
+    bedrock.wire.ActorLink { ridden_id: 5, rider_id: -6, kind: .Passenger, immediate: true, rider_initiated: true, angular_velocity: 0.25 }
+}
+
+fn seat() -> bedrock.wire.BlockSeat {
+    bedrock.wire.BlockSeat { pos: BLOCK, offset: AT, rotation: 90.0, rotation_limit: 45.0, pose: .Laying, block_type: 99, pack: ID }
+}
+
+fn abilities() -> bedrock.wire.Abilities {
+    bedrock.wire.Abilities {
+        unique_id: -4, permission: .Operator, commands: .GameDirectors,
+        layers: [bedrock.wire.AbilityLayer { kind: .Base, allowed: 0xfffff, on: bedrock.wire.abilities([.Build, .MayFly, .VerticalFlySpeed]) }],
+    }
+}
+
+fn use_item() -> bedrock.wire.UseItem {
+    bedrock.wire.UseItem { action: .BreakBlock, trigger: .SimulationTick, pos: BLOCK, face: 3, hotbar_slot: 8, hand: .Off, held: sword(), from: AT, clicked: AT, block: 70000, cooldown: true }
+}
+
+fn moves() -> Vec<bedrock.wire.InventoryAction> {
+    [
+        bedrock.wire.InventoryAction { source: .Container, window: .Some(-1), slot: 4, before: sword(), after: bedrock.wire.Item {} },
+        bedrock.wire.InventoryAction { source: .World, flags: .Some(1), slot: 0, before: bedrock.wire.Item {}, after: stone() },
+        bedrock.wire.InventoryAction { source: .Todo, slot: 0, before: stone(), after: stone() },
+    ]
+}
+
+fn slot(slot: u8) -> bedrock.wire.StackSlot {
+    bedrock.wire.StackSlot { container: bedrock.wire.ContainerName { slot: .Dynamic, dynamic_id: .Some(8) }, slot, stack_id: -3 }
+}
+
+fn request() -> bedrock.wire.StackRequest {
+    bedrock.wire.StackRequest {
+        id: -5, filter_strings: ["name"], filter_cause: .Anvil,
+        actions: [
+            .Take { count: 1, from: slot(1), to: slot(2) }, .Place { count: 2, from: slot(3), to: slot(4) }, .Swap { from: slot(5), to: slot(6) },
+            .Drop { count: 3, from: slot(7), randomly: true }, .Destroy { count: 4, from: slot(8) }, .Consume { count: 5, from: slot(9) },
+            .Create { result_slot: 2 }, .LabTableCombine, .BeaconPayment { primary: 1, secondary: -1 },
+            .MineBlock { hotbar_slot: 3, durability: 250, stack_id: 77 }, .CraftRecipe { recipe: 900, times: 2 },
+            .CraftRecipeAuto { recipe: 901, times: 3, ingredients: [
+                bedrock.wire.RequestIngredient { item: .Empty, count: 0 },
+                bedrock.wire.RequestIngredient { item: .Name { name: "minecraft:stick" }, count: 2 },
+                bedrock.wire.RequestIngredient { item: .Molang { expression: "q.x", version: 7 } },
+                bedrock.wire.RequestIngredient { item: .Tag { tag: "minecraft:planks" }, count: 4 },
+            ] },
+            .CraftCreative { item: 1000 }, .CraftOptional { recipe: 5, filter_string: 0 }, .CraftGrindstone { recipe: 6, times: 1, cost: 12 },
+            .CraftLoom { pattern: "bri", times: 1 }, .CraftDiscPress { track: "record.x", times: 1 }, .CraftNotImplemented,
+            .ResultsDeprecated { items: [.None, .Item { name: "minecraft:shield", meta: 2, count: 1, extra: bedrock.wire.ItemExtra { blocking_tick: .Some(55) } }], times: 9 },
+        ],
+    }
+}
+
+fn start_game() -> bedrock.wire.packet.StartGame {
+    bedrock.wire.packet.StartGame {
+        unique_id: -1, runtime_id: 1, game_mode: .Creative, pos: AT, pitch: 1.0, yaw: 2.0, seed: -99, biome_type: 1, dimension: 1, generator: .Void,
+        world_game_mode: .Adventure, hardcore: true, difficulty: .Hard, world_spawn: BLOCK, achievements_disabled: false, editor_world: 1,
+        editor_migration_version: 1, day_cycle_lock_time: 6000, education_offer: 2, education_product: "e", rain: 0.5, lightning: 0.25,
+        xbox_broadcast: .Friends, platform_broadcast: .Nobody,
+        game_rules: [
+            bedrock.wire.GameRule { name: "a", value: .None }, bedrock.wire.GameRule { name: "b", player_can_change: true, value: .Bool(true) },
+            bedrock.wire.GameRule { name: "c", value: .Int(7) }, bedrock.wire.GameRule { name: "d", value: .Float(0.5) },
+        ],
+        experiments: [bedrock.wire.Experiment { name: "x" }], experiments_toggled: true, permission: .Custom, chunk_tick_radius: 7,
+        limited_width: 16, limited_depth: 17, education_link: bedrock.wire.Link { name: "n", url: "u" }, force_experimental: .Some(true),
+        chat_restriction: .Disabled, editor_connection_policy: 2, level_id: "l", template_content_identity: "t", rewind_history: 40, time: 123456,
+        enchantment_seed: -7, blocks: [bedrock.wire.BlockEntry { name: "x:y", properties: nbt() }], correlation_id: "c", player_properties: nbt(),
+        block_checksum: 5, world_template: ID, block_ids_are_hashes: true, server_auth_sound: true,
+        join_info: .Some(bedrock.wire.JoinInfo {
+            gathering: .Some(bedrock.wire.GatheringInfo { experience: ID, experience_name: "e", world: .Some(ID), world_name: .Some("w"), creator_id: "c", target: .Some(ID), scenario_id: .Some("s"), server_id: .Some("i") }),
+            store: .Some(bedrock.wire.StoreInfo { id: "i", name: "n" }), presence: .Some(bedrock.wire.PresenceInfo { rich_presence_id: .Some("r") }), managed_chat: .Some(true),
+        }),
+        server_id: "s", scenario_id: "sc", world_id: "w", owner_id: "o",
+    }
+}
+
+fn weights() -> Vec<bedrock.wire.BiomeWeight> { [bedrock.wire.BiomeWeight { biome: 3, weight: 10 }] }
+
+fn condition() -> Vec<bedrock.wire.BiomeCondition> { [bedrock.wire.BiomeCondition { weighted: weights(), condition: 2, min_passing_neighbors: 3 }] }
+
+fn materials() -> bedrock.wire.BiomeMaterials { bedrock.wire.BiomeMaterials { top: 1, mid: 2, sea_floor: 3, foundation: 4, sea: 5, sea_floor_depth: 6 } }
+
+fn surface() -> bedrock.wire.BiomeSurface {
+    bedrock.wire.BiomeSurface {
+        materials: .Some(materials()), overworld: true, swamp: true, frozen_ocean: false, end: true,
+        mesa: .Some(bedrock.wire.BiomeMesa { clay: 1, hard_clay: 2, bryce_pillars: true, has_forest: false }),
+        capped: .Some(bedrock.wire.BiomeCapped { floor: [1, 2], ceiling: [3], sea: .Some(4), foundation: .Some(5), beach: .Some(6) }),
+        gradient: .Some(bedrock.wire.BiomeGradient {
+            non_replaceable: [1], gradient: [bedrock.wire.NoiseBlock { noise: "n", threshold: 0.5, min: 0.0, max: 1.0, block: 7 }],
+            noise: "m", first_octave: -4, amplitudes: [1.0, 0.5],
+        }),
+    }
+}
+
+fn biomes() -> bedrock.wire.packet.BiomeDefinitionList {
+    let generation = bedrock.wire.BiomeGeneration {
+        climate: .Some(bedrock.wire.BiomeClimate { temperature: 0.1, downfall: 0.2, snow_min: 0.3, snow_max: 0.4 }),
+        features: .Some([bedrock.wire.BiomeFeature {
+            scatter: bedrock.wire.BiomeScatter {
+                coordinates: [bedrock.wire.BiomeCoordinate { min_type: 1, min: 2, max_type: 3, max: 4, grid_offset: 5, grid_step: 6, distribution: 2 }],
+                evaluation_order: 1, chance_type: 2, chance: 3, chance_numerator: 4, chance_denominator: 5, iterations_type: 6, iterations: 7,
+            },
+            feature: 1, identifier: 2, pass: 3, can_use_internal: true,
+        }]),
+        mountain: .Some(bedrock.wire.BiomeMountain { steep_block: 1, north: true, south: false, west: true, east: false, top_slide: true }),
+        adjustments: .Some([bedrock.wire.BiomeElement { noise_scale: 1.0, noise_min: -1.0, noise_max: 1.0, height_min_type: 1, height_min: -5, height_max_type: 2, height_max: 5, materials: materials() }]),
+        overworld: .Some(bedrock.wire.BiomeOverworldRules {
+            hills: weights(), mutate: weights(), river: weights(), shore: weights(), pre_hills_edge: condition(), post_shore_edge: condition(),
+            climate: [bedrock.wire.BiomeTemperature { temperature: 2, weight: 3 }],
+        }),
+        noise: .Some(bedrock.wire.BiomeNoiseRules { temperature: 0.1, humidity: 0.2, altitude: 0.3, weirdness: 0.4, weight: 0.5 }),
+        legacy: .Some(condition()),
+        replacements: .Some([bedrock.wire.BiomeReplacement { biome: 1, dimension: 0, targets: [2, 3], amount: 0.5, noise_scale: 2.0, index: 4 }]),
+        village: .Some(3), surface: .Some(surface()), subsurface: .Some(surface()),
+    }
+    bedrock.wire.packet.BiomeDefinitionList {
+        biomes: [bedrock.wire.Biome { name: 0 }, bedrock.wire.Biome { name: 1, id: 30000, water_color: -5, rain: false, tags: .Some([2]), generation: .Some(generation) }],
+        strings: ["plains", "x:y", "tag"],
+    }
+}
+
+fn join(client: bool) -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    if client {
+        add(mut o, bedrock.wire.packet.RequestNetworkSettings {})
+        add(mut o, bedrock.wire.packet.Login { request: [1, 2, 3] })
+        add(mut o, bedrock.wire.packet.ClientToServerHandshake {})
+        for r in [bedrock.wire.PackResponse.Refused, .Send(["a_1", "b_2"]), .AllDownloaded, .Completed] {
+            add(mut o, bedrock.wire.packet.ResourcePackClientResponse { response: r.clone() })
+        }
+        add(mut o, bedrock.wire.packet.ResourcePackChunkRequest { uuid: "u_1", index: 4 })
+        add(mut o, bedrock.wire.packet.RequestChunkRadius { radius: 12, max_radius: 28 })
+        add(mut o, bedrock.wire.packet.ServerBoundLoadingScreen { state: .End, id: .Some(3) })
+        add(mut o, bedrock.wire.packet.SetLocalPlayerAsInitialized { runtime_id: 300 })
+        add(mut o, bedrock.wire.packet.ClientCacheStatus { enabled: true })
+        add(mut o, bedrock.wire.packet.ClientCacheBlobStatus { missing: [1], have: [2, 0xffffffffffffffff] })
+        add(mut o, bedrock.wire.packet.SubChunkRequest { dimension: 2, offsets: [bedrock.wire.Offset { x: 0, y: -4, z: 1 }], x: 5, y: -4, z: -9 })
+        add(mut o, bedrock.wire.packet.PlayerAuthInput {
+            pitch: 10.0, yaw: -20.0, pos: AT, move_vector: bedrock.wire.Vec2 { x: 0.5, y: 1.0 }, head_yaw: -20.0,
+            inputs: [.Up, .Sprinting, .PerformItemInteraction, .SwapOffhand], mode: .Touch, play_mode: .Screen, interaction: .Classic,
+            interact_pitch: 1.0, interact_yaw: 2.0, tick: 100000, delta: AT,
+            use: .Some(bedrock.wire.ItemInteraction { legacy_request_id: -4, legacy_slots: .Some([bedrock.wire.LegacySlots { container: 28, slots: [1, 2] }]), actions: moves(), use: use_item() }),
+            request: .Some(request()), block_actions: .Some([bedrock.wire.BlockAction { action: .StartBreak, pos: BLOCK, face: 1 }, bedrock.wire.BlockAction { action: .AbortBreak, pos: BLOCK, face: 0 }]),
+            vehicle_rotation: .Some(bedrock.wire.Vec2 { x: 3.0 }), vehicle_id: .Some(-77), analog_move: bedrock.wire.Vec2 { y: 1.0 }, camera: AT, raw_move: bedrock.wire.Vec2 { x: 1.0 },
+        })
+        add(mut o, bedrock.wire.packet.PlayerAuthInput {
+            pitch: 0.0, yaw: 0.0, pos: AT, move_vector: bedrock.wire.Vec2 {}, head_yaw: 0.0, inputs: [], mode: .Mouse, play_mode: .Normal,
+            interaction: .Touch, interact_pitch: 0.0, interact_yaw: 0.0, tick: 0, delta: AT, camera: AT,
+        })
+        add(mut o, bedrock.wire.packet.PlayerAction { runtime_id: 4, action: .SwapOffhand, pos: BLOCK, result_pos: BLOCK, face: -1 })
+        add(mut o, bedrock.wire.packet.Interact { action: .OpenInventory, runtime_id: 4, pos: .Some(AT) })
+        add(mut o, bedrock.wire.packet.Interact { action: .LeaveVehicle, runtime_id: 4 })
+        for t in [
+            bedrock.wire.Transaction.Normal { actions: moves() }, .Mismatch {}, .UseItem { actions: moves(), use: use_item() },
+            .UseOnActor { runtime_id: 9, action: .Attack, hotbar_slot: 2, hand: .Off, held: sword(), from: AT, clicked: AT },
+            .Release { action: .Consume, hotbar_slot: 1, held: stone(), head: AT, hand: .Off },
+        ] { add(mut o, bedrock.wire.packet.InventoryTransaction { transaction: t.clone() }) }
+        add(mut o, bedrock.wire.packet.InventoryTransaction { legacy_request_id: -6, legacy_slots: .Some([bedrock.wire.LegacySlots { container: 1, slots: [3] }]), transaction: .Mismatch {} })
+        add(mut o, bedrock.wire.packet.ItemStackRequest { requests: [request()] })
+        add(mut o, bedrock.wire.packet.CommandRequest { command: "/say hi", origin: bedrock.wire.CommandOrigin { kind: .Script, uuid: ID, request_id: "r", player_id: -8 }, internal: true })
+        add(mut o, bedrock.wire.packet.PacketViolationWarning { kind: 0, severity: .Terminating, packet: 11, context: "ctx" })
+        return o
+    }
+    add(mut o, bedrock.wire.packet.NetworkSettings { threshold: 1, algorithm: .None, throttle: true, throttle_threshold: 2, throttle_scalar: 0.5, recovery: .Balanced })
+    add(mut o, bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+    add(mut o, bedrock.wire.packet.ServerToClientHandshake { jwt: [65, 66] })
+    add(mut o, bedrock.wire.packet.Disconnect { reason: .Kicked, message: .Message { message: "bye", filtered: "b" } })
+    add(mut o, bedrock.wire.packet.Disconnect { reason: .BrokenData, message: .Hidden })
+    add(mut o, bedrock.wire.packet.ResourcePacksInfo {
+        required: true, has_addons: true, has_scripts: true, disable_vibrant_visuals: true, world_template: ID, world_template_version: "1",
+        packs: [bedrock.wire.PackInfo { uuid: ID, version: "1.0.0", size: 5000000000, content_key: "k", sub_pack: "s", content_identity: "c", has_scripts: true, is_addon: true, ray_tracing: true, url: "https://x" }],
+    })
+    add(mut o, bedrock.wire.packet.ResourcePackStack { required: true, packs: [bedrock.wire.StackPack { uuid: "u", version: "1", sub_pack: "s" }], experiments: [bedrock.wire.Experiment { name: "e", enabled: false }], experiments_toggled: true, editor_packs: 3 })
+    add(mut o, bedrock.wire.packet.ResourcePackDataInfo { uuid: "u_1", chunk_size: 1048576, chunk_count: 2, size: 1500000, hash: [1, 2], premium: true, kind: .Skins })
+    add(mut o, bedrock.wire.packet.ResourcePackChunkData { uuid: "u_1", index: 1, offset: 1048576, data: [5, 6] })
+    add(mut o, start_game())
+    add(mut o, bedrock.wire.packet.StartGame { unique_id: 1, runtime_id: 1, pos: AT })
+    add(mut o, bedrock.wire.packet.ItemRegistry { items: [
+        bedrock.wire.ItemEntry { name: "minecraft:shield", id: 387, version: .Legacy }, bedrock.wire.ItemEntry { name: "x:y", id: -5, component_based: true, version: .DataDriven, components: nbt() },
+    ] })
+    add(mut o, biomes())
+    add(mut o, bedrock.wire.packet.CreativeContent {
+        groups: [bedrock.wire.CreativeGroup { category: .Nature, name: "g", icon: stone() }, bedrock.wire.CreativeGroup { category: .Items }],
+        items: [bedrock.wire.CreativeItem { id: 1, item: stone(), group: 1 }, bedrock.wire.CreativeItem { id: 2, item: sword() }],
+    })
+    add(mut o, bedrock.wire.packet.AvailableActorIdentifiers { nbt: nbt() })
+    add(mut o, bedrock.wire.packet.ChunkRadiusUpdated { radius: 8 })
+    add(mut o, bedrock.wire.packet.NetworkChunkPublisherUpdate { pos: BLOCK, radius: 128, saved: [mc.ChunkPos { x: -1, z: 2 }] })
+    add(mut o, bedrock.wire.packet.LevelChunk { chunk: mc.ChunkPos { x: 100, z: -100 }, dimension: 1, sub_chunks: 24, limit: .Some(20), cached: true, blobs: [7, 8], data: [1, 2, 3], biome_update: true })
+    let heights: [i8; 256] = [0; 256]
+    for i in 0..256u64 { heights[i] = (i % 17).to_i8() }
+    add(mut o, bedrock.wire.packet.SubChunk { cached: true, dimension: 2, x: 1, y: -2, z: 3, entries: [
+        bedrock.wire.SubChunkEntry { offset: bedrock.wire.Offset { x: -1, y: 2, z: 3 }, data: .Some([1, 2]), height_map_kind: .Data, height_map: .Some(heights), render_height_map_kind: .Data, render_height_map: .Some(heights), blob: .Some(3) },
+        bedrock.wire.SubChunkEntry { offset: bedrock.wire.Offset { x: 0, y: 0, z: 0 }, result: .AllAir, height_map_kind: .TooLow, render_height_map_kind: .Copied },
+    ] })
+    add(mut o, bedrock.wire.packet.ClientCacheMissResponse { blobs: [bedrock.wire.Blob { hash: 1, data: [2] }] })
+    add(mut o, bedrock.wire.packet.UpdateBlock { pos: BLOCK, block: 0xfffffff0, layer: 1 })
+    add(mut o, bedrock.wire.packet.UpdateBlockSynced { pos: BLOCK, block: 5, layer: 1, actor_id: 6, transition: 2 })
+    let change = bedrock.wire.BlockChange { pos: BLOCK, block: 4, flags: 2, actor_id: 8, transition: 1 }
+    add(mut o, bedrock.wire.packet.UpdateSubChunkBlocks { pos: BLOCK, blocks: [change.clone()], extra: [change, bedrock.wire.BlockChange { pos: BLOCK, block: 1 }] })
+    add(mut o, bedrock.wire.packet.BlockActorData { pos: BLOCK, nbt: nbt() })
+    add(mut o, bedrock.wire.packet.BlockEvent { pos: BLOCK, event: 1, data: 1 })
+    add(mut o, bedrock.wire.packet.AddPlayer {
+        uuid: ID, name: "alex", runtime_id: 5, platform_chat_id: "p", pos: AT, velocity: AT, pitch: 1.0, yaw: 2.0, head_yaw: 3.0, held: sword(), game_mode: .Spectator,
+        metadata: metadata(), properties: properties(), abilities: abilities(), links: [link()], seat: .Some(seat()), device_id: "d", platform: 7,
+    })
+    add(mut o, bedrock.wire.packet.AddActor {
+        unique_id: -5, runtime_id: 5, kind: "minecraft:pig", pos: AT, velocity: AT, pitch: 1.0, yaw: 2.0, head_yaw: 3.0, body_yaw: 4.0,
+        attributes: [bedrock.wire.SpawnAttribute { name: "minecraft:health", value: 5.0, max: 10.0 }], metadata: metadata(), properties: properties(), links: [link()], seat: .Some(seat()),
+    })
+    add(mut o, bedrock.wire.packet.AddItemActor { unique_id: 6, runtime_id: 6, item: sword(), pos: AT, metadata: metadata(), from_fishing: true })
+    add(mut o, bedrock.wire.packet.RemoveActor { unique_id: std.i64.MIN })
+    add(mut o, bedrock.wire.packet.TakeItemActor { item_runtime_id: 6, taker_runtime_id: 5 })
+    add(mut o, bedrock.wire.packet.PlayerList { entries: [
+        .Add { uuid: ID, unique_id: 4, name: "a", xuid: "x", playfab_id: "f", platform_chat_id: "c", platform: 7, skin: skin(), teacher: true, host: true, sub_client: true, color: 0xff010203 },
+        .Remove { uuid: ID },
+    ] })
+    add(mut o, bedrock.wire.packet.PlayerSkin { uuid: ID, skin: skin(), new_name: "n", old_name: "o" })
+    add(mut o, bedrock.wire.packet.SetActorData { runtime_id: 5, metadata: metadata(), properties: properties(), tick: 9 })
+    add(mut o, bedrock.wire.packet.SetActorMotion { runtime_id: 5, velocity: AT, tick: 9 })
+    add(mut o, bedrock.wire.packet.SetActorLink { link: link() })
+    add(mut o, bedrock.wire.packet.UpdateAttributes { runtime_id: 5, tick: 9, attributes: [bedrock.wire.Attribute {
+        min: 1.0, max: 20.0, value: 15.0, default_min: 2.0, default_max: 21.0, default: 19.0, name: "minecraft:health",
+        modifiers: [bedrock.wire.Modifier { id: "i", name: "n", amount: 0.5, operation: .Cap, operand: .Current, serializable: true }],
+    }] })
+    add(mut o, bedrock.wire.packet.UpdateAbilities { abilities: abilities() })
+    add(mut o, bedrock.wire.packet.UpdateAdventureSettings { no_mvp: true, auto_jump: false })
+    add(mut o, bedrock.wire.packet.ActorEvent { runtime_id: 5, event: .HurtWithoutReceivingDamage, data: -3, fire_at: .Some(AT) })
+    add(mut o, bedrock.wire.packet.Animate { action: .CriticalHit, runtime_id: 5, data: 1.0, source: .Some(.ThrowItem), hand: .Off })
+    add(mut o, bedrock.wire.packet.Animate { runtime_id: 5 })
+    add(mut o, bedrock.wire.packet.MobEquipment { runtime_id: 5, item: sword(), slot: 1, hotbar_slot: 2, window: 119 })
+    add(mut o, bedrock.wire.packet.MobArmorEquipment { runtime_id: 5, helmet: sword(), boots: stone() })
+    add(mut o, bedrock.wire.packet.MovePlayer { runtime_id: 5, pos: AT, pitch: 1.0, yaw: 2.0, head_yaw: 3.0, mode: .Teleport, on_ground: false, vehicle: 3, teleport: .Some(bedrock.wire.Teleport { cause: .Command, source_actor_type: 4 }), tick: 8 })
+    add(mut o, bedrock.wire.packet.MoveActorAbsolute { runtime_id: 5, flags: 3, pos: AT, pitch: 45.0, yaw: -90.0, head_yaw: 180.0 })
+    add(mut o, bedrock.wire.packet.MoveActorDelta { runtime_id: 5, x: .Some(1.0), z: .Some(-2.0), yaw: .Some(90.0), force: true, ticks: 3 })
+    add(mut o, bedrock.wire.packet.CorrectPlayerMovePrediction { vehicle: .Vehicle, pos: AT, delta: AT, rotation: bedrock.wire.Vec2 { x: 1.0 }, angular_velocity: .Some(0.5), on_ground: true, tick: 7 })
+    add(mut o, bedrock.wire.packet.InventoryContent { window: 124, items: [sword(), bedrock.wire.Item {}, stone()], container: bedrock.wire.ContainerName { slot: .VirtualContainer, dynamic_id: .Some(2) }, storage: stone() })
+    add(mut o, bedrock.wire.packet.InventorySlot { window: 0, slot: 35, container: .Some(bedrock.wire.ContainerName { slot: .Hotbar }), storage: .Some(stone()), item: sword() })
+    add(mut o, bedrock.wire.packet.PlayerHotbar { slot: 3, select: false })
+    for body in [
+        bedrock.wire.TextBody.Message { message: "raw" }, .Message { kind: .ObjectAnnouncement, message: "{}" },
+        .Authored { source: "alex", message: "hi" }, .Authored { kind: .Announcement, source: "a", message: "b" },
+        .WithParameters { message: "%k", parameters: ["a", "b"] }, .WithParameters { kind: .JukeboxPopup, message: "%k", queue: true },
+    ] { add(mut o, bedrock.wire.packet.Text { needs_translation: true, body: body.clone(), xuid: "x", platform_chat_id: "p", filtered: .Some("f") }) }
+    add(mut o, bedrock.wire.packet.SetTime { time: -5 })
+    add(mut o, bedrock.wire.packet.GameRulesChanged { rules: [bedrock.wire.GameRule { name: "pvp", value: .Bool(false) }] })
+    add(mut o, bedrock.wire.packet.Respawn { pos: AT, state: .Ready, runtime_id: 5 })
+    add(mut o, bedrock.wire.packet.SetPlayerGameType { mode: .Default })
+    add(mut o, bedrock.wire.packet.SetCommandsEnabled {})
+    add(mut o, bedrock.wire.packet.SetSpawnPosition { pos: BLOCK, dimension: 1, spawn_pos: BLOCK })
+    add(mut o, bedrock.wire.packet.NetworkStackLatency { timestamp: 123456789012, needs_response: true })
+    o
+}

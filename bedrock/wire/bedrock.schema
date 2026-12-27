@@ -1,2 +1,471 @@
+# Every packet of Bedrock 1.26.70 (protocol 2259), checked against gophertunnel. Packets go both ways, so there is
+# one list. The format is described in gen/schema.blood.
+#
+# runtime_id   an actor's id for this session, the one most packets use
+# unique_id    its id across sessions; what adds, removes and links actors
+# color        0xaarrggbb
+# block        a block state's number in the palette
+# dimension    0 overworld, 1 nether, 2 end, or one that dimension_data added
 namespace bedrock.wire le
-prim mc varint=i32 string=str
+prim mc varint=i32 zigzag32=i32 zigzag64=i64 string=str bool=bool bytes=Vec<u8> rest=Vec<u8>
+prim bedrock.wire varuint=u32 varulong=u64 be32=i32 uuid=std.Uuid nbt=mc.Nbt vec3=mc.Vec3 sound_pos=mc.Vec3 pos=mc.BlockPos \
+    chunk=mc.ChunkPos angle=f32 item=bedrock.wire.Item plain_item=bedrock.wire.Item item_extra=bedrock.wire.ItemExtra \
+    actor_flags=Vec<bedrock.wire.ActorFlag> heights=[i8;256] image=bedrock.wire.Image trust=Option<bool>
+
+type Vec2 x:f32=0.0 y:f32=0.0
+
+# Joining.
+
+enum PlayStatus be32 login_success outdated_client outdated_server player_spawn invalid_tenant vanilla_edu edu_vanilla server_full \
+    editor_vanilla vanilla_editor
+enum DisconnectReason zigzag32 unknown cant_connect_no_internet no_permissions unrecoverable_error third_party_blocked \
+    third_party_no_internet third_party_bad_ip third_party_no_server_or_server_locked version_mismatch skin_issue \
+    invite_session_not_found edu_level_settings_missing local_server_not_found legacy_disconnect user_leave_game_attempted \
+    platform_locked_skins_error realms_world_unassigned realms_server_cant_connect realms_server_hidden realms_server_disabled_beta \
+    realms_server_disabled cross_platform_disabled cant_connect session_not_found server_full=25 invalid_platform_skin \
+    edition_version_mismatch edition_mismatch level_newer_than_exe_version no_fail_occurred banned_skin timeout server_not_found \
+    outdated_server outdated_client multiplayer_disabled=37 no_wifi no_reason=40 disconnected invalid_player \
+    logged_in_other_location server_id_conflict not_allowed not_authenticated invalid_tenant unknown_packet unexpected_packet \
+    invalid_command_request_packet host_suspended login_packet_no_request login_packet_no_cert missing_client kicked \
+    kicked_for_exploit kicked_for_idle resource_pack_problem incompatible_pack out_of_storage invalid_level block_mismatch=63 \
+    invalid_heights invalid_widths shutdown=68 loading_state_timeout=70 resource_pack_loading_failed \
+    searching_for_session_loading_screen_failed nether_net_protocol_version subsystem_status_error empty_auth_from_discovery \
+    empty_url_from_discovery expired_auth_from_discovery unknown_signal_service_sign_in_failure xbl_join_lobby_failure \
+    unspecified_client_instance_disconnection nether_net_session_not_found nether_net_create_peer_connection nether_net_ice \
+    nether_net_connect_request nether_net_connect_response nether_net_negotiation_timeout nether_net_inactivity_timeout \
+    stale_connection_being_replaced bad_packet=90 nether_net_failed_to_create_offer nether_net_failed_to_create_answer \
+    nether_net_failed_to_set_local_description nether_net_failed_to_set_remote_description \
+    nether_net_negotiation_timeout_waiting_for_response nether_net_negotiation_timeout_waiting_for_accept \
+    nether_net_incoming_connection_ignored nether_net_signaling_parsing_failure nether_net_signaling_unknown_error \
+    nether_net_signaling_unicast_delivery_failed nether_net_signaling_broadcast_delivery_failed \
+    nether_net_signaling_generic_delivery_failed editor_mismatch_editor_world editor_mismatch_vanilla_world \
+    world_transfer_not_primary_client request_server_shutdown client_game_setup_cancelled client_game_setup_failed \
+    nether_net_signaling_signin_failed=110 session_access_denied service_signin_issue nether_net_no_signaling_channel \
+    nether_net_not_logged_in nether_net_client_signaling_error sub_client_login_disabled \
+    deep_link_trying_to_open_demo_world_while_signed_in async_join_task_denied realms_timeline_required guest_without_host \
+    failed_to_join_experience nether_net_data_channel_closed discovery_environment_mismatch host_without_keys host_signed_out \
+    script_watchdog_exception script_memory_limit_exceeded storage_low_during_gameplay storage_full_during_gameplay \
+    level_storage_corruption edition_mismatch_vanilla_to_edu edition_mismatch_edu_to_vanilla editor_mismatch_editor_to_vanilla \
+    editor_mismatch_vanilla_to_editor deny_listed nonce_missing nonce_not_found nonce_expired nonce_not_valid host_disconnected \
+    editor_join_intent_policy_failure nether_net_identity_not_allowed invalid_name expired_token host_accepts_no_type_of_auth \
+    not_authenticated_fast_fail editor_not_allowed missing_structure_data unsupported_transport sub_client_login_not_bound \
+    session_runtime_error session_invalid_response session_network_error session_service_error session_service_unavailable \
+    session_throttled session_request_rejected session_unknown_error broken_data
+union DisconnectMessage varuint
+  message message:string filtered:string=""
+  hidden
+enum Algorithm u16 deflate snappy none=65535
+enum RecoveryProfile u8 default fast balanced
+type PackInfo uuid:uuid version:string size:u64 content_key:string="" sub_pack:string="" content_identity:string="" \
+    has_scripts:bool=false is_addon:bool=false ray_tracing:bool=false url:string=""
+type StackPack uuid:string version:string sub_pack:string=""
+type Experiment name:string enabled:bool=true
+union PackResponse varuint
+  refused _name:string="cancel"
+  send _name:string="downloading" :[]string
+  all_downloaded _name:string="downloadingfinished"
+  completed _name:string="resourcepackstackfinished"
+enum PackType u8 addon=1 cached copy_protected behavior persona_piece resources skins world_template
+
+enum GameMode zigzag32 undefined=-1 survival creative adventure default=5 spectator
+enum Difficulty varuint peaceful easy normal hard
+enum Permission u8 visitor member operator custom
+enum Generator zigzag32 legacy overworld flat nether end void
+enum Broadcast zigzag32 nobody invited friends friends_of_friends public
+union GameRuleValue varuint
+  none
+  bool :bool
+  int :u32
+  float :f32
+type GameRule name:string player_can_change:bool=false value:GameRuleValue
+type Link name:string="" url:string=""
+type BlockEntry name:string properties:nbt
+type GatheringInfo experience:uuid experience_name:string world:?uuid=.None world_name:?string=.None creator_id:string="" \
+    target:?uuid=.None scenario_id:?string=.None server_id:?string=.None
+type StoreInfo id:string name:string
+type PresenceInfo rich_presence_id:?string=.None
+type JoinInfo gathering:?GatheringInfo=.None store:?StoreInfo=.None presence:?PresenceInfo=.None managed_chat:?bool=.None
+
+enum ItemVersion zigzag32 legacy data_driven none
+type ItemEntry name:string id:i16 component_based:bool=false version:ItemVersion=.None components:nbt=mc.Nbt.Compound([])
+enum CreativeCategory u8 all construction nature equipment items command_only undefined
+type CreativeGroup category:CreativeCategory name:string="" icon:plain_item=bedrock.wire.Item{}
+type CreativeItem id:varuint item:plain_item group:varuint=0
+
+type BiomeWeight biome:i16 weight:u32
+type BiomeCondition weighted:[]BiomeWeight condition:i16 min_passing_neighbors:u32
+type BiomeTemperature temperature:zigzag32 weight:u32
+type BiomeOverworldRules hills:[]BiomeWeight=[] mutate:[]BiomeWeight=[] river:[]BiomeWeight=[] shore:[]BiomeWeight=[] \
+    pre_hills_edge:[]BiomeCondition=[] post_shore_edge:[]BiomeCondition=[] climate:[]BiomeTemperature=[]
+type BiomeNoiseRules temperature:f32 humidity:f32 altitude:f32 weirdness:f32 weight:f32
+type BiomeClimate temperature:f32 downfall:f32 snow_min:f32 snow_max:f32
+type BiomeCoordinate min_type:zigzag32 min:i16 max_type:zigzag32 max:i16 grid_offset:u32 grid_step:u32 distribution:zigzag32
+type BiomeScatter coordinates:[]BiomeCoordinate evaluation_order:zigzag32 chance_type:zigzag32 chance:i16 chance_numerator:i32 \
+    chance_denominator:i32 iterations_type:zigzag32 iterations:i16
+type BiomeFeature scatter:BiomeScatter feature:i16 identifier:i16 pass:i16 can_use_internal:bool
+type BiomeMountain steep_block:i32 north:bool south:bool west:bool east:bool top_slide:bool
+type BiomeMaterials top:i32 mid:i32 sea_floor:i32 foundation:i32 sea:i32 sea_floor_depth:i32
+type BiomeElement noise_scale:f32 noise_min:f32 noise_max:f32 height_min_type:zigzag32 height_min:i16 height_max_type:zigzag32 \
+    height_max:i16 materials:BiomeMaterials
+type BiomeMesa clay:u32 hard_clay:u32 bryce_pillars:bool has_forest:bool
+type BiomeCapped floor:[]i32=[] ceiling:[]i32=[] sea:?u32=.None foundation:?u32=.None beach:?u32=.None
+type NoiseBlock noise:string threshold:f32 min:f32 max:f32 block:u32
+type BiomeGradient non_replaceable:[]u32 gradient:[]NoiseBlock noise:string first_octave:i32 amplitudes:[]f32
+type BiomeSurface materials:?BiomeMaterials=.None overworld:bool=false swamp:bool=false frozen_ocean:bool=false end:bool=false \
+    mesa:?BiomeMesa=.None capped:?BiomeCapped=.None gradient:?BiomeGradient=.None
+type BiomeReplacement biome:i16 dimension:i16 targets:[]i16 amount:f32 noise_scale:f32 index:u32
+type BiomeGeneration climate:?BiomeClimate=.None features:?[]BiomeFeature=.None mountain:?BiomeMountain=.None \
+    adjustments:?[]BiomeElement=.None overworld:?BiomeOverworldRules=.None noise:?BiomeNoiseRules=.None \
+    legacy:?[]BiomeCondition=.None replacements:?[]BiomeReplacement=.None village:?u8=.None surface:?BiomeSurface=.None \
+    subsurface:?BiomeSurface=.None
+# `name` and `tags` are places in the packet's list of strings. An id of -1 is a vanilla biome.
+type Biome name:i16 id:i16=-1 temperature:f32=0.8 downfall:f32=0.4 foliage_snow:f32=0.0 depth:f32=0.0 scale:f32=0.0 \
+    water_color:i32=0 rain:bool=true tags:?[]u16=.None generation:?BiomeGeneration=.None
+
+# Chunks.
+
+type Offset x:i8 y:i8 z:i8
+enum SubChunkResult u8 undefined success chunk_not_found invalid_dimension player_not_found out_of_bounds all_air
+enum HeightMapKind u8 none data too_high too_low copied
+type SubChunkEntry offset:Offset result:SubChunkResult=.Success data:?bytes=.None height_map_kind:HeightMapKind=.None \
+    height_map:?heights=.None render_height_map_kind:HeightMapKind=.None render_height_map:?heights=.None blob:?u64=.None
+type Blob hash:u64 data:bytes
+type BlockChange pos:pos block:varuint flags:varuint=3 actor_id:varulong=0 transition:varuint=0
+
+# Actors.
+
+# What an actor's looks and state are kept under. `flags` and `flags_two` come from bedrock.wire.flags.
+enum MetaKey varuint flags structural_integrity variant color_index name owner target air_supply effect_color effect_ambience \
+    jump_duration hurt hurt_direction row_time_left row_time_right value display_block_state display_offset custom_display swell \
+    old_swell swell_direction charge_amount carry_block client_event using_item player_flags player_index bed_position power_x \
+    power_y power_z aux_power fish_x fish_z fish_angle aux_value leash_holder scale has_npc npc_data actions air_supply_max \
+    mark_variant container_type container_size container_strength_modifier block_target invulnerable_ticks target_a target_b \
+    target_c aerial_attack width height fuse_time seat_offset seat_lock_rotation seat_lock_rotation_degrees seat_rotation_offset \
+    seat_rotation_offset_degrees cloud_radius cloud_waiting cloud_particle peek_id attach_face attached attached_position \
+    trade_target career has_command_block command_name last_command_output track_command_output controlling_seat strength \
+    strength_max spell_casting_color lifetime_ticks pose_index tick_offset always_show_name_tag color_two_index name_author score \
+    balloon_anchor puffed_state bubble_time agent sitting_amount sitting_amount_previous eating_counter flags_two laying_amount \
+    laying_amount_previous cloud_duration cloud_spawn_time cloud_change_rate cloud_change_on_pickup cloud_pickup_count \
+    interact_text trade_tier max_trade_tier trade_experience skin_id spawning_frames command_block_tick_delay \
+    command_block_execute_on_first_tick ambient_sound_interval ambient_sound_interval_range ambient_sound_event \
+    fall_damage_multiplier name_raw_text can_ride_target low_tier_cured_discount high_tier_cured_discount nearby_cured_discount \
+    nearby_cured_discount_time hit_box is_buoyant freezing_effect_strength buoyancy_data goat_horn_count base_runtime_id \
+    movement_sound_distance_offset heartbeat_interval_ticks heartbeat_sound player_last_death_position player_last_death_dimension \
+    player_has_died collision_box visible_mob_effects filtered_name enter_bed_position seat_third_person_camera_radius \
+    seat_camera_relax_distance_smoothing aim_assist_preset aim_assist_category aim_assist_actor reserved nameplate_render_distance
+union MetaValue varuint
+  byte _again:u8=0 :u8
+  short _again:u8=1 :i16
+  int _again:u8=2 :zigzag32
+  float _again:u8=3 :f32
+  str _again:u8=4 :string
+  nbt _again:u8=5 :nbt
+  pos _again:u8=6 :pos
+  long _again:u8=7 :zigzag64
+  vec3 _again:u8=8 :vec3
+type Meta key:MetaKey value:MetaValue
+# The bits of `flags` and `flags_two`.
+enum ActorFlag u8 on_fire sneaking riding sprinting using_item invisible tempted in_love saddled powered ignited baby converting \
+    critical show_name always_show_name no_ai silent wall_climbing climb swim fly walk resting sitting angry interested charged \
+    tamed orphaned leashed sheared gliding elder moving breathing chested stackable show_bottom standing shaking idling casting \
+    charging keyboard_controlled power_jump dash lingering has_collision has_gravity fire_immune dancing enchanted return_trident \
+    container_private transforming damage_nearby_mobs swimming bribed pregnant laying_egg passenger_can_pick transition_sitting \
+    eating laying_down sneezing trusting rolling scared in_scaffolding over_scaffolding descend_through_block blocking \
+    transition_blocking blocked_using_shield blocked_using_damaged_shield sleeping wants_to_wake trade_interest door_breaker \
+    breaking_obstruction door_opener captain stunned roaring delayed_attack avoiding_mobs avoiding_block \
+    facing_target_to_range_attack hidden_when_invisible in_ui stalking emoting celebrating admiring celebrating_special \
+    out_of_control ram_attack playing_dead in_ascending_block over_descending_block croaking digest_mob jump_goal emerging \
+    sniffing digging sonic_boom has_dash_timeout push_towards_closest_space scenting rising feeling_happy searching crawling \
+    timer_flag1 timer_flag2 timer_flag3 body_rotation_blocked render_when_invisible body_rotation_axis_aligned collidable \
+    wasd_air_controlled server_auth_only_dismount body_rotation_follows_head can_use_vertical_movement rotation_locked_to_vehicle \
+    uses_legacy_friction uses_uniform_air_drag nameplate_depth_tested not_pickable_from_inside
+type IntProperty index:varuint value:zigzag32
+type FloatProperty index:varuint value:f32
+type Properties ints:[]IntProperty=[] floats:[]FloatProperty=[]
+enum LinkKind u8 remove rider passenger
+type ActorLink ridden_id:zigzag64 rider_id:zigzag64 kind:LinkKind=.Rider immediate:bool=false rider_initiated:bool=false \
+    angular_velocity:f32=0.0
+enum BlockSeatPose u8 standing riding laying
+type BlockSeat pos:pos offset:vec3 rotation:f32 rotation_limit:f32 pose:BlockSeatPose block_type:u64 pack:uuid
+type SpawnAttribute name:string min:f32=0.0 value:f32 max:f32
+enum ModifierOperation i32 add multiply_base multiply_total cap
+enum ModifierOperand i32 min max current
+type Modifier id:string name:string amount:f32 operation:ModifierOperation operand:ModifierOperand serializable:bool=false
+type Attribute min:f32=0.0 max:f32 value:f32 default_min:f32=0.0 default_max:f32 default:f32 name:string modifiers:[]Modifier=[]
+# Masks come from bedrock.wire.abilities.
+enum Ability zigzag32 build mine doors_and_switches open_containers attack_players attack_mobs operator_commands teleport \
+    invulnerable flying may_fly instant_build lightning fly_speed walk_speed muted world_builder no_clip privileged_builder \
+    vertical_fly_speed
+enum AbilityLayerKind u16 cache base spectator commands editor loading_screen
+enum CommandPermission u8 any game_directors admin host owner internal
+type AbilityLayer kind:AbilityLayerKind=.Base allowed:u32 on:u32 fly_speed:f32=0.05 vertical_fly_speed:f32=1.0 walk_speed:f32=0.1
+type Abilities unique_id:i64 permission:Permission=.Member commands:CommandPermission=.Any layers:[]AbilityLayer
+enum MoveMode u8 normal reset teleport rotation
+enum TeleportCause i32 unknown projectile chorus_fruit command behavior
+type Teleport cause:TeleportCause=.Unknown source_actor_type:i32=0
+enum SwingSource string none build mine interact attack use_item=useitem throw_item=throwitem drop_item=dropitem event
+enum AnimateAction u8 none swing wake_up=3 critical_hit magic_critical_hit
+enum Hand u8 main off
+enum ActorEventKind u8 none jump hurt death start_attacking stop_attacking taming_failed taming_succeeded shake_wetness use_item \
+    eat_grass fishhook_bubble fishhook_fish_position fishhook_hook_time fishhook_tease squid_fleeing zombie_converting \
+    play_ambient spawn_alive start_offer_flower stop_offer_flower love_hearts villager_angry villager_happy witch_hat_magic \
+    fireworks_explode in_love_hearts silverfish_merge guardian_attack_sound drink_potion throw_potion cart_with_prime_tnt \
+    prime_creeper air_supply add_player_levels guardian_mining_fatigue agent_swing_arm dragon_start_death ground_dust shake \
+    feed=57 baby_eat=60 instant_death notify_trade leash_destroyed caravan_updated talisman_activate update_structure_feature \
+    player_spawned_mob puke update_stack_size start_swimming balloon_pop treasure_hunt summon_agent finished_charging_item \
+    landed_on_ground grow_up vibration_detected drink_milk wetness_stop kinetic_damage_dealt hurt_without_receiving_damage
+
+# A skin as the login token has it, except that the names of `tints` lose their "persona_" and underscores here.
+enum ExpressionKind varuint linear blinking
+enum SkinAnimationKind varuint head=1 body_32 body_128
+type SkinAnimation image:image kind:SkinAnimationKind frames:f32 expression:ExpressionKind=.Linear
+enum ArmSize u8 slim wide
+enum PieceKind u32 unknown skeleton body skin bottom feet dress top high_pants hands outerwear facial_hair mouth eyes hair hood \
+    back face_accessory head legs left_leg right_leg arms left_arm right_arm capes classic_skin emote unsupported
+type SkinPiece id:string kind:PieceKind pack:uuid is_default:bool product:string
+type SkinTint piece:string colors:[4]u32
+type Skin id:string resource_patch:bytes image:image animations:[]SkinAnimation=[] cape:image=bedrock.wire.Image{} \
+    geometry:bytes=[] geometry_version:bytes=[] animation_data:bytes=[] cape_id:string="" full_id:string="" arm_size:ArmSize=.Wide \
+    color:u32=0 pieces:[]SkinPiece=[] tints:[]SkinTint=[] premium:bool=false persona:bool=false cape_on_classic:bool=false \
+    primary_user:bool=true override_appearance:bool=true trusted:trust=.None profile_hash:string=""
+union PlayerListEntry varuint
+  remove _action:u8=1 uuid:uuid
+  add _action:u8=0 uuid:uuid unique_id:zigzag64 name:string xuid:string="" playfab_id:string="" platform_chat_id:string="" \
+    platform:i32=-1 skin:Skin teacher:bool=false host:bool=false sub_client:bool=false color:u32=0xffffffff
+
+# Moving and digging.
+
+# Not sent as a mask but as a list of the inputs that are on.
+enum Input zigzag32 ascend descend north_jump jump_down sprint_down change_height jumping auto_jumping_in_water sneaking \
+    sneak_down up down left right up_left up_right want_up want_down want_down_slow want_up_slow sprinting ascend_block \
+    descend_block sneak_toggle_down persist_sneak start_sprinting stop_sprinting start_sneaking stop_sneaking start_swimming \
+    stop_swimming start_jumping start_gliding stop_gliding perform_item_interaction perform_block_actions \
+    perform_item_stack_request handled_teleport emoting missed_swing start_crawling stop_crawling start_flying stop_flying \
+    client_ack_server_data client_predicted_vehicle paddling_left paddling_right block_breaking_delay_enabled \
+    horizontal_collision vertical_collision down_left down_right start_using_item camera_relative_movement \
+    rotation_controlled_by_move_direction start_spin_attack stop_spin_attack hotbar_touch_only jump_released_raw jump_pressed_raw \
+    jump_current_raw sneak_released_raw sneak_pressed_raw sneak_current_raw swap_offhand
+enum InputMode varuint undefined mouse touch gamepad motion_controller gamepad_and_mouse
+enum PlayMode varuint normal teaser screen viewer reality placement living_room exit_level exit_level_living_room
+enum InteractionModel zigzag32 touch crosshair classic
+enum PlayerActionKind zigzag32 unknown=-1 start_break abort_break stop_break get_updated_block drop_item start_sleeping \
+    stop_sleeping respawn jump start_sprint stop_sprint start_sneak stop_sneak creative_destroy_block dimension_change_done \
+    start_glide stop_glide build_denied crack_break change_skin set_enchantment_seed start_swimming stop_swimming \
+    start_spin_attack stop_spin_attack interact_with_block predict_destroy_block continue_destroy_block start_item_use_on \
+    stop_item_use_on handled_teleport missed_swing start_crawling stop_crawling start_flying stop_flying received_server_data \
+    start_using_item swap_offhand
+type BlockAction action:PlayerActionKind pos:pos face:zigzag32
+
+# Items.
+
+enum ActionSource varuint container world=2 creative todo=99999
+type InventoryAction source:ActionSource window:?i8=.None flags:?varuint=.None slot:varuint before:item after:item
+type LegacySlots container:u8 slots:bytes
+enum UseItemAction zigzag32 click_block click_air break_block use_as_attack
+enum UseItemTrigger u8 unknown input simulation_tick
+type UseItem action:UseItemAction trigger:UseItemTrigger=.Input pos:pos face:u8 hotbar_slot:zigzag32 hand:Hand=.Main held:item \
+    from:vec3 clicked:vec3 block:varuint predicted:bool=true cooldown:bool=false
+enum UseOnActorAction zigzag32 interact attack
+enum ReleaseAction zigzag32 release consume
+union Transaction varuint
+  normal actions:[]InventoryAction
+  mismatch actions:[]InventoryAction=[]
+  use_item actions:[]InventoryAction=[] use:UseItem
+  use_on_actor actions:[]InventoryAction=[] runtime_id:varulong action:UseOnActorAction hotbar_slot:zigzag32 hand:Hand=.Main \
+    held:item from:vec3 clicked:vec3
+  release actions:[]InventoryAction=[] action:ReleaseAction hotbar_slot:zigzag32 held:item head:vec3 hand:Hand=.Main
+type ItemInteraction legacy_request_id:zigzag32=0 legacy_slots:?[]LegacySlots=.None actions:[]InventoryAction=[] use:UseItem
+
+enum ContainerSlot u8 anvil_input anvil_material anvil_result smithing_input smithing_material smithing_result armor level_entity \
+    beacon_payment brewing_input brewing_result brewing_fuel hotbar_and_inventory crafting_input crafting_output \
+    recipe_construction recipe_nature recipe_items recipe_search recipe_search_bar recipe_equipment recipe_book enchanting_input \
+    enchanting_material furnace_fuel furnace_ingredient furnace_result horse_equip hotbar inventory shulker_box \
+    trade_ingredient_one trade_ingredient_two trade_result offhand compound_creator_input compound_creator_output \
+    element_constructor_output material_reducer_input material_reducer_output lab_table_input loom_input loom_dye loom_material \
+    loom_result blast_furnace_ingredient smoker_ingredient trade_two_ingredient_one trade_two_ingredient_two trade_two_result \
+    grindstone_input grindstone_additional grindstone_result stonecutter_input stonecutter_result cartography_input \
+    cartography_additional cartography_result barrel cursor created_output smithing_template crafter dynamic recipe_food \
+    recipe_blocks recipe_furnace_items disc_press_block disc_press_dye disc_press_disc disc_press_result virtual_container
+type ContainerName slot:ContainerSlot dynamic_id:?u32=.None
+# `stack_id` is the one the server gave the item, or the negative id of the request that made it.
+type StackSlot container:ContainerName slot:u8 stack_id:i32
+union RequestIngredientKind varuint
+  empty _again:u8=0
+  name _again:u8=1 name:string meta:zigzag32=32767
+  molang _again:u8=2 expression:string version:i16
+  tag _again:u8=3 tag:string
+type RequestIngredient item:RequestIngredientKind count:u16=1
+union RequestItem varuint
+  none _again:u8=0 _count:i16=0 _block:varuint=0 _extra:varuint=0
+  item _again:u8=1 name:string meta:zigzag32=0 count:i16=1 block:varuint=0 extra:item_extra=bedrock.wire.ItemExtra{}
+union StackAction varuint
+  take _id:u8=0 count:u8 from:StackSlot to:StackSlot
+  place _id:u8=1 count:u8 from:StackSlot to:StackSlot
+  swap _id:u8=2 from:StackSlot to:StackSlot
+  drop _id:u8=3 count:u8 from:StackSlot randomly:bool=false
+  destroy _id:u8=4 count:u8 from:StackSlot
+  consume _id:u8=5 count:u8 from:StackSlot
+  create _id:u8=6 result_slot:u8
+  lab_table_combine _id:u8=9
+  beacon_payment _id:u8=10 primary:zigzag32 secondary:zigzag32
+  mine_block _id:u8=11 hotbar_slot:zigzag32 durability:zigzag32 stack_id:i32
+  craft_recipe _id:u8=12 recipe:varuint times:u8=1
+  craft_recipe_auto _id:u8=13 recipe:varuint times:u8=1 ingredients:[]RequestIngredient
+  craft_creative _id:u8=14 item:varuint times:u8=1
+  craft_optional _id:u8=15 recipe:varuint filter_string:i32
+  craft_grindstone _id:u8=16 recipe:i32 times:u8=1 cost:zigzag32
+  craft_loom _id:u8=17 pattern:string times:u8=1
+  craft_disc_press _id:u8=18 track:string times:u8=1
+  craft_not_implemented _id:u8=19
+  results_deprecated _id:u8=20 items:[]RequestItem times:u8=1
+enum FilterCause i32 unknown=-1 chat whisper sign anvil book command_block block_actor_data join_event leave_event slash_command_chat \
+    cartography kick_command title_command summon_command
+type StackRequest id:zigzag32 actions:[]StackAction filter_strings:[]string=[] filter_cause:FilterCause=.Chat
+
+# Chat.
+
+enum MessageKind u8 raw tip=5 system object_whisper=9 object object_announcement
+enum AuthoredKind u8 chat=1 whisper=7 announcement
+enum ParameterKind u8 translation=2 popup jukebox_popup
+union TextBody u8
+  message kind:MessageKind=.Raw message:string
+  authored kind:AuthoredKind=.Chat source:string message:string
+  with_parameters kind:ParameterKind=.Translation message:string parameters:[]string=[] queue:bool=false
+enum OriginKind string player command_block=commandblock minecart_command_block=minecartcommandblock dev_console=devconsole test \
+    automation_player=automationplayer client_automation=clientautomation dedicated_server=dedicatedserver entity virtual \
+    game_argument=gameargument entity_server=entityserver precompiled game_director_entity_server=gamedirectorentityserver \
+    script=scripting executor=executecontext
+type CommandOrigin kind:OriginKind=.Player uuid:uuid=std.Uuid.nil() request_id:string="" player_id:i64=0
+
+packets bedrock.wire.packet
+request_network_settings#193 protocol:be32=2259
+network_settings#143 threshold:u16=256 algorithm:Algorithm=.Deflate throttle:bool=false throttle_threshold:u8=0 throttle_scalar:f32=0.0 \
+    recovery:RecoveryProfile=.Default
+login#1 protocol:be32=2259 request:bytes
+play_status#2 status:PlayStatus
+server_to_client_handshake#3 jwt:bytes
+client_to_server_handshake#4
+disconnect#5 reason:DisconnectReason=.Disconnected message:DisconnectMessage
+resource_packs_info#6 required:bool=false has_addons:bool=false has_scripts:bool=false disable_vibrant_visuals:bool=false \
+    world_template:uuid=std.Uuid.nil() world_template_version:string="" packs:[]PackInfo=[]
+resource_pack_stack#7 required:bool=false packs:[]StackPack=[] game_version:string="*" experiments:[u32]Experiment=[] \
+    experiments_toggled:bool=false editor_packs:u8=0
+resource_pack_client_response#8 response:PackResponse
+resource_pack_data_info#82 uuid:string chunk_size:u32 chunk_count:u32 size:u64 hash:bytes premium:bool=false kind:PackType=.Resources
+resource_pack_chunk_data#83 uuid:string index:u32 offset:u64 data:bytes
+resource_pack_chunk_request#84 uuid:string index:i32
+start_game#11 unique_id:zigzag64 runtime_id:varulong game_mode:GameMode=.Survival pos:vec3 pitch:f32=0.0 yaw:f32=0.0 seed:i64=0 \
+    biome_type:i16=0 biome_name:string="plains" dimension:zigzag32=0 generator:Generator=.Overworld \
+    world_game_mode:GameMode=.Survival hardcore:bool=false difficulty:Difficulty3=.Normal world_spawn:pos=mc.BlockPos.new(0,0,0) \
+    achievements_disabled:bool=true editor_world:zigzag32=0 created_in_editor:bool=false exported_from_editor:bool=false \
+    editor_migration_version:i8=0 day_cycle_lock_time:zigzag32=0 education_offer:varuint=0 education_features:bool=false \
+    education_product:string="" rain:f32=0.0 lightning:f32=0.0 platform_locked_content:bool=false multiplayer:bool=true \
+    lan_broadcast:bool=true xbox_broadcast:Broadcast=.Public platform_broadcast:Broadcast=.Public commands_enabled:bool=true \
+    packs_required:bool=false game_rules:[]GameRule=[] experiments:[u32]Experiment=[] experiments_toggled:bool=false \
+    bonus_chest:bool=false start_with_map:bool=false permission:Permission=.Member chunk_tick_radius:i32=4 \
+    locked_behavior_pack:bool=false locked_resource_pack:bool=false from_locked_template:bool=false msa_gamertags_only:bool=false \
+    from_template:bool=false template_settings_locked:bool=false only_old_villagers:bool=false persona_disabled:bool=false \
+    custom_skins_disabled:bool=false emote_chat_muted:bool=false game_version:string="1.26.70" limited_width:i32=0 limited_depth:i32=0 \
+    new_nether:bool=true education_link:Link=bedrock.wire.Link{} force_experimental:?bool=.None chat_restriction:ChatRestriction=.None \
+    disable_player_interactions:bool=false editor_connection_policy:zigzag32=0 allow_anonymous_block_drops:bool=false \
+    level_id:string="" world_name:string="bloodyhell" template_content_identity:string="" trial:bool=false \
+    rewind_history:zigzag32=0 server_auth_block_breaking:bool=true time:i64=0 enchantment_seed:zigzag32=0 blocks:[]BlockEntry=[] \
+    correlation_id:string="" server_auth_inventory:bool=true server_version:string="bloodyhell" \
+    player_properties:nbt=mc.Nbt.Compound([]) block_checksum:u64=0 world_template:uuid=std.Uuid.nil() client_side_generation:bool=false \
+    block_ids_are_hashes:bool=false server_auth_sound:bool=false join_info:?JoinInfo=.None server_id:string="" scenario_id:string="" \
+    world_id:string="" owner_id:string=""
+item_registry#162 items:[]ItemEntry
+biome_definition_list#122 biomes:[]Biome strings:[]string
+creative_content#145 groups:[]CreativeGroup=[] items:[]CreativeItem=[]
+available_actor_identifiers#119 nbt:nbt
+request_chunk_radius#69 radius:zigzag32 max_radius:u8
+chunk_radius_updated#70 radius:zigzag32
+network_chunk_publisher_update#121 pos:pos radius:varuint saved:[u32]chunk=[]
+server_bound_loading_screen#312 state:LoadingState id:?u32=.None
+set_local_player_as_initialized#113 runtime_id:varulong
+client_cache_status#129 enabled:bool=false
+
+enum Difficulty3 zigzag32 peaceful easy normal hard
+enum ChatRestriction u8 none dropped disabled
+enum LoadingState zigzag32 unknown start end
+
+# `sub_chunks` counts the sub chunks in `data`, unless `limit` has the client ask for up to that many with sub_chunk_request.
+level_chunk#58 chunk:chunk dimension:zigzag32=0 sub_chunks:varuint=0 limit:?zigzag32=.None cached:bool=false blobs:[]u64=[] \
+    data:bytes biome_update:bool=false
+sub_chunk#174 cached:bool=false dimension:zigzag32=0 x:i32 y:i32 z:i32 entries:[]SubChunkEntry
+sub_chunk_request#175 dimension:zigzag32=0 offsets:[]Offset x:i32 y:i32 z:i32
+client_cache_blob_status#135 missing:[]u64 have:[]u64
+client_cache_miss_response#136 blobs:[]Blob
+update_block#21 pos:pos block:varuint flags:varuint=3 layer:varuint=0
+update_block_synced#110 pos:pos block:varuint flags:varuint=3 layer:varuint=0 actor_id:varulong transition:varulong
+update_sub_chunk_blocks#172 pos:pos blocks:[]BlockChange extra:[]BlockChange=[]
+block_actor_data#56 pos:pos nbt:nbt
+block_event#26 pos:pos event:zigzag32 data:zigzag32
+
+add_player#12 uuid:uuid name:string runtime_id:varulong platform_chat_id:string="" pos:vec3 velocity:vec3=mc.Vec3{} pitch:f32=0.0 \
+    yaw:f32=0.0 head_yaw:f32=0.0 held:item=bedrock.wire.Item{} game_mode:GameMode=.Survival metadata:[]Meta=[] \
+    properties:Properties=bedrock.wire.Properties{} abilities:Abilities links:[]ActorLink=[] seat:?BlockSeat=.None \
+    device_id:string="" platform:i32=-1
+add_actor#13 unique_id:zigzag64 runtime_id:varulong kind:string pos:vec3 velocity:vec3=mc.Vec3{} pitch:f32=0.0 yaw:f32=0.0 \
+    head_yaw:f32=0.0 body_yaw:f32=0.0 attributes:[]SpawnAttribute=[] metadata:[]Meta=[] \
+    properties:Properties=bedrock.wire.Properties{} links:[]ActorLink=[] seat:?BlockSeat=.None
+add_item_actor#15 unique_id:zigzag64 runtime_id:varulong item:item pos:vec3 velocity:vec3=mc.Vec3{} metadata:[]Meta=[] \
+    from_fishing:bool=false
+remove_actor#14 unique_id:zigzag64
+take_item_actor#17 item_runtime_id:varulong taker_runtime_id:varulong
+player_list#63 entries:[]PlayerListEntry
+player_skin#93 uuid:uuid skin:Skin new_name:string="" old_name:string=""
+set_actor_data#39 runtime_id:varulong metadata:[]Meta=[] properties:Properties=bedrock.wire.Properties{} tick:varulong=0
+set_actor_motion#40 runtime_id:varulong velocity:vec3 tick:varulong=0
+set_actor_link#41 link:ActorLink
+update_attributes#29 runtime_id:varulong attributes:[]Attribute tick:varulong=0
+update_abilities#187 abilities:Abilities
+update_adventure_settings#188 no_pvm:bool=false no_mvp:bool=false immutable_world:bool=false show_name_tags:bool=true auto_jump:bool=true
+actor_event#27 runtime_id:varulong event:ActorEventKind data:zigzag32=0 fire_at:?vec3=.None
+animate#44 action:AnimateAction=.Swing runtime_id:varulong data:f32=0.0 source:?SwingSource=.None hand:Hand=.Main
+mob_equipment#31 runtime_id:varulong item:item slot:u8 hotbar_slot:u8 window:u8=0
+mob_armor_equipment#32 runtime_id:varulong helmet:item=bedrock.wire.Item{} chestplate:item=bedrock.wire.Item{} \
+    leggings:item=bedrock.wire.Item{} boots:item=bedrock.wire.Item{} body:item=bedrock.wire.Item{}
+
+# `pos` of a player is at the eyes, 1.62 above the feet.
+move_player#19 runtime_id:varulong pos:vec3 pitch:f32=0.0 yaw:f32=0.0 head_yaw:f32=0.0 mode:MoveMode=.Normal on_ground:bool=true \
+    vehicle:varulong=0 teleport:?Teleport=.None tick:varulong=0
+# `flags`: 1 on ground, 2 teleport, 4 force the move, 8 force it to complete.
+move_actor_absolute#18 runtime_id:varulong flags:u8=1 pos:vec3 pitch:angle=0.0 yaw:angle=0.0 head_yaw:angle=0.0
+move_actor_delta#111 runtime_id:varulong x:?f32=.None y:?f32=.None z:?f32=.None pitch:?angle=.None yaw:?angle=.None \
+    head_yaw:?angle=.None on_ground:bool=true force:bool=false force_local:bool=false force_completion:bool=false ticks:varulong=0
+player_auth_input#144 pitch:f32 yaw:f32 pos:vec3 move_vector:Vec2 head_yaw:f32 inputs:[]Input mode:InputMode play_mode:PlayMode \
+    interaction:InteractionModel interact_pitch:f32 interact_yaw:f32 tick:varulong delta:vec3 use:?ItemInteraction=.None \
+    request:?StackRequest=.None block_actions:?[]BlockAction=.None vehicle_rotation:?Vec2=.None vehicle_id:?zigzag64=.None \
+    analog_move:Vec2=bedrock.wire.Vec2{} camera:vec3 raw_move:Vec2=bedrock.wire.Vec2{}
+correct_player_move_prediction#161 vehicle:PredictionKind=.Player pos:vec3 delta:vec3 rotation:Vec2=bedrock.wire.Vec2{} \
+    angular_velocity:?f32=.None on_ground:bool tick:varulong
+player_action#36 runtime_id:varulong action:PlayerActionKind pos:pos result_pos:pos=mc.BlockPos.new(0,0,0) face:zigzag32
+interact#33 action:InteractAction runtime_id:varulong pos:?vec3=.None
+
+enum PredictionKind u8 player vehicle
+enum InteractAction u8 invalid leave_vehicle=3 mouse_over npc_open open_inventory
+
+inventory_content#49 window:varuint items:[]item container:ContainerName=bedrock.wire.ContainerName{slot:.AnvilInput} \
+    storage:item=bedrock.wire.Item{}
+inventory_slot#50 window:varuint slot:varuint container:?ContainerName=.None storage:?item=.None item:item
+# `legacy_slots` goes with an even `legacy_request_id` below -1, and with no other.
+inventory_transaction#30 legacy_request_id:zigzag32=0 legacy_slots:?[]LegacySlots=.None transaction:Transaction
+item_stack_request#147 requests:[]StackRequest
+player_hotbar#48 slot:varuint window:u8=0 select:bool=true
+
+# The body's kinds are grouped by the fields they have.
+text#9 needs_translation:bool=false body:TextBody xuid:string="" platform_chat_id:string="" filtered:?string=.None
+command_request#77 command:string origin:CommandOrigin=bedrock.wire.CommandOrigin{} internal:bool=false version:string="latest"
+set_time#10 time:zigzag32
+game_rules_changed#72 rules:[]GameRule
+respawn#45 pos:vec3 state:RespawnState runtime_id:varulong
+set_player_game_type#62 mode:GameMode
+set_commands_enabled#59 enabled:bool=true
+set_spawn_position#43 kind:SpawnKind=.World pos:pos dimension:zigzag32=0 spawn_pos:pos
+packet_violation_warning#156 kind:zigzag32 severity:ViolationSeverity packet:zigzag32 context:string
+network_stack_latency#115 timestamp:i64 needs_response:bool=false
+
+enum RespawnState u8 searching ready client_ready
+enum SpawnKind zigzag32 player world
+enum ViolationSeverity zigzag32 warning final_warning terminating

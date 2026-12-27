@@ -1,0 +1,27 @@
+/// Prints samples of every packet as hex lines, or reads lines and packets back.
+namespace wiretest
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        match std.os.args()[0] {
+            "server" => print(join(false)),
+            "client" => print(join(true)),
+            _ => return 2,
+        }
+    }
+    0
+}
+
+priv fn print(packets: Vec<Vec<u8>>) needs { std.sys.Stdio } {
+    for p in packets {
+        let o = std.bytes.Bytes.new()
+        for b in p { o.push_hex(b.to_u64(), 2, .Lower) }
+        std.sys.Stdio.write_out("${o.into_str_lossy()}\n") catch { _ => return }
+    }
+}
+
+fn add<P: bedrock.wire.packet.Packet>(mut out: Vec<Vec<u8>>, p: P) {
+    let o = std.bytes.Bytes.new()
+    p.encode(mut o)
+    out.push(o.into_vec())
+}
