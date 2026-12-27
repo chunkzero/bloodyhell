@@ -11,7 +11,7 @@ pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
     if !to.is_sane() || (s.players.get_view(id) is .Some(p) && p.sent) { return }
     let .Some(e) = s.entities.get_view(id) else { return }
     let (world, from) = (e.world, e.pos)
-    if s.is_leaving(world, from.at, to.at) { return s.teleport(id, from) }
+    if s.is_leaving(world, from.at, to.at) { return s.put_back(id, from) }
     let _ = s.entities.modify(id) { e =>
         // What they ride decides where they are, a bed or death that they stay.
         let stays = e.vehicle.is_some() || e.bed.is_some() || e.life.dead

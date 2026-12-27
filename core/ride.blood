@@ -28,7 +28,7 @@ pub fn Server.dismount(mut s: Server, rider: EntityId) {
     let _ = s.entities.modify(rider) { e => e.vehicle = .None }
     let _ = s.entities.modify(vehicle) { e => e.passengers.retain { p => p != rider } }
     s.post(to, .Unride { vehicle, rider })
-    if s.players.contains(rider) { s.teleport(rider, pos) }
+    if s.players.contains(rider) { s.put_back(rider, pos) }
 }
 
 /// Who has to know that something gets on or off.

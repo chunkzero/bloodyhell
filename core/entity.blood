@@ -129,8 +129,15 @@ pub fn Server.edit_entity(mut s: Server, id: EntityId, f: (mut Entity) -> ()) ->
     found
 }
 
-/// Moves anything, players included, within its world.
+/// Moves anything, players included, within its world. Takes it off what it rides.
 pub fn Server.teleport(mut s: Server, id: EntityId, to: mc.Pos) {
+    s.dismount(id)
+    s.put_back(id, to)
+    if s.entities.get_view(id) is .Some(e) && !e.passengers.is_empty() { s.post([e.passengers[0]], .Correct { vehicle: id }) }
+}
+
+/// Tells a player that they are somewhere else than they think.
+fn Server.put_back(mut s: Server, id: EntityId, to: mc.Pos) {
     let _ = s.entities.modify(id) { e => e.pos = to }
     let _ = s.players.modify(id) { p => p.sent = true }
     s.post([id], .Teleport { at: to })
@@ -259,7 +266,7 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
         if e.epoch != epoch { continue }
         let (now, on_ground) = (e.pos, e.on_ground)
         if denied && now == pos {
-            s.teleport(id, seen)
+            s.put_back(id, seen)
             continue
         }
         if now == seen { continue }

@@ -166,3 +166,15 @@ test "what a grid gives is taken whole or not at all" {
     assert k.server.click(mut k.game, a, .Drop { at: out, count: 1 })
     assert k.game.events.any { e => e is .Drop { stack, .. } && stack == planks }
 }
+
+test "a teleport takes a rider off, and tells who steers what is teleported" {
+    let (k, a, _) = hall()
+    let one = pig(mut k, 2.0)
+    assert k.server.mount(a, one)
+    k.server.teleport(one, mc.Pos.new(8.5, 1.0, 8.5))
+    assert k.got(a).any { u => u is .Correct { vehicle } && vehicle == one }
+    k.server.teleport(a, mc.Pos.new(4.5, 1.0, 4.5))
+    k.turn(2)
+    let e = k.server.entities.get(a)?
+    assert e.vehicle.is_none() && e.pos.at.x == 4.5 && k.server.entities.get(one)?.passengers.is_empty()
+}

@@ -169,7 +169,7 @@ priv fn Server.watch_from(mut s: Server, id: EntityId, target: EntityId) {
     if t.world != e.world { return s.spectate(id, .None) }
     if e.pos == t.pos { return }
     let to = t.pos
-    if edition is .Bedrock { s.teleport(id, to) } else { let _ = s.entities.modify(id) { e => e.pos = to } }
+    if edition is .Bedrock { s.put_back(id, to) } else { let _ = s.entities.modify(id) { e => e.pos = to } }
 }
 
 /// The keys a player holds. Sneaking also gets them off what they ride and out of what they spectate.
