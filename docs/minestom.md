@@ -3,6 +3,7 @@
 Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c811ef8` (2026-12-17, Minecraft 26.4.1): 118,000 lines, 27,700 of them generated, 278 test classes.
 
 **Stage** says when a new server needs it: **1** to stand in a world with someone, **2** to make a real game, **3** for parity.
+**✅** marks what works here for both editions and is tested with the clients in `test/`. A row stays unmarked while any part of it is missing.
 **Bedrock** is my expectation from general knowledge, not tested: **same** (the idea carries over), **differs** (possible, done another way), **none** (the client has nothing like it).
 
 ## 1. Server and process
@@ -25,9 +26,9 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: NetherNet, WebRTC over UDP |
-| Connection states | Handshake, status, login, configuration, play | 1 | differs |
-| Packets | About 80 from the client and 157 from the server, each a typed record | 1 | differs: its own set |
-| Buffer and templates | Typed binary reader and writer; a packet is declared as a list of fields | 1 | same idea |
+| ✅ Connection states | Handshake, status, login, configuration, play | 1 | differs |
+| ✅ Packets | About 80 from the client and 157 from the server, each a typed record | 1 | differs: its own set |
+| ✅ Buffer and templates | Typed binary reader and writer; a packet is declared as a list of fields | 1 | same idea |
 | Packet sending | Grouped, cached, framed, bundled and per-viewer batched sending | 2 | differs |
 | Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same |
 | Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | differs: Xbox login |
@@ -44,7 +45,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Instance container | A world with its own chunks; as many as you like | 1 | same |
+| ✅ Instance container | A world with its own chunks; as many as you like | 1 | same |
 | Shared instance | Another world on the same chunks, with other players and entities | 2 | same |
 | Chunks and sections | Dynamic chunks, palettes, heightmaps, custom chunk types | 1 | differs on the wire |
 | Chunk sending | Adapts to each client's speed; view distance per player and instance | 1 | differs |
@@ -123,6 +124,8 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 ## 8. Events
 
+Here a game gets every event in one `match`, so the first three rows need no code of their own: a condition is a guard, and a feature is a function that the match calls.
+
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | Event nodes | A tree of listeners with priority, conditions and mapping to an object; attach and detach whole features | 1 | same |
@@ -161,7 +164,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | Registries | 37 that can change, with keys, holders and tags; fixed ones for blocks, items, entities, sounds, particles, potions, attributes and more | 1 | differs |
-| Generated constants | Names for every vanilla entry, from data files | 1 | needs its own data |
+| ✅ Generated constants | Names for every vanilla entry, from data files | 1 | needs its own data |
 | Tags | Typed custom data on items, blocks, entities, instances and inventories; structures, views, transient values | 1 | same |
 | Codecs | One description for JSON, NBT and network | 1 | same |
 | NBT, ids, colors, UUIDs | | 1 | same |
