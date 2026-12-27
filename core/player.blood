@@ -99,7 +99,12 @@ pub fn Server.say(mut s: Server, to: [EntityId], text: mc.Text) { s.post(to, .Sa
 
 /// The player is told why, and the front end then ends the connection.
 pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) {
-    let _ = s.players.modify(id) { p => p.refused = why.clone() }
+    let away = false
+    let _ = s.players.modify(id) { p =>
+        p.refused = why.clone()
+        away = p.suspended
+    }
+    if away { s.parted.insert(id, why.clone()) }
     s.post([id], .Kick { why: why.clone() })
 }
 

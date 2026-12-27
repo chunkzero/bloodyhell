@@ -1,0 +1,217 @@
+/// How the server finds out who is joining.
+namespace java
+
+pub enum LoginMode {
+    /// Everyone is who they say. For tests and closed networks.
+    Offline
+    /// Mojang vouches for every player, and the connection is encrypted. `sessions` is `MOJANG`. The game has
+    /// to run a `web.Web` with this front end's `take_asks` each turn, or nobody gets in.
+    Online { sessions: str }
+    /// Behind Velocity with `player-info-forwarding-mode = "modern"` and this forwarding secret.
+    Velocity { secret: str }
+    /// Behind BungeeCord with `ip_forward: true`. Only proxies that know one of BungeeGuard's tokens get in.
+    /// Without any tokens everyone who reaches the port can be anyone, so nobody but the proxy may reach it.
+    Bungee { tokens: Vec<str> }
+}
+
+pub const MOJANG: str = "https://sessionserver.mojang.com/session/minecraft/hasJoined"
+
+/// What the server waits for while a client logs in.
+@derive(Copy, Eq)
+enum Step { Hello, Key, Account, Encryption, Proxy, Game, Client }
+
+const VELOCITY: i32 = 0
+
+/// The client said its name. Asks whoever knows better, or lets it knock right away.
+fn Link.hello<G: bloodyhell.Game>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, name: str) -> bool {
+    if l.step != .Hello || !is_name(name) { return false }
+    l.profile = java.wire.Profile { id: offline_uuid(name), name: name.clone() }
+    match options.login {
+        .Offline => l.knock(options, mut s, mut g, false),
+        .Online { .. } => {
+            l.step = .Key
+            l.send_login(java.wire.login.server.Key { salt: l.salt(), public_key: public_key(l.secret) })
+        }
+        .Velocity { .. } => {
+            l.step = .Proxy
+            // The one byte asks for the first version of the answer, which has all we use.
+            l.send_login(java.wire.login.server.CustomQuery { id: VELOCITY, channel: "velocity:player_info", data: [1] })
+        }
+        .Bungee { tokens } => {
+            let .Some((address, profile)) = bungee(l.host, name, tokens) else {
+                l.refuse_login(mc.Text.of("Join through the proxy"))
+                return true
+            }
+            l.address = address
+            l.profile = profile
+            l.knock(options, mut s, mut g, true)
+        }
+    }
+    true
+}
+
+/// Not secret, only never the same.
+priv fn Link.salt(l: Link) -> i64 { std.bytes.load_u64_be(std.crypto.sha256(l.secret), 0).to_i64() }
+
+/// The client's part of the key exchange. Now the account service can say whether it was really them.
+fn Link.agree(mut l: Link, options: Options, key: [u8], signature: [u8]) -> bool {
+    let .Online { sessions } = options.login else { return false }
+    if l.step != .Key { return false }
+    let .Some(keys) = agree(l.secret, l.salt(), l.profile.name, key, signature) else { return false }
+    l.ask = .Some("$sessions?username=${l.profile.name}&serverId=${keys.session}")
+    l.keys = .Some(keys)
+    l.step = .Account
+    true
+}
+
+/// Requests a `web.Web` should run: ids and URLs.
+pub fn Front.take_asks(mut f: Front) -> Vec<(u64, str)> { std.mem.take(mut f.asks) }
+
+/// What came of one of `take_asks`.
+pub fn Front.answer(mut f: Front, id: u64, body: Option<[u8]>) {
+    for i in 0..f.links.len() {
+        if f.links[i].id == id && !f.links[i].closing && f.links[i].step is .Account { f.links[i].account(body) }
+    }
+}
+
+priv fn Link.account(mut l: Link, body: Option<[u8]>) {
+    let profile: Option<java.wire.Profile> = if body is .Some(b) { read_profile(b) } else { .None }
+    let .Some(p) = profile else { return l.refuse_login(mc.Text.of("Your account could not be checked. Try again, or restart the game")) }
+    let .Some(keys) = std.mem.take(mut l.keys) else { return }
+    l.profile = p
+    l.send_login(java.wire.login.server.ApplyOptions { options: java.wire.ConnectionOptions { encryption: true } })
+    l.sealed = l.output.len()
+    l.seals = .Some(keys.output)
+    l.next_opens = .Some(keys.input)
+    l.step = .Encryption
+}
+
+/// Shows the game who it is. `settle` goes on once it has decided.
+fn Link.knock<G: bloodyhell.Game>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, verified: bool) {
+    let textures: Option<bloodyhell.Textures> = .None
+    for p in l.profile.properties { if p.name == "textures" { textures = .Some(bloodyhell.Textures { value: p.value.clone(), signature: p.signature.clone() }) } }
+    let full = s.players.len() + s.logins.len() >= options.max_players.to_u64()
+    l.step = .Game
+    l.login = .Some(s.log_in(mut g, bloodyhell.Login {
+        edition: .Java, name: l.profile.name.clone(), uuid: l.profile.id, textures, verified, address: l.address,
+        answer: if full { .Refused { why: mc.Text.of("The server is full") } } else { .Allowed },
+    }))
+}
+
+/// Carries out what the game decided.
+fn Link.settle(mut l: Link, s: bloodyhell.Server) {
+    if l.step != .Game { return }
+    let .Some(id) = l.login else { return }
+    let .Some(who) = s.logins.get_view(id) else { return }
+    while l.asked < who.raw.len() {
+        let packet = who.raw[l.asked].clone()
+        l.put({ o => o.push_bytes(packet) })
+        l.asked += 1
+    }
+    match who.answer {
+        .Waiting => (),
+        .Refused { why } => l.refuse_login(why.clone()),
+        .Allowed => {
+            if l.packs is .Some(n) { l.send_login(java.wire.login.server.SetupCompression { threshold: n.to_i32() }) }
+            l.send_login(java.wire.login.server.LoginFinished {
+                profile: java.wire.Profile { id: who.uuid, name: who.name.clone(), properties: textures(who.textures) },
+                session: std.Uuid.nil(),
+                options: java.wire.ConnectionOptions { compression: l.packs.is_some() },
+            })
+            l.packs_out = l.packs
+            l.step = .Client
+        }
+    }
+}
+
+fn textures(t: Option<bloodyhell.Textures>) -> Vec<java.wire.Property> {
+    if t is .Some(t) { [java.wire.Property { name: "textures", value: t.value.clone(), signature: t.signature.clone() }] } else { [] }
+}
+
+fn Link.refuse_login(mut l: Link, move why: mc.Text) {
+    l.send_login(java.wire.login.server.LoginDisconnect { reason: why })
+    l.closing = true
+}
+
+/// Asks a mod on the client something before it is let in; Fabric calls these login queries. Clients without
+/// the mod answer too, with nothing. `delay` the login until `Tap.answered` has the answer. Returns the question's id.
+pub fn ask(mut s: bloodyhell.Server, login: bloodyhell.EntityId, channel: str, data: [u8]) -> i32 {
+    let id: i32 = 0
+    let _ = s.logins.modify(login) { l => if l.edition is .Java {
+        id = l.raw.len().to_i32() + 1
+        let o = std.bytes.Bytes.new()
+        java.wire.login.server.CustomQuery { id, channel: channel.clone(), data: std.slice.to_vec(data) }.encode(mut o)
+        l.raw.push(o.into_vec())
+    } }
+    id
+}
+
+/// An account as Mojang's services write it.
+priv fn read_profile(body: [u8]) -> Option<java.wire.Profile> {
+    let v = (try std.json.Value.parse_bytes(body)).ok()?
+    let name = v.get_view("name")?.as_str()?
+    .Some(java.wire.Profile { id: (try std.Uuid.parse(dashed(v.get_view("id")?.as_str()?)?)).ok()?, name, properties: read_properties(v.get_view("properties")?) })
+}
+
+priv fn read_properties(v: std.json.Value) -> Vec<java.wire.Property> {
+    let out: Vec<java.wire.Property> = []
+    let i: u64 = 0
+    while v.at_view(i) is .Some(p) {
+        i += 1
+        let .Some(name) = p.get_view("name") else { continue }
+        let .Some(value) = p.get_view("value") else { continue }
+        let signature: Option<str> = if p.get_view("signature") is .Some(x) { x.as_str() } else { .None }
+        out.push(java.wire.Property { name: name.as_str() ?? "", value: value.as_str() ?? "", signature })
+    }
+    out
+}
+
+/// An id without dashes, with them.
+priv fn dashed(id: str) -> Option<str> {
+    if id.len() != 32 || !id.is_ascii() { return if id.len() == 36 { .Some(id.clone()) } else { .None } }
+    .Some("${id[0..8]}-${id[8..12]}-${id[12..16]}-${id[16..20]}-${id[20..32]}")
+}
+
+/// What BungeeCord puts into the handshake: the host, the player's address and id, and their properties.
+priv fn bungee(host: str, name: str, tokens: Vec<str>) -> Option<(Option<std.sys.IpAddr>, java.wire.Profile)> {
+    let parts = host.split("\0")
+    if parts.len() != 3 && parts.len() != 4 { return .None }
+    let all = if parts.len() == 4 { read_properties((try std.json.Value.parse(parts[3])).ok()?) } else { [] }
+    let given = [p.value.clone() for p in all if p.name == "bungeeguard-token"]
+    if !tokens.is_empty() {
+        if given.len() != 1 { return .None }
+        let known = false
+        for t in tokens { known = std.crypto.ct_eq(std.bytes.of_str(t), std.bytes.of_str(given[0])) || known }
+        if !known { return .None }
+    }
+    let id = (try std.Uuid.parse(dashed(parts[2])?)).ok()?
+    let properties = [p.clone() for p in all if p.name != "bungeeguard-token"]
+    .Some(((try std.sys.IpAddr.parse(parts[1])).ok(), java.wire.Profile { id, name: name.clone(), properties }))
+}
+
+/// Velocity's answer: its signature, a version, the player's address and who they are.
+fn velocity(secret: str, answer: [u8]) -> Option<(Option<std.sys.IpAddr>, java.wire.Profile)> {
+    let r = std.bytes.Reader.new(answer)
+    let signature = r.take(32)?
+    if !std.crypto.ct_eq(std.crypto.hmac_sha256(std.bytes.of_str(secret), answer[32..]), signature) { return .None }
+    if mc.get_varint(mut r)? < 1 { return .None }
+    let address = mc.get_string(mut r)?
+    .Some(((try std.sys.IpAddr.parse(address)).ok(), java.wire.Profile.get(mut r)?))
+}
+
+test "a proxy without the right token or secret is refused" {
+    let id = "b50ad385829d3141a2167e7d7539ba7f"
+    let head = "play.example\010.0.0.7\0$id\0"
+    let good = "$head[{\"name\":\"textures\",\"value\":\"abc\",\"signature\":\"def\"},{\"name\":\"bungeeguard-token\",\"value\":\"s3cret\"}]"
+    let .Some((address, p)) = bungee(good, "Notch", ["other", "s3cret"]) else { assert false; return }
+    assert address.is_some() && p.id == offline_uuid("Notch") && p.properties.len() == 1
+    assert bungee(good, "Notch", ["other"]) is .None
+    assert bungee("$head[]", "Notch", ["s3cret"]) is .None && bungee("play.example", "Notch", []) is .None
+    let body = std.bytes.Bytes.new()
+    body.push_byte(1)
+    mc.put_string(mut body, "10.0.0.7")
+    java.wire.Profile { id: offline_uuid("Notch"), name: "Notch" }.put(mut body)
+    let sent = std.slice.to_vec(std.crypto.hmac_sha256(std.bytes.of_str("key"), body))
+    sent.push_bytes(body)
+    assert velocity("key", sent).is_some() && velocity("kex", sent) is .None && velocity("key", sent[0..20]) is .None
+}

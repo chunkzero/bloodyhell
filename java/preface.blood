@@ -1,0 +1,45 @@
+/// What can come before a connection's first packet: a proxy's header, or a ping from before 1.7.
+namespace java
+
+/// Version 2 of HAProxy's PROXY protocol starts with this.
+const PROXY: [u8; 12] = b"\x0d\x0a\x0d\x0a\x00\x0d\x0aQUIT\x0a"
+
+/// Whether packets can be read now.
+fn Link.preface(mut l: Link, options: Options, s: bloodyhell.Server) -> bool {
+    if options.proxy_protocol && !l.proxied {
+        let have = std.num.min(l.input.len(), 12)
+        if l.input.view_range(0, have) != PROXY[0..have] { l.closing = true }
+        if l.closing || l.input.len() < 16 { return false }
+        let end = 16 + std.bytes.load_u16_be(l.input, 14).to_u64()
+        if l.input.len() < end { return false }
+        let (what, family) = (l.input.byte(12), l.input.byte(13))
+        // 0x20 is the proxy itself, looking whether we are up.
+        if what == 0x21 && family >> 4 == 1 && end >= 28 {
+            l.address = .Some(.V4(std.sys.Ipv4Addr.from_bits(std.bytes.load_u32_be(l.input, 16))))
+        } else if what == 0x21 && family >> 4 == 2 && end >= 52 {
+            let octets: [u8; 16] = [0; 16]
+            let _ = std.slice.copy_bytes(mut octets, l.input.view_range(16, 32))
+            l.address = .Some(.V6(std.sys.Ipv6Addr.from_octets(octets)))
+        } else if what != 0x20 && what != 0x21 { l.closing = true }
+        l.input.consume(end)
+        l.proxied = true
+    }
+    // A handshake can start with the same bytes, but never with only these or with these three.
+    if l.input.is_empty() || l.input.byte(0) != 0xfe { return !l.closing }
+    let n = l.input.len()
+    if n > 1 && l.input.byte(1) != 1 || n > 2 && l.input.byte(2) != 0xfa { return true }
+    let motd = options.motd.to_legacy()
+    let text = if n == 1 { "$motd§${s.players.len()}§${options.max_players}" } else { "§1\0127\0$VERSION\0$motd\0${s.players.len()}\0${options.max_players}" }
+    let units = std.bytes.Bytes.new()
+    for c in text.chars() {
+        if c < 0x10000 { units.push_u16_be(c.to_u16()) } else {
+            units.push_u16_be((0xd800 + (c - 0x10000 >> 10)).to_u16())
+            units.push_u16_be((0xdc00 + (c - 0x10000 & 0x3ff)).to_u16())
+        }
+    }
+    l.output.push_byte(0xff)
+    l.output.push_u16_be((units.len() / 2).to_u16())
+    l.output.push_bytes(units)
+    l.closing = true
+    false
+}

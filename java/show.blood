@@ -9,25 +9,35 @@ const KEEP_ALIVE: u32 = 200
 /// Queues a player's updates of this turn.
 fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<u16>, s: bloodyhell.Server, mut g: G) {
     let .Some(id) = l.player else { return }
+    if s.parted.get_cloned(id) is .Some(why) {
+        if l.stage is .Config { l.send_config(java.wire.config.server.Disconnect { reason: why }) } else { l.send(java.wire.server.Disconnect { reason: why }) }
+        l.closing = true
+        return
+    }
     let .Some(p) = s.players.get_view(id) else { return }
     let mail = p.mail.clone()
     let watched = g.watches(Player { id })
     for i in mail {
         if !cache.spans.contains(i) {
             let from = cache.bytes.len()
-            // Every packet of an update is framed on its own.
-            encode(mut cache.bytes, mut known, s, s.updates[i])
+            let plain = std.bytes.Bytes.new()
+            encode(mut plain, mut known, s, s.updates[i])
+            let at: u64 = 0
+            while next_frame(plain, mut at, false) is .Packet(raw) { put_frame(mut cache.bytes, raw, l.packs_out) }
             cache.spans.insert(i, (from, cache.bytes.len()))
         }
         let (from, to) = cache.spans.get_cloned(i) ?? (0, 0)
         if watched { tap(mut l, s, mut g, id, cache.bytes.view_range(from, to)) } else { l.output.push_bytes(cache.bytes.view_range(from, to)) }
         own(mut l, s, id, s.updates[i])
     }
+    if p.suspended {
+        if l.age % KEEP_ALIVE == 0 { l.send_config(java.wire.config.server.KeepAlive { id: l.age.to_i64() }) }
+        return
+    }
     if l.done >= 0 {
         l.send(java.wire.server.BlockChangedAck { sequence: l.done })
         l.done = -1
     }
-    l.age += 1
     if l.age % KEEP_ALIVE == 0 { l.send(java.wire.server.KeepAlive { id: l.age.to_i64() }) }
 }
 
@@ -35,7 +45,7 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<
 priv fn tap<G: bloodyhell.Game + Tap>(mut l: Link, s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, framed: [u8]) {
     let input = std.bytes.Bytes.from_vec(std.slice.to_vec(framed))
     let at: u64 = 0
-    while next_frame(input, mut at, true) is .Packet(raw) {
+    while next_frame(input, mut at, l.packs_out.is_some()) is .Packet(raw) {
         let r = std.bytes.Reader.new(raw)
         let .Some(p) = java.wire.server.Any.get(mut r) else { continue }
         if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
@@ -45,7 +55,7 @@ priv fn tap<G: bloodyhell.Game + Tap>(mut l: Link, s: bloodyhell.Server, mut g: 
 priv fn put<P: java.wire.server.Packet>(mut o: std.bytes.Bytes, p: P) {
     let raw = std.bytes.Bytes.new()
     p.encode(mut raw)
-    put_frame(mut o, raw, true)
+    put_frame(mut o, raw, .None)
 }
 
 /// What only this player gets, because it depends on them.
@@ -109,7 +119,7 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .Say { text } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
-        .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
+        .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, .None) },
         .Message { channel, data } => put(mut o, java.wire.server.CustomPayload { channel: channel.clone(), data: data.clone() }),
         .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } => (),
     }
@@ -135,7 +145,7 @@ priv fn put_listed(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.
     let .Some(p) = s.players.get_view(id) else { return }
     put(mut o, java.wire.server.PlayerInfoUpdate { info: java.wire.PlayerInfo {
         parts: java.wire.PlayerParts { added: true, game_mode: true, listed: true },
-        players: [java.wire.Player { id: p.uuid, name: p.name.clone(), game_mode: mode(p.mode) }],
+        players: [java.wire.Player { id: p.uuid, name: p.name.clone(), properties: textures(p.textures), game_mode: mode(p.mode) }],
     } })
 }
 

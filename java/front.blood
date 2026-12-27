@@ -16,12 +16,37 @@ pub struct Options {
     /// Shown in the server list.
     pub motd: mc.Text = mc.Text { text: "bloodyhell" }
     pub max_players: u32 = 100
+    pub login: LoginMode = .Offline
+    /// Only take connections that start with a header of the PROXY protocol, version 2.
+    pub proxy_protocol: bool = false
+    /// Packets at least this long are compressed. None turns compression off, which suits a proxy on the same machine.
+    pub compress_from: Option<u32> = .Some(256)
+    pub limits: Limits = Limits {}
+}
+
+/// What one client, or many at once, may cost.
+pub struct Limits {
+    /// When there are more, those that got the least far for the longest give way.
+    pub connections: u64 = 4096
+    /// From one address. Without the PROXY protocol we don't know addresses, and a firewall has to do it.
+    pub per_address: u64 = 16
+    /// How many bytes may wait to be sent before a client counts as too slow to keep.
+    pub waiting: u64 = 33_554_432
+    /// Turns without a word from the client.
+    pub silence: u32 = 600
+    /// Turns until a connection has to be in the game.
+    pub login: u32 = 1200
 }
 
 pub struct Front {
     pub options: Options
+    pub timing: bloodyhell.Timing = bloodyhell.Timing {}
     listener: i32
     links: Vec<Link>
+    /// Every connection's secret comes from this and its number.
+    seed: Vec<u8>
+    opened: u64 = 0
+    asks: Vec<(u64, str)> = []
     /// Scratch space for `Section.palette`.
     known: Vec<u16> = []
 }
@@ -31,14 +56,33 @@ priv enum Stage { Handshake, Status, Login, Config, Play }
 
 struct Link {
     fd: i32
+    id: u64
+    secret: [u8; 32]
     stage: Stage = .Handshake
+    step: Step = .Hello
     input: std.bytes.Bytes = std.bytes.Bytes.new()
     output: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The client starts to compress a packet later than the server does.
+    packs: Option<u32>
     packs_in: bool = false
-    packs_out: bool = false
-    name: str = ""
-    uuid: std.Uuid = std.Uuid.nil()
+    packs_out: Option<u32> = .None
+    /// What the exchange led to, until the account is checked.
+    keys: Option<Keys> = .None
+    opens: Option<Cipher> = .None
+    /// The cipher for what comes after the client says so, which `unlock` stands for.
+    next_opens: Option<Cipher> = .None
+    unlock: bool = false
+    seals: Option<Cipher> = .None
+    /// How much of `output` is as it goes over the wire.
+    sealed: u64 = 0
+    host: str = ""
+    address: Option<std.sys.IpAddr> = .None
+    proxied: bool = false
+    profile: java.wire.Profile = java.wire.Profile { id: std.Uuid.nil(), name: "" }
+    ask: Option<str> = .None
+    login: Option<bloodyhell.EntityId> = .None
+    /// How many of the game's questions it got.
+    asked: u64 = 0
     /// How far the client wants to see, in chunks.
     view: i32 = 8
     /// `view` changed. A client may change it many times a turn, but only the last one is worth the work.
@@ -55,7 +99,12 @@ struct Link {
     /// Turns since the client last said something, and since it was last asked to.
     silent: u32 = 0
     age: u32 = 0
+    /// Nothing more is read from it. It goes once it got what is in `output`.
     closing: bool = false
+    /// Turns since then, and whether the client was told that nothing follows.
+    late: u32 = 0
+    ended: bool = false
+    gone: bool = false
 }
 
 /// A client may queue this much before its turn ends. The longest packet has to fit.
@@ -66,12 +115,14 @@ const WORK_LIMIT: u64 = 2_097_152
 
 const PACKET_COST: u64 = 4096
 
-/// A client that lets this much pile up is too slow to keep.
-const WRITE_LIMIT: u64 = 33_554_432
+/// How much a client may queue before it plays.
+const LOGIN_READ_LIMIT: u64 = 131_072
 
-const TIMEOUT: u32 = 600
+/// Turns a client has to take its last packets.
+const LINGER: u32 = 40
 
-pub fn open(options: Options) -> Front needs { std.sys.Net } fails { std.sys.IoError } {
+pub fn open(options: Options) -> Front needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let seed = std.sys.Random.bytes(32) catch { std.os.Errno { code } => fail std.sys.IoError { path: "random", kind: .Other { code } } }
     let fd = std.sys.Net.listen(options.at, std.sys.ListenOptions {})?
     std.sys.Net.set_nonblocking(fd, true) catch {
         e => {
@@ -79,7 +130,7 @@ pub fn open(options: Options) -> Front needs { std.sys.Net } fails { std.sys.IoE
             fail e
         }
     }
-    Front { options: options.clone(), listener: std.os.into_raw(fd), links: [] }
+    Front { options: options.clone(), listener: std.os.into_raw(fd), links: [], seed }
 }
 
 pub fn Front.close(mut f: Front) needs { std.sys.Net } {
@@ -90,34 +141,52 @@ pub fn Front.close(mut f: Front) needs { std.sys.Net } {
 
 /// Takes in what clients did since the last turn.
 pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
+    let from = std.perf.now_ns()
+    f.timing = bloodyhell.Timing {}
     f.accept()
     for i in 0..f.links.len() {
         if f.links[i].closing { continue }
-        if !read(mut f.links[i]) { f.links[i].closing = true }
-        let used: u64 = 0
-        let work: u64 = 0
-        while !f.links[i].closing && work < WORK_LIMIT {
-            match next_frame(f.links[i].input, mut used, f.links[i].packs_in) {
-                .More => break,
-                .Broken => f.links[i].closing = true,
-                .Packet(p) => {
-                    f.links[i].silent = 0
-                    work += p.len() + PACKET_COST
-                    if !handle(mut f.links[i], f.options, mut s, mut g, p) { f.links[i].closing = true }
-                }
-            }
+        let had = f.links[i].input.len()
+        f.links[i].read(f.options.limits)
+        f.timing.bytes_in += f.links[i].input.len() - had
+        let ready = !f.links[i].closing && (f.links[i].stage != .Handshake || f.links[i].preface(f.options, s))
+        if ready && f.links[i].proxied && f.links[i].stage is .Handshake && f.neighbors(i) > f.options.limits.per_address { f.links[i].closing = true }
+        if ready { f.work(i, mut s, mut g) }
+        f.links[i].settle(s)
+        if f.links[i].ask is .Some(url) {
+            f.asks.push((f.links[i].id, url.clone()))
+            f.links[i].ask = .None
         }
-        f.links[i].input.consume(used)
         if f.links[i].resized && f.links[i].player is .Some(id) {
             s.set_view(id, f.links[i].view)
             f.links[i].resized = false
         }
     }
     f.drop_closed(mut s, mut g)
+    f.timing.receive = std.perf.now_ns() - from
+}
+
+/// Handles the packets of one connection.
+priv fn Front.work<G: bloodyhell.Game + Tap>(mut f: Front, i: u64, mut s: bloodyhell.Server, mut g: G) {
+    let used: u64 = 0
+    let work: u64 = 0
+    while !f.links[i].closing && work < WORK_LIMIT {
+        match next_frame(f.links[i].input, mut used, f.links[i].packs_in) {
+            .More => break,
+            .Broken => f.links[i].closing = true,
+            .Packet(p) => {
+                f.links[i].silent = 0
+                work += p.len() + PACKET_COST
+                if !handle(mut f.links[i], f.options, mut s, mut g, p) { f.links[i].closing = true }
+                if f.links[i].unlock { f.links[i].start_opening(used) }
+            }
+        }
+    }
+    f.links[i].input.consume(used)
 }
 
 /// Ends connections that failed last turn or this one. It is part of receiving, so that others get to see
-/// who left.
+/// who left. The connection itself stays a little, so that the client can read why.
 priv fn Front.drop_closed<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
     let i: u64 = 0
     while i < f.links.len() {
@@ -125,8 +194,13 @@ priv fn Front.drop_closed<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyh
             i += 1
             continue
         }
-        let _ = write(mut f.links[i])
-        if f.links[i].player is .Some(id) { s.leave(mut g, id) }
+        if std.mem.take(mut f.links[i].player) is .Some(id) { s.leave(mut g, id) }
+        if std.mem.take(mut f.links[i].login) is .Some(id) { let _ = s.logins.remove(id) }
+        f.links[i].finish()
+        if !f.links[i].gone && f.links[i].late < LINGER {
+            i += 1
+            continue
+        }
         std.sys.Net.close_quiet(std.os.from_raw(f.links[i].fd))
         let _ = try f.links.swap_remove(i)
     }
@@ -134,58 +208,125 @@ priv fn Front.drop_closed<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyh
 
 /// Sends everyone their updates.
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
+    let from = std.perf.now_ns()
     let cache = Cache {}
     for i in 0..f.links.len() {
         if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, s, mut g) }
-        if !write(mut f.links[i]) { f.links[i].closing = true }
+        f.timing.bytes_out += f.links[i].write()
+        if f.links[i].output.len() > f.options.limits.waiting { f.links[i].closing = true }
     }
+    f.timing.flush = std.perf.now_ns() - from
 }
 
 priv fn Front.accept(mut f: Front) needs { std.sys.Net } {
     let listener = std.os.from_raw(f.listener)
     loop {
         let fd = std.sys.Net.accept_nonblocking(listener) catch { _ => break }
-        f.links.push(Link { fd: std.os.into_raw(fd) })
+        f.opened += 1
+        let number = std.bytes.Bytes.new()
+        number.push_u64_be(f.opened)
+        f.links.push(Link { fd: std.os.into_raw(fd), id: f.opened, secret: std.crypto.hmac_sha256(f.seed, number), packs: f.options.compress_from })
+        if f.links.len() > f.options.limits.connections { f.make_room() }
     }
     let _ = std.os.into_raw(listener)
 }
 
-/// False once the connection is gone.
-priv fn read(mut l: Link) -> bool needs { std.sys.Net } {
+/// Drops the connection that has been here longest without being in the game, or the newest.
+priv fn Front.make_room(mut f: Front) needs { std.sys.Net } {
+    let worst = f.links.len() - 1
+    for i in 0..f.links.len() { if f.links[i].player is .None && f.links[i].age > f.links[worst].age { worst = i } }
+    f.links[worst].closing = true
+    f.links[worst].gone = true
+}
+
+/// How many connections come from the same place as this one.
+fn Front.neighbors(f: Front, i: u64) -> u64 {
+    let .Some(here) = f.links[i].address else { return 0 }
+    f.links.count { l => l.proxied && l.address is .Some(there) && there == here }
+}
+
+/// Takes what has arrived, and gives up on a connection that is gone, silent, or too slow at logging in.
+priv fn Link.read(mut l: Link, limits: Limits) needs { std.sys.Net } {
     let fd = std.os.from_raw(l.fd)
-    let open = true
-    while l.input.len() < READ_LIMIT {
+    let had = l.input.len()
+    let limit = if l.player is .Some(_) { READ_LIMIT } else { LOGIN_READ_LIMIT }
+    while l.input.len() < limit {
         let n = std.sys.Net.recv_upto(fd, mut l.input, 65536) catch {
             std.sys.IoError { kind, .. } => {
-                open = kind is .WouldBlock
+                l.gone = kind != .WouldBlock
                 break
             }
         }
         if n == 0 {
-            open = false
+            l.gone = true
             break
         }
     }
     let _ = std.os.into_raw(fd)
+    l.decrypt(had)
     l.silent += 1
-    open && l.silent < TIMEOUT
+    l.age += 1
+    if l.gone || l.silent >= limits.silence || (l.player is .None && l.age >= limits.login) { l.closing = true }
 }
 
-priv fn write(mut l: Link) -> bool needs { std.sys.Net } {
+priv fn Link.start_opening(mut l: Link, from: u64) {
+    l.unlock = false
+    l.opens = std.mem.take(mut l.next_opens)
+    l.decrypt(from)
+}
+
+/// Decrypts what came after the packet that ended at `from`.
+priv fn Link.decrypt(mut l: Link, from: u64) {
+    let .Some(c) = std.mem.take(mut l.opens) else { return }
+    let plain = c.decrypt(l.input.view_range(from, l.input.len()))
+    l.input.truncate(from)
+    l.input.push_bytes(plain)
+    l.opens = .Some(c)
+}
+
+/// Sends what the client takes, and returns how much that was.
+priv fn Link.write(mut l: Link) -> u64 needs { std.sys.Net } {
+    if l.output.is_empty() || l.gone { return 0 }
+    if std.mem.take(mut l.seals) is .Some(c) {
+        let secret = c.encrypt(l.output.view_range(l.sealed, l.output.len()))
+        l.output.truncate(l.sealed)
+        l.output.push_bytes(secret)
+        l.sealed = l.output.len()
+        l.seals = .Some(c)
+    }
     let fd = std.os.from_raw(l.fd)
     let from: u64 = 0
-    let open = true
     while from < l.output.len() {
         from += std.sys.Net.send_from(fd, l.output, from) catch {
             std.sys.IoError { kind, .. } => {
-                open = kind is .WouldBlock
+                if kind != .WouldBlock {
+                    l.closing = true
+                    l.gone = true
+                }
                 break
             }
         }
     }
     let _ = std.os.into_raw(fd)
     l.output.consume(from)
-    open && l.output.len() < WRITE_LIMIT
+    l.sealed = l.sealed.saturating_sub(from)
+    from
+}
+
+/// One turn of ending a connection: sends the rest, says that this was all, and waits for the client to
+/// hang up. Closing at once could take back what it hasn't read yet.
+priv fn Link.finish(mut l: Link) needs { std.sys.Net } {
+    let _ = l.write()
+    let fd = std.os.from_raw(l.fd)
+    if l.output.is_empty() && !l.gone && !l.ended {
+        std.sys.Net.shutdown_write(fd) catch { _ => l.gone = true }
+        l.ended = true
+    }
+    l.late += 1
+    l.input.clear()
+    let n = std.sys.Net.recv_upto(fd, mut l.input, 65536) catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { 1 } else { 0 } }
+    if n == 0 { l.gone = true }
+    let _ = std.os.into_raw(fd)
 }
 
 fn Link.send_status<P: java.wire.status.server.Packet>(mut l: Link, p: P) { l.put { o => p.encode(mut o) } }
@@ -196,7 +337,7 @@ fn Link.send_config<P: java.wire.config.server.Packet>(mut l: Link, p: P) { l.pu
 
 fn Link.send<P: java.wire.server.Packet>(mut l: Link, p: P) { l.put { o => p.encode(mut o) } }
 
-priv fn Link.put(mut l: Link, encode: (mut std.bytes.Bytes) -> ()) {
+fn Link.put(mut l: Link, encode: (mut std.bytes.Bytes) -> ()) {
     let o = std.bytes.Bytes.new()
     encode(mut o)
     put_frame(mut l.output, o, l.packs_out)

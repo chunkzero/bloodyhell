@@ -18,12 +18,13 @@ fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloody
             let .Some(p) = java.wire.handshake.client.Any.get(mut r) else { return false }
             let .Intention(i) = p
             l.stage = if i.next is .Status { .Status } else { .Login }
+            l.host = i.host.clone()
             let fits = l.stage is .Status || i.protocol == PROTOCOL
             if !fits { l.send_login(java.wire.login.server.LoginDisconnect { reason: mc.Text.of("This server needs Minecraft $VERSION") }) }
             fits
         }
         .Status => status(mut l, options, s, java.wire.status.client.Any.get(mut r)),
-        .Login => login(mut l, java.wire.login.client.Any.get(mut r)),
+        .Login => login(mut l, options, mut s, mut g, java.wire.login.client.Any.get(mut r)),
         .Config => config(mut l, mut s, mut g, java.wire.config.client.Any.get(mut r)),
         .Play => {
             let .Some(p) = java.wire.client.Any.get(mut r) else { return false }
@@ -53,35 +54,51 @@ priv fn status(mut l: Link, options: Options, s: bloodyhell.Server, p: Option<ja
     }
 }
 
-priv fn login(mut l: Link, p: Option<java.wire.login.client.Any>) -> bool {
+priv fn login<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, p: Option<java.wire.login.client.Any>) -> bool {
     match p {
-        .Some(.Hello(h)) => {
-            if !l.name.is_empty() || !is_name(h.name) { return false }
-            l.name = h.name.clone()
-            l.uuid = offline_uuid(h.name)
-            l.send_login(java.wire.login.server.SetupCompression { threshold: THRESHOLD.to_i32() })
-            l.send_login(java.wire.login.server.LoginFinished {
-                profile: java.wire.Profile { id: l.uuid, name: l.name.clone() },
-                session: std.Uuid.nil(),
-                options: java.wire.ConnectionOptions { compression: true },
-            })
-            l.packs_out = true
+        .Some(.Hello(h)) => l.hello(options, mut s, mut g, h.name),
+        .Some(.Key(k)) => l.agree(options, k.public_key, k.signature),
+        .Some(.OptionsApplied(_)) => {
+            if l.step != .Encryption { return false }
+            l.unlock = true
+            l.knock(options, mut s, mut g, true)
+            true
+        }
+        .Some(.CustomQueryAnswer(a)) => {
+            if options.login is .Velocity { secret } && l.step is .Proxy && a.id == VELOCITY {
+                let .Some((address, profile)) = velocity(secret, a.data ?? []) else {
+                    l.refuse_login(mc.Text.of("Join through the proxy"))
+                    return true
+                }
+                l.address = address
+                l.profile = profile
+                l.knock(options, mut s, mut g, true)
+                return true
+            }
+            if l.step != .Game || a.id <= 0 || a.id.to_u64() > l.asked { return false }
+            if l.login is .Some(id) { g.answered(mut s, id, a.id, a.data) }
             true
         }
         .Some(.LoginAcknowledged(_)) => {
-            if l.name.is_empty() { return false }
-            l.packs_in = true
-            l.stage = .Config
-            let brand = std.bytes.Bytes.new()
-            mc.put_string(mut brand, "bloodyhell")
-            l.send_config(java.wire.config.server.CustomPayload { channel: "minecraft:brand", data: brand.into_vec() })
-            l.send_config(java.wire.config.server.UpdateEnabledFeatures { features: ["minecraft:vanilla"] })
-            l.send_config(java.wire.config.server.SelectKnownPacks { packs: [java.wire.Pack { owner: "minecraft", id: "core", version: VERSION }] })
+            if l.step != .Client { return false }
+            l.packs_in = l.packs_out.is_some()
+            l.configure()
             true
         }
         .Some(_) => false,
         .None => false,
     }
+}
+
+/// Starts the configuration phase, which tells the client what exists.
+fn Link.configure(mut l: Link) {
+    l.stage = .Config
+    l.configured = false
+    let brand = std.bytes.Bytes.new()
+    mc.put_string(mut brand, "bloodyhell")
+    l.send_config(java.wire.config.server.CustomPayload { channel: "minecraft:brand", data: brand.into_vec() })
+    l.send_config(java.wire.config.server.UpdateEnabledFeatures { features: ["minecraft:vanilla"] })
+    l.send_config(java.wire.config.server.SelectKnownPacks { packs: [java.wire.Pack { owner: "minecraft", id: "core", version: VERSION }] })
 }
 
 priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, p: Option<java.wire.config.client.Any>) -> bool {
@@ -102,12 +119,20 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, 
         .Some(.FinishConfiguration(_)) => {
             if !l.configured { return false }
             l.stage = .Play
-            l.player = .Some(s.join(mut g, .Java, l.name, l.uuid) catch {
+            if l.player is .Some(id) {
+                l.entered = false
+                s.resume(id)
+                return true
+            }
+            let .Some(id) = l.login else { return false }
+            l.login = .None
+            s.enter(mut g, id) catch {
                 bloodyhell.Refused { why } => {
                     l.send(java.wire.server.Disconnect { reason: why })
                     return false
                 }
-            })
+            }
+            l.player = .Some(id)
             true
         }
         .Some(.ClientInformation(c)) => {
