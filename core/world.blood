@@ -215,7 +215,8 @@ fn Server.sweep<G: Game>(mut s: Server, mut g: G) {
         }
     }
     for (w, at) in old {
-        if s.unload(mut g, w, at) { continue }
+        // Only the world that holds a chunk knows how long to keep it.
+        if s.source(w) == w && s.unload(mut g, w, at) { continue }
         // Nobody gave this one, or it only notes who is in a chunk of another world.
         let _ = s.worlds.modify(w) { x =>
             if x.chunks.get_view(at) is .Some(c) && c.sections.is_empty() && c.viewers.is_empty() && c.entities.is_empty() { let _ = x.chunks.remove(at) }

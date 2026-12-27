@@ -1,0 +1,52 @@
+/// What players are shown has to match what the server holds, whatever happens in between.
+namespace bloodyhell.kit
+
+struct Hall { world: bloodyhell.WorldId, frozen: bool = false, send_to: Option<mc.Pos> = .None, puts: bloodyhell.Stack = bloodyhell.Stack {} }
+
+impl bloodyhell.Game for Hall {
+    fn on(mut g: Hall, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5)),
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+                s.set_chunk(world, at, c)
+            }
+            .Move { player, .. } => {
+                if g.send_to is .Some(to) { s.teleport(player, to) }
+                g.send_to = .None
+                if g.frozen { return .Deny }
+            }
+            .Place { player, .. } => if !g.puts.is_empty() { s.set_slot(player, 0, g.puts) },
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+/// Two players side by side who have all their chunks.
+priv fn hall() -> (Kit<Hall>, bloodyhell.EntityId, bloodyhell.EntityId) {
+    let s = bloodyhell.Server.new()
+    let world = s.add_world(bloodyhell.World {})
+    let k = start(s, Hall { world })
+    let nobody = bloodyhell.EntityId { raw: 0 }
+    let a = k.join("Ann") ?? nobody
+    let b = k.join("Bob", .Bedrock) ?? nobody
+    k.turn(40)
+    for id in [a, b] { let _ = k.got(id) }
+    (k, a, b)
+}
+
+priv fn pig(mut k: Kit<Hall>, x: f64) -> bloodyhell.EntityId { k.server.add_entity(mc.entity.PIG, k.game.game.world, mc.Pos.new(x, 1.0, 0.5)) }
+
+test "a copy that nobody is in leaves the chunks of its world alone" {
+    let (k, a, _) = hall()
+    let home = k.game.game.world
+    let copy = k.server.share_world(home) ?? home
+    let at = mc.ChunkPos { x: 40, z: 0 }
+    k.server.set_chunk(home, at, bloodyhell.Chunk.blank())
+    assert k.server.set_block(home, mc.BlockPos.new(645, 0, 5), mc.block.STONE)
+    let cow = k.server.add_entity(mc.entity.COW, copy, mc.Pos.new(645.0, 1.0, 5.0))
+    k.turn(700)
+    assert k.server.chunk(home, at).is_some() && k.server.entities.contains(cow) && k.server.entities.contains(a)
+}
