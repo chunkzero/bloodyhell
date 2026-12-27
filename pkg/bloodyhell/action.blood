@@ -31,7 +31,7 @@ pub fn Server.posed(mut s: Server, id: EntityId, sneaking: bool, sprinting: bool
         e.sneaking = sneaking
         e.sprinting = sprinting
     }
-    s.post(s.viewers(id), .Look { entity: id })
+    s.tell(id, .Look { entity: id })
     s.swims(id)
 }
 
@@ -43,7 +43,7 @@ priv fn Server.swims(mut s: Server, id: EntityId) {
     if swims != e.swimming { let _ = s.edit_entity(id) { e => e.swimming = swims } }
 }
 
-pub fn Server.swing(mut s: Server, id: EntityId) { s.post(s.viewers(id), .Swing { entity: id }) }
+pub fn Server.swing(mut s: Server, id: EntityId) { s.tell(id, .Swing { entity: id }) }
 
 /// The player swung at something or at the air. Some clients say so twice.
 pub fn Server.swung<G: Game>(mut s: Server, mut g: G, id: EntityId) {

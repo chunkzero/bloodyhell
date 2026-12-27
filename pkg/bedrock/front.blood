@@ -165,10 +165,11 @@ pub fn Front.answer(mut f: Front, id: u64, body: Option<Vec<u8>>) { f.accounts.a
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net, std.sys.Clock } {
     let from = std.perf.now_ns()
     let cache = Cache { packets: Vec.filled(s.updates.len(), .None) }
+    let mail = s.mail(.Bedrock)
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
         if f.net.host.queued(id) < PIECE { l.send_pieces(f.options.packs) }
-        if !l.closing { show(mut l, mut cache, f.skins, mut f.chunks, s, mut g) }
+        if !l.closing { show(mut l, mut cache, f.skins, mut f.chunks, s, mail, mut g) }
         if !l.out.is_empty() {
             let threshold: Option<u64> = if l.settled { .Some(THRESHOLD) } else { .None }
             let at: u64 = 0

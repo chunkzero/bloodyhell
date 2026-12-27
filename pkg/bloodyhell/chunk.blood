@@ -20,6 +20,8 @@ pub struct Chunk {
     /// The tick in which the last viewer left.
     left: u64 = 0
     viewers: Vec<EntityId> = []
+    /// What all viewers get to see this turn, as places in `Server.updates`, but for what they `missed`.
+    news: std.BitSet = std.BitSet.new()
     entities: Vec<EntityId> = []
 }
 

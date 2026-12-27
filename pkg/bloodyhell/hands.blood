@@ -73,7 +73,7 @@ pub fn Server.use_item<G: Game>(mut s: Server, mut g: G, id: EntityId, hand: Han
     if ticks == 0 || full || p.in_hand(hand) != item { return }
     let now = s.ticks
     let _ = s.players.modify(id) { p => p.using = .Some(Using { hand, item: item.item, since: now }) }
-    s.post(s.viewers(id), .Look { entity: id })
+    s.tell(id, .Look { entity: id })
 }
 
 /// The player let go of what they were using.
@@ -90,7 +90,7 @@ pub fn Server.stop_using(mut s: Server, id: EntityId) -> Option<Using> {
         using = p.using
         p.using = .None
     }
-    if using.is_some() { s.post(s.viewers(id, true), .Look { entity: id }) }
+    if using.is_some() { s.tell(id, .Look { entity: id }, true) }
     using
 }
 

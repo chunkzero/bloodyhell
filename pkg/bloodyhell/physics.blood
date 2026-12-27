@@ -335,7 +335,7 @@ fn Server.step<G: Game>(mut s: Server, mut g: G) {
         if m.shot { shots.push(e.id) } else if blocks_of(s.worlds, e.world) is .Some(w) { e.advance(w, m) }
     }
     for id in shots { s.fly(mut g, id) }
-    for id in pushed { s.post(s.viewers(id), .Velocity { entity: id }) }
+    for id in pushed { s.tell(id, .Velocity { entity: id }) }
 }
 
 /// One tick of anything that isn't shot.
@@ -402,7 +402,7 @@ priv fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId) {
             if !turned { e.velocity = mc.Vec3 {} }
             e.told = e.velocity
         }
-        return s.post(s.viewers(id), .Velocity { entity: id })
+        return s.tell(id, .Velocity { entity: id })
     }
     let _ = s.entities.modify(id) { e =>
         e.pos = heading(at.add(v), v)
@@ -454,10 +454,6 @@ fn Server.glide(mut s: Server, id: EntityId) -> bool {
     if e.kind == mc.entity.PLAYER || !(e.audience is .Everyone) || e.seen.at.block().chunk() != at { return false }
     let u = Update.Move { entity: id, from: e.seen, to: e.pos, on_ground: e.on_ground }
     let pos = e.pos
-    if s.worlds.get_view(e.world) is .Some(w) && w.chunks.get_view(at) is .Some(c) && !c.viewers.is_empty() {
-        let n = s.updates.len().to_u32()
-        s.updates.push(u)
-        for v in c.viewers { let _ = s.players.modify(v) { p => if p.hears() { p.mail.push(n) } } }
-    }
+    s.tell(id, u)
     s.entities.modify(id) { x => x.seen = pos }
 }

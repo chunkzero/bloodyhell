@@ -80,8 +80,7 @@ fn who(s: bloodyhell.Server, text: str) -> Vec<bloodyhell.EntityId> {
 
 /// The commands someone was sent this turn.
 fn listed(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Option<Vec<bloodyhell.Word>> {
-    let .Some(p) = s.players.get_view(id) else { return .None }
-    for m in p.mail { if s.updates[m] is .Commands { words } { return .Some(words.clone()) } }
+    for m in bloodyhell.tests.mail(s, id) { if s.updates[m] is .Commands { words } { return .Some(words.clone()) } }
     .None
 }
 

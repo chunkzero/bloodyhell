@@ -61,10 +61,12 @@ pub fn Kit.got<G: bloodyhell.Game>(mut k: Kit<G>, id: bloodyhell.EntityId) -> Ve
 
 /// Takes the place of the front ends' `flush`.
 priv fn Kit.deliver<G: bloodyhell.Game>(mut k: Kit<G>) {
-    for p in k.server.players.values_view() {
-        let mine = k.got.remove(p.id) ?? []
-        for i in p.mail { mine.push(k.server.updates[i].clone()) }
-        k.got.insert(p.id, mine)
+    for edition in [bloodyhell.Edition.Java, .Bedrock] {
+        for (id, mail) in k.server.mail(edition).into_entries() {
+            let mine = k.got.remove(id) ?? []
+            for i in mail.to_vec() { mine.push(k.server.updates[i].clone()) }
+            k.got.insert(id, mine)
+        }
     }
     k.server.clear()
 }

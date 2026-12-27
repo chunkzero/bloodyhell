@@ -65,7 +65,12 @@ pub fn Server.enter<G: Game>(mut s: Server, mut g: G, login: EntityId) fails { R
 }
 
 /// Stops sending to a player whose client can't take it for a while. Others still see them.
-pub fn Server.suspend(mut s: Server, id: EntityId) { let _ = s.players.modify(id) { p => p.suspended = true } }
+pub fn Server.suspend(mut s: Server, id: EntityId) {
+    for (world, at) in s.noted {
+        if s.worlds.get_view(world) is .Some(w) && w.chunks.get_view(at) is .Some(c) && c.viewers.contains(id) { let _ = s.players.modify(id) { p => p.keep(c.news) } }
+    }
+    let _ = s.players.modify(id) { p => p.suspended = true }
+}
 
 /// Shows a suspended player their world from the beginning.
 pub fn Server.resume(mut s: Server, id: EntityId) {

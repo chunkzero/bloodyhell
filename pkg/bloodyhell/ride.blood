@@ -40,7 +40,7 @@ priv fn Server.riding(s: Server, vehicle: EntityId, rider: EntityId) -> Vec<Enti
 
 /// Leads something by a rope held by an entity, or lets it go.
 pub fn Server.leash(mut s: Server, id: EntityId, holder: Option<EntityId>) {
-    if (s.entities.modify(id) { e => e.leash = holder }) { s.post(s.viewers(id), .Leash { entity: id }) }
+    if (s.entities.modify(id) { e => e.leash = holder }) { s.tell(id, .Leash { entity: id }) }
 }
 
 /// Where a rider's feet are above those of what it sits on.

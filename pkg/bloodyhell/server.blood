@@ -12,8 +12,10 @@ pub enum Edition { Java, Bedrock }
 
 pub struct Server {
     pub ticks: u64
-    /// Everything players were sent this turn. Each player's `mail` holds places in here.
+    /// Everything players were sent this turn. `mail` says who gets which.
     pub updates: Vec<Update>
+    /// Chunks with `news`.
+    noted: Vec<(WorldId, mc.ChunkPos)> = []
     pub worlds: Map<WorldId, World>
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
@@ -140,17 +142,60 @@ pub enum Update {
 /// Sends one update to these players, in order with everything else they get.
 pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
     if to.len() == 0 { return }
-    let at = s.updates.len().to_u32()
+    let n = s.updates.len()
     s.updates.push(u)
-    for id in to { let _ = s.players.modify(id) { p => if p.hears() { p.mail.push(at) } } }
+    for id in to { let _ = s.players.modify(id) { p => if p.hears() { let _ = p.mail.set(n) } } }
+}
+
+/// Sends an update to everyone who sees an entity, as `post` to its `viewers` would. In a crowd each of these is for nearly
+/// everyone, so it is noted once with the chunk and not with each player.
+fn Server.tell(mut s: Server, id: EntityId, move u: Update, itself: bool = false) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if !(e.audience is .Everyone) { return s.post(s.viewers(id, itself), u) }
+    let (world, at, n) = (e.world, e.seen.at.block().chunk(), s.updates.len())
+    let (seen, first) = (false, false)
+    let _ = s.worlds.modify(world) { w =>
+        let _ = w.chunks.modify(at) { c =>
+            seen = !c.viewers.is_empty()
+            first = seen && c.news.is_empty()
+            if seen { let _ = c.news.set(n) }
+        }
+    }
+    if first { s.noted.push((world, at)) }
+    let _ = s.players.modify(id) { p =>
+        if !itself { if seen { let _ = p.missed.set(n) } } else if p.hears() {
+            let _ = p.mail.set(n)
+            seen = true
+        }
+    }
+    if seen { s.updates.push(u) }
+}
+
+/// What the players of one edition get to see this turn, as places in `updates`.
+pub fn Server.mail(s: Server, to: Edition) -> Map<EntityId, std.BitSet> {
+    let out: Map<EntityId, std.BitSet> = Map.new()
+    for p in s.players.values_view() { if p.edition == to { out.insert(p.id, std.BitSet.with_capacity(s.updates.len())) } }
+    if out.is_empty() { return out }
+    for (world, at) in s.noted {
+        if s.worlds.get_view(world) is .Some(w) && w.chunks.get_view(at) is .Some(c) { for v in c.viewers { let _ = out.modify(v) { m => m.union_with(c.news) } } }
+    }
+    for p in s.players.values_view() {
+        let _ = out.modify(p.id) { m =>
+            if p.hears() { m.difference_with(p.missed) } else { m.clear_all() }
+            m.union_with(p.mail)
+        }
+    }
+    out
 }
 
 /// Forgets what was sent. Call it once the front ends have.
 pub fn Server.clear(mut s: Server) {
     s.updates.clear()
+    for (world, at) in std.mem.take(mut s.noted) { let _ = s.worlds.modify(world) { w => let _ = w.chunks.modify(at) { c => c.news.clear_all() } } }
     let ps = s.players.values_view_mut()
     for p in mut ps {
-        p.mail.clear()
+        p.mail.clear_all()
+        p.missed.clear_all()
         p.sent = false
     }
     s.parted.clear()
