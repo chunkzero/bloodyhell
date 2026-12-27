@@ -115,6 +115,18 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
     f.timing.receive = std.perf.now_ns() - from
 }
 
+/// Waits for the next turn, `s.rest()`, and takes in datagrams meanwhile. The system keeps only a few hundred, which
+/// 100 players send within one turn, so a game that just sleeps loses some and all its players lag.
+pub fn Front.rest(mut f: Front, time: std.time.Duration) needs { std.sys.Net, std.sys.Clock } {
+    let now = std.perf.now_ns()
+    let until = now + std.num.max(time.ns, 0).to_u64()
+    while now < until {
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 1_000_000)))
+        f.net.receive()
+        now = std.perf.now_ns()
+    }
+}
+
 /// The player leaves as soon as it is clear that the connection ends, not when it has.
 priv fn Front.part<G: bloodyhell.Game>(mut f: Front, mut l: Link, mut s: bloodyhell.Server, mut g: G) {
     if std.mem.take(mut l.login) is .Some(id) { let _ = s.logins.remove(id) }
@@ -133,7 +145,7 @@ pub fn Front.answer(mut f: Front, id: u64, body: Option<Vec<u8>>) { f.accounts.a
 /// Sends everyone their updates.
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net, std.sys.Clock } {
     let from = std.perf.now_ns()
-    let cache = Cache {}
+    let cache = Cache { packets: Vec.filled(s.updates.len(), .None) }
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
         if !l.closing { show(mut l, mut cache, f.skins, mut f.known, s, mut g) }

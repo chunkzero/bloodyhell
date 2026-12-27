@@ -100,7 +100,7 @@ pub fn main() fails { std.sys.IoError } {
             java.flush(server, mut game)
             bedrock.flush(server, mut game)
             server.clear()
-            std.sys.Clock.sleep(server.rest())
+            bedrock.rest(server.rest())
         }
     }
 }

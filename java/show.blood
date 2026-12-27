@@ -2,7 +2,7 @@
 namespace java
 
 /// An update looks the same to every Java player, so it is encoded once a turn.
-struct Cache { bytes: std.bytes.Bytes = std.bytes.Bytes.new(), spans: Map<u32, (u64, u64)> = Map.new() }
+struct Cache { bytes: std.bytes.Bytes = std.bytes.Bytes.new(), spans: Vec<Option<(u64, u64)>> }
 
 const KEEP_ALIVE: u32 = 200
 
@@ -18,15 +18,15 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<
     let mail = p.mail.clone()
     let watched = g.watches(Player { id })
     for i in mail {
-        if !cache.spans.contains(i) {
+        if cache.spans[i] is .None {
             let from = cache.bytes.len()
             let plain = std.bytes.Bytes.new()
             encode(mut plain, mut known, s, s.updates[i])
             let at: u64 = 0
             while next_frame(plain, mut at, false) is .Packet(raw) { put_frame(mut cache.bytes, raw, l.packs_out) }
-            cache.spans.insert(i, (from, cache.bytes.len()))
+            cache.spans[i] = .Some((from, cache.bytes.len()))
         }
-        let (from, to) = cache.spans.get_cloned(i) ?? (0, 0)
+        let (from, to) = cache.spans[i] ?? (0, 0)
         if watched { tap(mut l, s, mut g, id, cache.bytes.view_range(from, to)) } else { l.output.push_bytes(cache.bytes.view_range(from, to)) }
         own(mut l, s, id, s.updates[i])
     }

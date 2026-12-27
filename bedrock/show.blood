@@ -2,7 +2,7 @@
 namespace bedrock
 
 /// An update looks the same to every Bedrock player, so it is encoded once a turn.
-struct Cache { packets: Map<u32, Vec<Vec<u8>>> = Map.new() }
+struct Cache { packets: Vec<Option<Vec<Vec<u8>>>> }
 
 /// Queues a player's updates of this turn.
 fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut known: Vec<u16>, s: bloodyhell.Server, mut g: G) {
@@ -13,12 +13,13 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
     let watched = g.watches(Player { id })
     for i in mail {
         own(mut l, s, id, s.updates[i])
-        if !cache.packets.contains(i) {
+        if cache.packets[i] is .None {
             let o: Vec<Vec<u8>> = []
             encode(mut o, skins, mut known, s, s.updates[i])
-            cache.packets.insert(i, o)
+            cache.packets[i] = .Some(o)
         }
-        for bytes in cache.packets.get_cloned(i) ?? [] {
+        let .Some(packets) = cache.packets[i] else { continue }
+        for bytes in packets {
             if !watched {
                 l.out.push(bytes.clone())
                 continue

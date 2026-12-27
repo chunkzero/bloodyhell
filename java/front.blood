@@ -209,7 +209,7 @@ priv fn Front.drop_closed<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyh
 /// Sends everyone their updates.
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
     let from = std.perf.now_ns()
-    let cache = Cache {}
+    let cache = Cache { spans: Vec.filled(s.updates.len(), .None) }
     for i in 0..f.links.len() {
         if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, s, mut g) }
         f.timing.bytes_out += f.links[i].write()

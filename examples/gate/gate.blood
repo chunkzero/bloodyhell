@@ -134,7 +134,7 @@ fn App.turn(mut a: App) needs { std.sys.Host, std.sys.Threads } {
     a.server.clear()
     for line in std.mem.take(mut a.game.log) { std.sys.Stdio.eprintln(line) }
     a.measure()
-    std.sys.Clock.sleep(a.server.rest())
+    a.bedrock.rest(a.server.rest())
 }
 
 /// Says every five seconds what a turn costs.
