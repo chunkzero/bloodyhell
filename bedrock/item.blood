@@ -31,7 +31,7 @@ priv fn meta(s: bloodyhell.Stack) -> u32 {
     own
 }
 
-priv fn block_name(b: mc.Block) -> str { bedrock.data.BLOCK_NAMES[mc.data.KIND[b.id]].clone() }
+fn block_name(b: mc.Block) -> str { bedrock.data.BLOCK_NAMES[mc.data.KIND[b.id]].clone() }
 
 /// A stack inside of another item.
 priv fn held(s: bloodyhell.Stack, slot: u64) -> mc.Nbt {
@@ -103,7 +103,7 @@ priv fn nbt(s: bloodyhell.Stack) -> Option<mc.Nbt> {
     }
     if x.trim is .Some(t) { o.push(("Trim", .Compound([("Material", .Str(t.material.name())), ("Pattern", .Str(t.pattern.name()))]))) }
     if !x.patterns.is_empty() {
-        let layers: Vec<mc.Nbt> = [.Compound([("pattern", .Str(l.pattern.name())), ("color", .Str(DYES[l.color.id()].clone()))]) for l in x.patterns]
+        let layers: Vec<mc.Nbt> = [.Compound([("pattern", .Str(l.pattern.name())), ("color", .Str(bloodyhell.DYE_NAMES[l.color.id()].clone()))]) for l in x.patterns]
         o.push(("Patterns", .List(patterns(.Compound([("patterns", .List(layers))])))))
     }
     if x.map is .Some(id) { o.append_move([("map_uuid", .Long(id.to_i64())), ("map_display_players", .Byte(1))]) }

@@ -1,0 +1,76 @@
+/// Signs, toasts, maps and more of `bloodyhell.Display` as Bedrock packets.
+namespace bedrock
+
+fn put_extra(mut o: Vec<Vec<u8>>, d: bloodyhell.Display) {
+    match d {
+        .EditSign { at, front } => add(mut o, bedrock.wire.packet.OpenSign { pos: at, front }),
+        // Nobody waits for the answer to a form without a number.
+        .Book { book: b } => add(mut o, bedrock.wire.packet.ModalFormRequest {
+            id: 0, json: std.bytes.of_str(form_json(bloodyhell.Form { title: mc.Text.of(b.title), body: b.pages.clone(), leave: .Some(bloodyhell.Button { label: mc.Text.translated("gui.done"), line: "" }) })),
+        }),
+        .Toast { title, about, .. } => add(mut o, bedrock.wire.packet.ToastRequest { title: title.to_legacy(), message: about.to_legacy() }),
+        .Map { map, part, marks } => {
+            let p = bedrock.wire.packet.ClientboundMapItemData {
+                map: map.to_i64(), scale: .Some(0),
+                objects: .Some([bedrock.wire.MapObject { kind: .Block, pos: .Some(mc.BlockPos.new(i.to_i32(), 0, 0)) } for i in 0..marks.len()]),
+                decorations: .Some([bedrock.wire.MapDecoration {
+                    kind: match m.kind { .Player => .White, .Frame => .Green, .RedMarker => .Red, .BlueMarker => .Blue, .TargetX | .RedX => .CrossWhite, .TargetPoint => .TriangleRed },
+                    color: if m.kind is .RedX { 0xff0000ff } else { 0xffffffff }, rotation: m.turn & 15, x: (m.x * 2).wrapping_sub(128).to_u8(), y: (m.y * 2).wrapping_sub(128).to_u8(), label: m.name.clone(),
+                } for m in marks]),
+            }
+            if !part.pixels.is_empty() {
+                p.width = .Some(part.width.to_i32())
+                p.height = .Some((part.pixels.len() / part.width.to_u64()).to_i32())
+                p.x = .Some(part.x.to_i32())
+                p.y = .Some(part.y.to_i32())
+                p.pixels = .Some([if c >> 24 != 0 { 0u32 } else { 0xff000000 | (c & 255) << 16 | (c & 0xff00) | c >> 16 } for c in part.pixels])
+            }
+            add(mut o, p)
+        }
+        .Rules(r) => add(mut o, bedrock.wire.packet.GameRulesChanged { rules: [
+            bedrock.wire.GameRule { name: "showcoordinates", value: .Bool(r.coordinates) }, bedrock.wire.GameRule { name: "doimmediaterespawn", value: .Bool(r.instant_respawn) },
+        ] }),
+        _ => (),
+    }
+}
+
+fn Link.show_waypoint(mut l: Link, name: str, way: Option<bloodyhell.Waypoint>) {
+    let w = bedrock.wire.Waypoint { group: mc.name_uuid(name), changed: 0, action: .Remove }
+    if way is .Some(at) {
+        w = bedrock.wire.Waypoint {
+            changed: 1 | 2 | 8, visible: .Some(true), pos: .Some(bedrock.wire.WaypointPosition { pos: at.at, dimension: l.dimension }),
+            color: .Some(((at.color ?? 0xffffff) | 0xff000000).cast_signed()), action: .Add, ..w
+        }
+    }
+    l.send(bedrock.wire.packet.LocatorBar { waypoints: [w] })
+}
+
+/// The lines of the side they were asked to write on.
+fn signed<G: bloodyhell.Game>(mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.packet.BlockActorData) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some((_, front)) = p.signing else { return }
+    let .Some(side) = a.nbt.get_view(if front { "FrontText" } else { "BackText" }) else { return }
+    let .Some(.Str(text)) = side.get_view("Text") else { return }
+    s.signed(mut g, id, a.pos, text.clone().split("\n"))
+}
+
+/// Clients change one page at a time and count on the server to keep the rest.
+fn wrote<G: bloodyhell.Game>(mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, e: bedrock.wire.packet.BookEdit) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    if e.slot < 0 || e.slot > 8 { return }
+    let slot = e.slot.to_u32()
+    let pages: Vec<str> = if p.slots[slot].more().book is .Some(b) { [t.to_plain() for t in b.pages] } else { [] }
+    let title: Option<str> = .None
+    match e.change {
+        .ReplacePage { page, text, .. } => {
+            if page < 0 || page >= 50 { return }
+            while pages.len() <= page.to_u64() { pages.push("") }
+            pages[page.to_u64()] = text.clone()
+        }
+        .AddPage { page, text, .. } => if page >= 0 && page.to_u64() <= pages.len() { let _ = try pages.insert(page.to_u64(), text.clone()) },
+        .DeletePage { page } => if page >= 0 && page.to_u64() < pages.len() { let _ = try pages.remove(page.to_u64()) },
+        .SwapPages { page, with } => if page >= 0 && with >= 0 && page.to_u64() < pages.len() && with.to_u64() < pages.len() { pages.swap(page.to_u64(), with.to_u64()) },
+        .Sign { title: t, .. } => title = .Some(t.clone()),
+    }
+    s.wrote(mut g, id, slot, pages, title)
+}

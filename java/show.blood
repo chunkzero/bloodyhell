@@ -95,6 +95,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Close { .. } => l.close(),
         .Status { inventory } => l.show_status(s, inventory),
         .Kick { .. } => l.closing = true,
+        .Display(d) => l.own_extra(s, id, d),
         _ => (),
     }
 }

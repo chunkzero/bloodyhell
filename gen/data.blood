@@ -50,7 +50,7 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
     item_table(std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?)?
     let events = std.json.Value.parse_bytes(jar.bytes("$JAR/world_events.json", zip.Options.default())?)?
     world_events(events)?
-    java_registries(registries)?
+    java_registries(jar, registries)?
     bedrock_blocks(states)?
     bedrock_items(registries)?
     bedrock_creative(registries, sorted("enchantment")?)?
@@ -268,7 +268,7 @@ priv fn item_table(items: std.json.Value) needs { std.sys.Fs } fails { std.sys.I
     save("data/generated", "items", o)?
 }
 
-priv fn java_registries(static: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
+priv fn java_registries(jar: zip.Archive, static: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad, std.Malformed, zip.Error } {
     let o = "namespace java.registry\n\n"
     let root = ".cache/vanilla/out/data/minecraft"
     let synced = SYNCED.split(" ")
@@ -306,6 +306,10 @@ priv fn java_registries(static: std.json.Value) needs { std.sys.Fs } fails { Bad
     let bytes = whole.into_vec()
     o.push("/// What a client has to be told the ids of. It knows the contents itself.\npub const SYNCED: [Registry; ${table.len()}] = ${array(table)}\n\n")
     o.push(byte_const("The body of the tags packet.", "TAGS", bytes))
+    let colors = std.json.Value.parse_bytes(jar.bytes("$JAR/map_colors.json", zip.Options.default())?)?
+    let shades = Vec.filled(colors.len(), "0")
+    for i in 0..colors.len() { if colors.at_view(i) is .Some(c) { shades[number(c, "id").to_u64()] = "${number(c, "color")}" } }
+    o.push("\n/// Colors of maps, `0xrrggbb`.\npub const MAP_COLORS: [u32; ${shades.len()}] = ${array(shades)}\n")
     save("java/generated", "registry", o)?
 }
 

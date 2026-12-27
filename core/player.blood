@@ -42,6 +42,8 @@ pub struct Player {
     quota: f32 = 0.0
     pub mining: mc.Mining = mc.Mining {}
     digging: Option<Digging> = .None
+    /// The sign they may write on, and whether its front.
+    pub signing: Option<(mc.BlockPos, bool)> = .None
 }
 
 pub const SLOTS: u64 = 47

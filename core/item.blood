@@ -99,6 +99,9 @@ pub enum Dye { White, Orange, Magenta, LightBlue, Yellow, Lime, Pink, Gray, Ligh
 
 pub const DYES: [Dye; 16] = [.White, .Orange, .Magenta, .LightBlue, .Yellow, .Lime, .Pink, .Gray, .LightGray, .Cyan, .Purple, .Blue, .Brown, .Green, .Red, .Black]
 
+/// As blocks and signs name them.
+pub const DYE_NAMES: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+
 pub fn Dye.id(d: Dye) -> u64 {
     for i in 0..16u64 { if DYES[i] == d { return i } }
     0

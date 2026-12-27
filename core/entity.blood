@@ -14,6 +14,8 @@ pub struct Entity {
     pub glowing: bool = false
     /// Shown above it. A player's own name is shown without this.
     pub name: Option<mc.Text> = .None
+    /// The game's own words for it, which selectors find: `@e[tag=boss]`.
+    pub tags: Vec<str> = []
     /// Blocks per tick.
     pub velocity: mc.Vec3 = mc.Vec3 {}
     /// Set for what moves by itself, such as `Motion.of(kind)`.

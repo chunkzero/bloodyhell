@@ -1,0 +1,65 @@
+/// Signs and books: showing them and what players write.
+namespace bloodyhell
+
+const MAX_PAGES: u64 = 100
+
+/// One side of a sign, for `sign`.
+@derive(Eq)
+pub struct SignSide { pub lines: Vec<mc.Text> = [], pub color: Dye = .Black, pub glows: bool = false }
+
+pub fn SignSide.of(lines: [str]) -> SignSide { SignSide { lines: [mc.Text.of(l) for l in lines] } }
+
+/// What a sign carries: `s.set_block(w, at, mc.block.OAK_SIGN, bloodyhell.sign(bloodyhell.SignSide.of(["Shop"])))`.
+pub fn sign(front: SignSide, back: SignSide = SignSide {}) -> mc.Nbt { .Compound([("front_text", front.to_nbt()), ("back_text", back.to_nbt())]) }
+
+fn SignSide.to_nbt(x: SignSide) -> mc.Nbt {
+    // A list holds one kind of thing, so lines without a look are written out too.
+    let lines: Vec<mc.Nbt> = [if i < x.lines.len() { x.lines[i].to_nbt() } else { .Str("") } for i in 0..4u64]
+    let messages: Vec<mc.Nbt> = [if l is .Str(t) { .Compound([("text", .Str(t.clone()))]) } else { l.clone() } for l in lines]
+    .Compound([("messages", .List(messages)), ("color", .Str(DYE_NAMES[x.color.id()].clone())), ("has_glowing_text", .Byte(if x.glows { 1 } else { 0 }))])
+}
+
+/// Lets a player write on a sign, whose text then comes as `Event.Sign`. False if there is none in their reach.
+pub fn Server.edit_sign(mut s: Server, id: EntityId, at: mc.BlockPos, front: bool = true) -> bool {
+    let .Some(w) = s.reach(id, at) else { return false }
+    if !s.block(w, at).is("all_signs") { return false }
+    let _ = s.players.modify(id) { p => p.signing = .Some((at, front)) }
+    s.display([id], .EditSign { at, front })
+    true
+}
+
+/// Front ends call this with what was written on the sign.
+pub fn Server.signed<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos, lines: Vec<str>) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some((place, front)) = p.signing else { return }
+    if place != at { return }
+    let _ = s.players.modify(id) { p => p.signing = .None }
+    let .Some(w) = s.reach(id, at) else { return }
+    let lines = [if i < lines.len() { lines[i].clone() } else { "" } for i in 0..4u64]
+    let fits = s.block(w, at).is("all_signs") && !lines.any { l => l.len() > 384 }
+    if !fits || g.on(mut s, .Sign { player: id, at, front, lines: lines.clone() }) is .Deny { return s.post([id], .BlockData { world: w, at }) }
+    let key = if front { "front_text" } else { "back_text" }
+    // Its color stays.
+    let nbt = s.block_nbt(w, at)
+    let side: Vec<(str, mc.Nbt)> = if nbt.get_view(key) is .Some(.Compound(es)) { es.filter { e => e.0 != "messages" } } else { [] }
+    side.push(("messages", .List([.Str(l.clone()) for l in lines])))
+    let all: Vec<(str, mc.Nbt)> = if nbt is .Compound(es) { es.filter { e => e.0 != key } } else { [] }
+    all.push((key, .Compound(side)))
+    let _ = s.set_block_nbt(w, at, .Compound(all))
+}
+
+/// Opens a book to read, without giving it to them. Bedrock can't do that and shows a form with the pages.
+pub fn Server.show_book(mut s: Server, to: [EntityId], book: Book) { s.display(to, .Book { book: book.clone() }) }
+
+/// Front ends call this when someone wrote in the book in that slot. With a title it is signed, which ends the writing.
+pub fn Server.wrote<G: Game>(mut s: Server, mut g: G, id: EntityId, slot: u32, pages: [str], title: Option<str>) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    if slot > 8 && slot != OFF_HAND { return }
+    let old = p.slots[slot].clone()
+    if old.item != mc.item.WRITABLE_BOOK { return }
+    let book = Book { pages: [mc.Text.of(p) for p in pages], title: title.clone() ?? "", author: if title.is_some() { p.name.clone() } else { "" } }
+    let fits = pages.len() <= MAX_PAGES && !pages.any { p => std.text.char_count(p) > 1024 } && std.text.char_count(book.title) <= 32
+    if !fits || g.on(mut s, .Write { player: id, slot, book: book.clone(), signed: title.is_some() }) is .Deny { return s.set_slot(id, slot, old) }
+    let new = old.with { x => x.book = .Some(book.clone()) }
+    s.set_slot(id, slot, if title.is_some() { Stack { item: mc.item.WRITTEN_BOOK, ..new } } else { new })
+}

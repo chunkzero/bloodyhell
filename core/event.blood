@@ -51,6 +51,14 @@ pub enum Event {
     Close { player: EntityId, inventory: InventoryId }
     /// They used what an inventory's window has besides slots.
     Input { player: EntityId, inventory: InventoryId, input: WindowInput }
+    /// They wrote on a sign that `edit_sign` opened. `Deny` keeps the old text.
+    Sign { player: EntityId, at: mc.BlockPos, front: bool, lines: Vec<str> }
+    /// They wrote in a book they hold in `slot`, or signed it. `Deny` keeps the old one.
+    Write { player: EntityId, slot: u32, book: Book, signed: bool }
+    /// A Bedrock player sees a map their client doesn't know. Answer with `draw_map`.
+    NeedMap { player: EntityId, map: u32 }
+    /// A Java player opened the statistics. Answer with `show_stats`.
+    WantStats { player: EntityId }
     /// Something shot is about to hit a block or something living. It gets stuck in a block unless denied, and
     /// goes on through an entity. Remove it, move it or change its velocity here for anything else.
     Hit { shot: EntityId, hit: Hit }

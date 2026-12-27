@@ -1,0 +1,41 @@
+/// Advancements and toasts.
+namespace bloodyhell
+
+/// How an advancement is framed and announced.
+@derive(Copy, Eq)
+pub enum Frame { Task, Goal, Challenge }
+
+/// One without a `parent` is a tab of its own in the advancement screen.
+@derive(Eq)
+pub struct Advancement {
+    /// Such as `mygame:first_win`.
+    pub id: str
+    pub parent: str = ""
+    pub title: mc.Text
+    pub about: mc.Text = mc.Text {}
+    pub icon: Stack
+    pub frame: Frame = .Task
+    /// Its place in the tab, in steps of one icon.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// The texture behind a tab, such as `minecraft:block/stone`.
+    pub background: str = "minecraft:block/stone"
+    pub hidden: bool = false
+    pub done: bool = false
+}
+
+/// Replaces the advancements these players see. Bedrock's achievements belong to its own account system, so there
+/// only `achieve` shows something.
+pub fn Server.show_advancements(mut s: Server, to: [EntityId], all: Vec<Advancement>) { s.display(to, .Advancements { all: all.clone() }) }
+
+/// Marks one of those shown as done, or as not done. With `toast` a small window tells them.
+pub fn Server.achieve(mut s: Server, to: [EntityId], a: Advancement, done: bool = true, toast: bool = true) {
+    s.display(to, .Achieve { id: a.id.clone(), done })
+    if done && toast { s.show_toast(to, a.icon, a.title, a.frame) }
+}
+
+/// A small window in the corner for a few seconds. Bedrock shows `about` below the title, where Java says what `frame` it
+/// is, and no icon.
+pub fn Server.show_toast(mut s: Server, to: [EntityId], icon: Stack, title: mc.Text, frame: Frame = .Task, about: mc.Text = mc.Text {}) {
+    s.display(to, .Toast { icon: icon.clone(), title: title.clone(), frame, about: about.clone() })
+}

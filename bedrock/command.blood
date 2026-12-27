@@ -71,6 +71,7 @@ priv fn Enums.fields(mut e: Enums, fields: Vec<bloodyhell.Field>) -> Vec<Vec<bed
 priv fn Enums.field(mut e: Enums, f: bloodyhell.Field) -> Vec<Vec<bedrock.wire.CommandParameter>> {
     match f.shape {
         .Value(kind) => {
+            if kind is .Column { return [[parameter("x", VALID | 4), parameter("z", VALID | 4)]] }
             if kind is .Rotation { return [[parameter("yaw", VALID | 4), parameter("pitch", VALID | 4)]] }
             let to = if f.ask {
                 e.open.push(bedrock.wire.DynamicEnum { name: "${f.name}${e.open.len()}", values: f.options.clone() })
@@ -112,7 +113,7 @@ priv fn Enums.kind(mut e: Enums, k: bloodyhell.Kind) -> u32 {
         .Float { .. } => return VALID | 3,
         .Entities { .. } => return VALID | 8,
         .IntRange => return VALID | 23,
-        .Text | .Ticks | .Uuid | .Color | .FloatRange | .Rotation => return VALID | 56,
+        .Text | .Ticks | .Uuid | .Color | .FloatRange | .Rotation | .Column => return VALID | 56,
         .BlockPos => return VALID | 64,
         .Point => return VALID | 65,
         .Rest => return VALID | 70,

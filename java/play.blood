@@ -43,7 +43,10 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             if s.players.get_view(id) is .Some(p) { l.window.dirty.push(.Own(p.held)) }
             l.done = std.num.max(l.done, u.sequence)
         }
-        .UseItem(u) => l.done = std.num.max(l.done, u.sequence),
+        .UseItem(u) => {
+            l.done = std.num.max(l.done, u.sequence)
+            if u.hand is .Main && s.players.get_view(id) is .Some(p) && p.holding().item == mc.item.WRITTEN_BOOK { l.send(java.wire.server.OpenBook {}) }
+        }
         .SetCreativeModeSlot(c) => l.create(mut s, mut g, id, c),
         .ContainerClick(c) => l.click(mut s, mut g, id, c),
         .ContainerClose(_) => {
@@ -67,6 +70,9 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
             .FailedDownload | .InvalidUrl | .FailedReload => .Failed,
         }),
+        .SignUpdate(u) => s.signed(mut g, id, block_pos(u.pos), [u.lines[i].clone() for i in 0..4u64]),
+        .EditBook(b) => s.wrote(mut g, id, b.slot.to_u32(), b.pages, b.title),
+        .ClientCommand(c) => if c.command is .RequestStats { let _ = g.on(mut s, .WantStats { player: id }) },
         .CookieResponse(c) => s.cookie_answered(mut g, id, c.key, c.value),
         _ => (),
     }

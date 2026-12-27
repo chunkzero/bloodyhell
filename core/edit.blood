@@ -98,6 +98,14 @@ fn Server.stir<G: Game>(mut s: Server, mut g: G) {
                 join = world.joins
             }
             let .Some(p) = next else { break }
+            if join && s.block(w, p).is("rails") {
+                // One step up or down they join as well.
+                for f in SIDES { for at in [p.next(f).next(.Up), p.next(f).next(.Down)] {
+                    let rail = s.block(w, at)
+                    let joined = s.joined(w, at, rail)
+                    if rail.is("rails") && joined != rail { let _ = s.set_block(w, at, joined) }
+                } }
+            }
             for f in mc.FACES {
                 let at = p.next(f)
                 let block = s.block(w, at)

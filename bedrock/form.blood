@@ -7,13 +7,18 @@ fn form_json(f: bloodyhell.Form) -> str {
         let buttons = f.buttons.clone()
         if f.leave is .Some(b) { buttons.push(b.clone()) }
         let body = [t.to_legacy() for t in f.body]
-        return "{\"type\":\"form\",\"title\":${styled(f.title)},\"content\":${std.json.encode(joined(body, "\n"))},\"buttons\":[${joined([element("button", b.label, "") for b in buttons], ",")}]}"
+        return "{\"type\":\"form\",\"title\":${styled(f.title)},\"content\":${std.json.encode(joined(body, "\n"))},\"buttons\":[${joined([element("button", b.label, button_picture(b.picture)) for b in buttons], ",")}]}"
     }
     let content: Vec<str> = [element("label", t, "") for t in f.body]
     for n in f.inputs { content.push(input(n)) }
     if f.buttons.len() > 1 { content.push(dropdown(f.title, f.buttons, 0)) }
     let submit = if f.buttons.len() == 1 { ",\"submit\":${styled(f.buttons[0].label)}" } else { "" }
     "{\"type\":\"custom_form\",\"title\":${styled(f.title)},\"content\":[${joined(content, ",")}]$submit}"
+}
+
+priv fn button_picture(at: str) -> str {
+    if at.is_empty() { return "" }
+    ",\"image\":{\"type\":\"${if at.starts_with("http") { "url" } else { "path" }}\",\"data\":${std.json.encode(at)}}"
 }
 
 priv fn input(n: bloodyhell.Input) -> str {
