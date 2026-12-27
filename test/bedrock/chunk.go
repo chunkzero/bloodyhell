@@ -46,10 +46,11 @@ type terrain struct {
 	dimension int32
 	ranges    map[int32][2]int32 // Lowest sub chunk and number of sub chunks per dimension.
 	columns   map[[2]int32][]subChunk
+	actors    map[[3]int32]map[string]any // What the server said about signs, chests and the like.
 }
 
 func newTerrain() *terrain {
-	return &terrain{ranges: map[int32][2]int32{0: {-4, 24}, 1: {0, 8}, 2: {0, 16}}, columns: map[[2]int32][]subChunk{}}
+	return &terrain{ranges: map[int32][2]int32{0: {-4, 24}, 1: {0, 8}, 2: {0, 16}}, columns: map[[2]int32][]subChunk{}, actors: map[[3]int32]map[string]any{}}
 }
 
 // resolve turns a block ID as sent over the network into an index in the vanilla palette.
@@ -138,7 +139,7 @@ func (t *terrain) levelChunk(pk *packet.LevelChunk) (request int32, err error) {
 	if requestMode && buf.Len() != 0 {
 		return 0, fmt.Errorf("%d bytes after the biomes of a chunk without sub chunks", buf.Len())
 	}
-	if err := readBlockEntities(buf, pk.Position.X(), pk.Position.Z()); err != nil {
+	if err := t.readBlockEntities(buf, pk.Position.X(), pk.Position.Z()); err != nil {
 		return 0, err
 	}
 	if requestMode {
@@ -171,7 +172,7 @@ func (t *terrain) subChunk(centre protocol.SubChunkPos, e protocol.SubChunkEntry
 	case protocol.SubChunkResultSuccess:
 		buf := bytes.NewBuffer(payload)
 		if sub, err = t.readSubChunk(buf, y); err == nil {
-			err = readBlockEntities(buf, x, z)
+			err = t.readBlockEntities(buf, x, z)
 		}
 		if err != nil {
 			return false, err
@@ -271,7 +272,7 @@ func readStorage(buf *bytes.Buffer, resolve func(uint32) (uint32, error)) (*stor
 	return s, nil
 }
 
-func readBlockEntities(buf *bytes.Buffer, chunkX, chunkZ int32) error {
+func (t *terrain) readBlockEntities(buf *bytes.Buffer, chunkX, chunkZ int32) error {
 	for buf.Len() > 0 {
 		var data map[string]any
 		if err := nbt.NewDecoderWithEncoding(buf, nbt.NetworkLittleEndian).Decode(&data); err != nil {
@@ -282,6 +283,8 @@ func readBlockEntities(buf *bytes.Buffer, chunkX, chunkZ int32) error {
 		if !okX || !okZ || x>>4 != chunkX || z>>4 != chunkZ {
 			return fmt.Errorf("block entity %v is not in chunk %d %d", data, chunkX, chunkZ)
 		}
+		y, _ := data["y"].(int32)
+		t.actors[[3]int32{x, y, z}] = data
 	}
 	return nil
 }

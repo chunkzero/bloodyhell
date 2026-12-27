@@ -5,11 +5,13 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.util.*;
-import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.*;
+import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.ticks.ProtoChunkTicks;
 import net.minecraft.world.level.storage.TagValueInput;
 
 /** The chunks received so far. Problems that the real client passes over in silence become warnings. */
@@ -65,7 +67,14 @@ final class World {
         FriendlyByteBuf buffer = data.getReadBuffer();
         for (int i = 0; i < column.sections.length; i++) {
             var section = column.sections[i] = new LevelChunkSection(containers);
-            section.read(buffer);
+            int from = buffer.readerIndex();
+            try {
+                section.read(buffer);
+            } catch (RuntimeException e) {
+                byte[] start = new byte[Math.min(24, buffer.writerIndex() - from)];
+                buffer.getBytes(from, start);
+                throw new IllegalStateException("chunk " + x + "," + z + " section " + i + " from byte " + from + ": " + HexFormat.of().formatHex(start), e);
+            }
             boolean onlyAir = section.hasOnlyAir(), fluid = section.hasFluid();
             section.recalcBlockCounts();
             if (onlyAir != section.hasOnlyAir() || fluid != section.hasFluid())
@@ -150,7 +159,7 @@ final class World {
         }
         Column column = column(pos.getX() >> 4, pos.getZ() >> 4);
         CompoundTag tag = column.blockEntities.get(pos);
-        var biome = column.sections[pos.getY() - minY >> 4].getBiome((pos.getX() & 15) >> 2, (pos.getY() & 15) >> 2, (pos.getZ() & 15) >> 2);
+        var biome = column.sections[pos.getY() - minY >> 4].getBiome(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
         Peer.emit("block", "x", pos.getX(), "y", pos.getY(), "z", pos.getZ(), "loaded", true,
                 "state", BlockStateParser.serialize(state), "stateId", Block.getId(state), "biome", biome.getRegisteredName(),
                 "skyLight", light(column.sky, pos), "blockLight", light(column.block, pos), "blockEntity", tag == null ? null : tag.toString());
@@ -160,6 +169,51 @@ final class World {
     private Integer light(DataLayer[] layers, BlockPos pos) {
         DataLayer layer = layers[(pos.getY() - minY >> 4) + 1];
         return layer == null ? null : layer.get(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+    }
+
+    /** Lights the received blocks with vanilla's engine and compares, in chunks whose neighbors are all here. */
+    void compareLight(boolean sky) {
+        var bounds = LevelHeightAccessor.create(minY, height);
+        Map<ChunkPos, ProtoChunk> chunks = new HashMap<>();
+        columns.forEach((pos, column) -> {
+            var chunk = new ProtoChunk(pos, UpgradeData.EMPTY, column.sections, new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), bounds, containers, null);
+            chunk.initializeLightSources();
+            chunks.put(pos, chunk);
+        });
+        var engine = new LevelLightEngine(new LightChunkGetter() {
+            @Override public LightChunk getChunkForLighting(int x, int z) { return chunks.get(new ChunkPos(x, z)); }
+            @Override public BlockGetter getLevel() { return EmptyBlockGetter.INSTANCE; }
+        }, true, sky);
+        chunks.forEach((pos, chunk) -> {
+            for (int i = 0; i < chunk.getSections().length; i++)
+                if (!chunk.getSections()[i].hasOnlyAir()) engine.updateSectionStatus(SectionPos.of(pos, (minY >> 4) + i), false);
+        });
+        chunks.keySet().forEach(engine::propagateLightSources);
+        engine.runLightUpdates();
+        int compared = 0, wrong = 0, lit = 0;
+        String first = null;
+        var at = new BlockPos.MutableBlockPos();
+        for (var entry : columns.entrySet()) {
+            ChunkPos pos = entry.getKey();
+            boolean inside = true;
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) inside &= columns.containsKey(new ChunkPos(pos.x() + dx, pos.z() + dz));
+            if (!inside) continue;
+            compared++;
+            for (LightLayer layer : sky ? LightLayer.values() : new LightLayer[] {LightLayer.BLOCK}) {
+                var listener = engine.getLayerListener(layer);
+                DataLayer[] ours = layer == LightLayer.SKY ? entry.getValue().sky : entry.getValue().block;
+                for (int i = 0; i < height; i++)
+                    for (int k = 0; k < 256; k++) {
+                        at.set(pos.getMinBlockX() + (k & 15), minY + i, pos.getMinBlockZ() + (k >> 4));
+                        int want = listener.getLightValue(at), got = ours[(i >> 4) + 1] == null ? -1 : ours[(i >> 4) + 1].get(k & 15, i & 15, k >> 4);
+                        if (want != 0 && want != 15) lit++;
+                        if (want == got) continue;
+                        wrong++;
+                        if (first == null) first = layer + " at " + at.toShortString() + ": " + got + " instead of " + want;
+                    }
+            }
+        }
+        Peer.emit("light", "chunks", compared, "partlyLit", lit, "wrong", wrong, "first", first);
     }
 
     static void warn(String message) {

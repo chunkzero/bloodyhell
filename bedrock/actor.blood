@@ -1,0 +1,102 @@
+/// What signs, chests and other blocks carry, from Java's form to Bedrock's.
+namespace bedrock
+
+/// In the order dyes are numbered.
+const DYES: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+
+/// The color of a sign's text for each dye.
+const INKS: [u32; 16] = [
+    0xf0f0f0, 0xf9801d, 0xc74ebd, 0x3ab3da, 0xfed83d, 0x80c71f, 0xf38baa, 0x474f52, 0x9d9d97, 0x169c9c, 0x8932b8, 0x3c44aa, 0x835432, 0x5e7c16, 0xb02e26, 0x000000,
+]
+
+/// Bedrock's short names for banner patterns.
+const PATTERNS: str = "square_bottom_left=bl square_bottom_right=br square_top_left=tl square_top_right=tr stripe_bottom=bs stripe_top=ts stripe_left=ls stripe_right=rs stripe_center=cs stripe_middle=ms stripe_downright=drs stripe_downleft=dls small_stripes=ss cross=cr straight_cross=sc triangle_bottom=bt triangle_top=tt triangles_bottom=bts triangles_top=tts diagonal_left=ld diagonal_up_right=rd diagonal_up_left=lud diagonal_right=rud circle=mc rhombus=mr half_vertical=vh half_horizontal=hh half_vertical_right=vhr half_horizontal_bottom=hhb border=bo curly_border=cbo gradient=gra gradient_up=gru bricks=bri globe=glo creeper=cre skull=sku flower=flo mojang=moj piglin=pig flow=flw guster=gus"
+
+/// The dye a name starts with, such as that of `light_blue_bed`.
+priv fn dye(name: str) -> u64 {
+    for i in 0..16u64 { if name == DYES[i] || name.starts_with("${DYES[i]}_") { return i } }
+    0
+}
+
+/// What Bedrock has to know about a block besides its state. Nothing for blocks that carry nothing there.
+fn actor(at: mc.BlockPos, b: mc.Block, nbt: mc.Nbt) -> Option<mc.Nbt> {
+    let kind = b.entity()?.name()
+    let face = b.facing() ?? .North
+    let (id, more): (str, Vec<(str, mc.Nbt)>) = match kind {
+        "sign" | "hanging_sign" => (if kind == "sign" { "Sign" } else { "HangingSign" }, [
+            ("IsWaxed", .Byte(if nbt.get_view("is_waxed") is .Some(.Byte(x)) && x != 0 { 1 } else { 0 })),
+            ("FrontText", written(nbt.get_view("front_text"))), ("BackText", written(nbt.get_view("back_text"))),
+        ]),
+        "banner" => ("Banner", [("Base", .Int(15 - dye(b.name()).to_i32())), ("Type", .Int(0)), ("Patterns", .List(patterns(nbt)))]),
+        "skull" => ("Skull", [("SkullType", .Byte(-1)), ("Rotation", .Float(turned(b)))]),
+        "shulker_box" => ("ShulkerBox", [("facing", .Byte(face.id().to_i8()))]),
+        "chest" | "trapped_chest" => {
+            // A double chest is two that name each other.
+            let partner = match b.get("type") ?? "single" { "left" => face.clockwise(), "right" => face.clockwise().opposite(), _ => mc.Face.Up }
+            let other = at.next(partner)
+            ("Chest", if partner is .Up { [] } else { [("pairx", .Int(other.x)), ("pairz", .Int(other.z)), ("pairlead", .Byte(if b.get("type") == .Some("left") { 1 } else { 0 }))] })
+        }
+        "enchanting_table" => ("EnchantTable", []),
+        "piston" => return .None,
+        _ => (camel(kind), []),
+    }
+    let all: Vec<(str, mc.Nbt)> = [("id", .Str(id)), ("x", .Int(at.x)), ("y", .Int(at.y)), ("z", .Int(at.z)), ("isMovable", .Byte(1))]
+    all.append_move(more)
+    .Some(.Compound(all))
+}
+
+/// Beds have their color here, though they carry nothing on Java.
+fn actor_of(at: mc.BlockPos, b: mc.Block, nbt: mc.Nbt) -> Option<mc.Nbt> {
+    if !b.is("beds") { return actor(at, b, nbt) }
+    .Some(.Compound([("id", .Str("Bed")), ("x", .Int(at.x)), ("y", .Int(at.y)), ("z", .Int(at.z)), ("color", .Byte(dye(b.name()).to_i8()))]))
+}
+
+/// Degrees a head on the ground is turned by.
+priv fn turned(b: mc.Block) -> f32 {
+    for i in 0..16u64 { if b.get("rotation") == .Some("$i") { return i.to_f32() * 22.5 } }
+    0.0
+}
+
+/// `brewing_stand` as `BrewingStand`.
+priv fn camel(name: str) -> str {
+    let o = ""
+    for part in name.split("_") { o.push("${part[..1].upper()}${part[1..]}") }
+    o
+}
+
+priv fn written(side: Option<view mc.Nbt>) -> mc.Nbt {
+    let lines: Vec<str> = []
+    let (ink, glows) = (15u64, false)
+    if side is .Some(s) {
+        if s.get_view("messages") is .Some(.List(ms)) { for m in ms { lines.push(mc.Text.from_nbt(m).to_legacy()) } }
+        if s.get_view("color") is .Some(.Str(c)) { ink = dye(c) }
+        glows = s.get_view("has_glowing_text") is .Some(.Byte(x)) && x != 0
+    }
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() { let _ = lines.try_pop() }
+    .Compound([
+        ("Text", .Str(std.text.join(lines, "\n"))), ("SignTextColor", .Int((INKS[ink] | 0xff000000).cast_signed())), ("IgnoreLighting", .Byte(if glows { 1 } else { 0 })),
+        ("HideGlowOutline", .Byte(0)), ("PersistFormatting", .Byte(1)), ("TextOwner", .Str("")),
+    ])
+}
+
+priv fn patterns(nbt: mc.Nbt) -> Vec<mc.Nbt> {
+    let out: Vec<mc.Nbt> = []
+    let .Some(.List(ps)) = nbt.get_view("patterns") else { return out }
+    for p in ps {
+        let (.Some(.Str(name)), .Some(.Str(color))) = (p.get_view("pattern"), p.get_view("color")) else { continue }
+        let short = if name.starts_with("minecraft:") { name[10..] } else { name[..] }
+        for known in PATTERNS.split(" ") {
+            if known.starts_with("$short=") { out.push(.Compound([("Color", .Int(15 - dye(color).to_i32())), ("Pattern", .Str(known[short.len() + 1..].clone()))])) }
+        }
+    }
+    out
+}
+
+test "a sign keeps its lines and its color" {
+    let nbt: mc.Nbt = .Compound([("front_text", .Compound([("messages", .List([.Str("one"), .Str(""), .Str("three"), .Str("")])), ("color", .Str("red"))]))])
+    let .Some(a) = actor(mc.BlockPos.new(1, 2, 3), mc.block.OAK_SIGN, nbt) else { assert false }
+    assert a.get_view("id") is .Some(.Str(id)) && id == "Sign"
+    let .Some(front) = a.get_view("FrontText") else { assert false }
+    assert front.get_view("Text") is .Some(.Str(t)) && t == "one\n\nthree"
+    assert front.get_view("SignTextColor") is .Some(.Int(c)) && c == -5231066
+}

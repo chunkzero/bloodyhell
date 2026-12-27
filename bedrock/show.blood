@@ -5,7 +5,7 @@ namespace bedrock
 struct Cache { packets: Map<u32, Vec<Vec<u8>>> = Map.new() }
 
 /// Queues a player's updates of this turn.
-fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut known: Vec<u16>, s: bloodyhell.Server, mut g: G) {
+fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, mut g: G) {
     let .Some(id) = l.player else { return }
     let .Some(p) = s.players.get_view(id) else { return }
     let mail = p.mail.clone()
@@ -14,7 +14,7 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
         own(mut l, s, id, s.updates[i])
         if !cache.packets.contains(i) {
             let o: Vec<Vec<u8>> = []
-            encode(mut o, skins, mut known, s, s.updates[i])
+            encode(mut o, skins, mut chunks, s, s.updates[i])
             cache.packets.insert(i, o)
         }
         for bytes in cache.packets.get_cloned(i) ?? [] {
@@ -36,18 +36,29 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
     match u {
         .Enter { world, at } => {
             let .Some(w) = s.worlds.get_view(world) else { return }
-            if l.entered { return l.teleport(id, at) }
+            let to = dimension(w.dimension)
+            if l.entered {
+                if to == l.dimension { return l.teleport(id, at) }
+                l.dimension = to
+                l.send(bedrock.wire.packet.ChangeDimension { dimension: to, pos: eyes(at.at) })
+                l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+                // Clients wait for a word that they arrived, which they used to send themselves.
+                l.send(bedrock.wire.packet.PlayerAction { runtime_id: id.raw.to_u64(), action: .DimensionChangeDone, pos: at.at.block(), face: 0 })
+                return l.teleport(id, at)
+            }
+            l.dimension = to
             l.entered = true
             let empty = [(n.clone(), mc.Nbt.List([])) for n in ["structure_sets", "jigsaws", "processors", "template_pools"]]
             l.send(bedrock.wire.packet.JigsawStructureData { data: .Compound(empty) })
             l.send_ready(337, bedrock.data.VOXEL_SHAPES)
+            if !s.dimensions.is_empty() { l.send(dimensions(s)) }
             l.send(bedrock.wire.packet.StartGame {
                 unique_id: id.raw.to_i64(), runtime_id: id.raw.to_u64(), game_mode: mode(p.mode), pos: eyes(at.at), pitch: at.pitch, yaw: at.yaw,
-                dimension: dimension(w.dimension), world_spawn: at.at.block(), time: w.time,
+                dimension: to, world_spawn: at.at.block(), time: w.time,
                 blocks: vanilla_blocks(),
             })
             l.send_ready(162, bedrock.data.ITEM_REGISTRY)
-            l.send_ready(122, bedrock.data.BIOMES)
+            if s.biomes.is_empty() { l.send_ready(122, bedrock.data.BIOMES) } else if biomes(s) is .Some(p) { l.send(p) }
             l.send_ready(119, bedrock.data.ACTORS)
             l.send(creative_content())
             l.send(abilities(id, p.mode))
@@ -85,12 +96,28 @@ priv fn Link.teleport(mut l: Link, id: bloodyhell.EntityId, to: mc.Pos) {
 }
 
 /// What everyone who gets this update sees alike.
-priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut known: Vec<u16>, s: bloodyhell.Server, u: bloodyhell.Update) {
+priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, u: bloodyhell.Update) {
     match u {
-        .Chunk { world, at } => put_chunk(mut o, mut known, s, world, at),
+        .Chunk { world, at } => if chunks.get(s, world, at) is .Some(bytes) { o.push(bytes) },
+        .Blocks { blocks } => {
+            let corner = blocks[0].0
+            add(mut o, bedrock.wire.packet.UpdateSubChunkBlocks {
+                pos: mc.BlockPos.new(corner.x >> 4 << 4, corner.y >> 4 << 4, corner.z >> 4 << 4),
+                blocks: [bedrock.wire.BlockChange { pos: b.0, block: block_id(b.1).to_u32() } for b in blocks],
+                extra: [bedrock.wire.BlockChange { pos: b.0, block: block_id(water(b.1)).to_u32() } for b in blocks],
+            })
+            for (at, block) in blocks { put_actor(mut o, at, block, .End) }
+        }
+        .BlockData { world, at } => put_actor(mut o, at, s.block(world, at), s.block_nbt(world, at)),
+        // The client goes on by itself, at this many 65535ths a tick.
+        .Crack { at, stage, ticks, .. } => if ticks > 0 || stage < 0 {
+            let (event, data): (i32, i32) = if stage < 0 { (3601, 0) } else { (3600, 65535 / ticks.to_i32()) }
+            add(mut o, bedrock.wire.packet.LevelEvent { event, pos: mc.Vec3.new(at.x.to_f64(), at.y.to_f64(), at.z.to_f64()), data })
+        },
         .Block { at, block } => {
             add(mut o, bedrock.wire.packet.UpdateBlock { pos: at, block: block_id(block).to_u32() })
             add(mut o, bedrock.wire.packet.UpdateBlock { pos: at, block: block_id(water(block)).to_u32(), layer: 1 })
+            put_actor(mut o, at, block, .End)
         }
         .ListAdd { player } => {
             let .Some(p) = s.players.get_view(player) else { return }
@@ -115,33 +142,15 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
-        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. } | .Item { .. }
+        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. } | .Item { .. }
         | .Status { .. } => (),
     }
 }
 
 fn add<P: bedrock.wire.packet.Packet>(mut o: Vec<Vec<u8>>, p: P) { o.push(bedrock.wire.put_packet(p)) }
 
-fn dimension(d: bloodyhell.Dimension) -> i32 { match d { .Overworld => 0, .Nether => 1, .End => 2 } }
-
-/// The lowest section Bedrock has in a dimension, and how many.
-priv fn heights(d: bloodyhell.Dimension) -> (i32, i32) { match d { .Overworld => (-4, 24), .Nether => (0, 8), .End => (0, 16) } }
-
-priv fn put_chunk(mut o: Vec<Vec<u8>>, mut known: Vec<u16>, s: bloodyhell.Server, world: bloodyhell.WorldId, at: mc.ChunkPos) {
-    let .Some(w) = s.worlds.get_view(world) else { return }
-    let .Some(c) = w.chunk(at) else { return }
-    let data = std.bytes.Bytes.new()
-    let (low, count) = heights(w.dimension)
-    let air = bloodyhell.Section.filled(mc.block.AIR)
-    for y in low..low + count {
-        let i = y - w.min_y / 16
-        put_section(mut data, if i >= 0 && i < c.sections.len().to_i32() { c.sections[i.to_u64()] } else { air }, y, mut known)
-    }
-    let biome = (bedrock.data.biome(w.biome) ?? 1).to_i32()
-    for _ in 0..count { put_layer(mut data, [biome], []) }
-    // No border blocks.
-    data.push_byte(0)
-    add(mut o, bedrock.wire.packet.LevelChunk { chunk: at, dimension: dimension(w.dimension), sub_chunks: count.to_u32(), data: data.into_vec() })
+priv fn put_actor(mut o: Vec<Vec<u8>>, at: mc.BlockPos, block: mc.Block, nbt: mc.Nbt) {
+    if actor_of(at, block, nbt) is .Some(nbt) { add(mut o, bedrock.wire.packet.BlockActorData { pos: at, nbt }) }
 }
 
 priv fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {

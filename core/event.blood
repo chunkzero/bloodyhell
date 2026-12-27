@@ -30,11 +30,17 @@ pub enum Event {
     Form { player: EntityId, line: str }
     /// Once a tick at most. `Deny` puts them back.
     Move { player: EntityId, from: mc.Pos, to: mc.Pos }
+    /// Someone hit a block, and starts to dig it if it isn't broken by that. `Deny` keeps them from it.
+    Touch { player: EntityId, at: mc.BlockPos, face: mc.Face }
     Break { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// `block` is what is about to appear at `at`. To place something else, deny it and call `set_block`.
     Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// A click on a block. `Deny` also keeps the held block from being placed.
     Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
+    /// Someone wants the item of a block, with what the block carries if `data`. Creative players get it unless denied.
+    Pick { player: EntityId, at: mc.BlockPos, block: mc.Block, data: bool }
+    /// The block on this side of `at` changed. Only in worlds with `neighbors`.
+    Neighbor { world: WorldId, at: mc.BlockPos, from: mc.Face }
     /// Before a click in an inventory does anything. `at` is the slot it is about, `CURSOR` if none.
     Click { player: EntityId, click: Click, at: Slot }
     /// After it did. The place to work out what a crafting grid gives.
@@ -50,6 +56,8 @@ pub enum Event {
     Hit { shot: EntityId, hit: Hit }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
+    /// A chunk nobody sees is about to go. This is the time to save it. `Deny` keeps it.
+    Unload { world: WorldId, at: mc.ChunkPos }
     /// On Bedrock only `Loaded`, right after `Join`, for each pack that was offered. It doesn't say whether an optional one was skipped.
     Pack { player: EntityId, pack: std.Uuid, status: PackStatus }
     /// The answer to `ask_cookie`.

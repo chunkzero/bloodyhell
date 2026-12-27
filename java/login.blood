@@ -81,6 +81,7 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, 
             l.configured = true
             for i in 0..java.registry.SYNCED.len() {
                 let entries = [java.wire.RegistryEntry { id: "minecraft:$e" } for e in java.registry.SYNCED[i].entries.split(" ")]
+                entries.append_move(added(s, java.registry.SYNCED[i].name))
                 l.send_config(java.wire.config.server.RegistryData { registry: "minecraft:${java.registry.SYNCED[i].name}", entries })
             }
             let r = std.bytes.Reader.new(java.registry.TAGS)

@@ -3,17 +3,10 @@ namespace bloodyhell
 @derive(Copy, Eq, Hash)
 pub struct WorldId { pub raw: u32 }
 
-@derive(Copy, Eq)
-pub enum Dimension { Overworld, Nether, End }
-
 pub struct World {
     pub id: WorldId = WorldId { raw: 0 }
+    /// How low and high it is comes from here. Add a `DimensionType` for another height.
     pub dimension: Dimension = .Overworld
-    /// The lowest block, a multiple of 16.
-    pub min_y: i32 = -64
-    /// How many sections of 16 blocks there are above it.
-    pub sections: u32 = 24
-    pub biome: str = "plains"
     /// 0 is sunrise, 6000 noon.
     pub time: i64 = 6000
     /// How much time passes in a tick. `set_time` changes both for players too.
@@ -21,130 +14,196 @@ pub struct World {
     time_part: f32 = 0.0
     pub weather: Weather = Weather {}
     pub border: Option<Border> = .None
+    /// Computes how bright each block is. Without it everything is as bright as day for Java players. Bedrock's
+    /// client always computes light itself. Set it before there are chunks.
+    pub light: bool = false
+    /// Ticks after which a chunk nobody sees is unloaded. 0 keeps them all.
+    pub unload_after: u32 = 600
+    /// Keeps chunks that changed since `set_chunk`, and those the game gave without being asked. Turn it off once your
+    /// game saves them in `Event.Unload`.
+    pub keep_edited: bool = true
+    /// Lets the game hear `Event.Neighbor` after blocks change.
+    pub neighbors: bool = false
+    /// Turns and joins blocks the way players know it: what they place faces them, and fences, panes, walls, stairs,
+    /// doors and redstone wire follow their neighbors. See `Server.placement`.
+    pub joins: bool = false
+    /// Yours, for anything you want to keep with the world.
+    pub data: mc.Nbt = .End
+    min_y: i32 = -64
+    sections: u32 = 24
     chunks: Map<mc.ChunkPos, Chunk> = Map.new()
+    /// The world whose chunks this one shows, and the ones that show the chunks of this.
+    source: Option<WorldId> = .None
+    copies: Vec<WorldId> = []
+    /// Blocks that changed and whose neighbors haven't noticed yet.
+    stirred: std.VecDeque<mc.BlockPos> = std.VecDeque.new()
+    /// Blocks meant for chunks that aren't loaded yet.
+    later: Map<mc.ChunkPos, Vec<BlockChange>> = Map.new()
+    lamp: Lamp = Lamp {}
 }
 
-/// A column of blocks, and who is in it or looking at it.
-pub struct Chunk {
-    /// From the bottom up. Empty while the chunk isn't loaded.
-    pub sections: Vec<Section> = []
-    asked: bool = false
-    viewers: Vec<EntityId> = []
-    entities: Vec<EntityId> = []
-}
-
-/// 16 by 16 by 16 blocks. Most sections are all one block, and those take no memory for it.
-pub struct Section {
-    fill: mc.Block
-    /// State ids by y, then z, then x. Empty while every block is `fill`.
-    blocks: Vec<u16> = []
-}
-
-pub fn Section.filled(block: mc.Block) -> Section { Section { fill: block } }
-
-priv fn at(x: i32, y: i32, z: i32) -> u64 { ((y & 15) << 8 | (z & 15) << 4 | (x & 15)).to_u64() }
-
-pub fn Section.get(s: Section, x: i32, y: i32, z: i32) -> mc.Block {
-    if s.blocks.is_empty() { s.fill } else { mc.Block { id: s.blocks[at(x, y, z)] } }
-}
-
-pub fn Section.set(mut s: Section, x: i32, y: i32, z: i32, block: mc.Block) {
-    if s.blocks.is_empty() {
-        if s.fill == block { return }
-        s.blocks = Vec.filled(4096, s.fill.id)
-    }
-    s.blocks[at(x, y, z)] = block.id
-}
-
-/// The one block a section is made of, if it is.
-pub fn Section.uniform(s: Section) -> Option<mc.Block> { if s.blocks.is_empty() { .Some(s.fill) } else { .None } }
-
-/// A section as the wire formats want it: the different blocks in it, and for each place one of those.
-pub struct Palette { pub blocks: Vec<u16>, pub places: Vec<u16> }
-
-/// `known` is scratch space that calls can share. It starts empty.
-pub fn Section.palette(s: Section, mut known: Vec<u16>) -> Palette {
-    if s.blocks.is_empty() { return Palette { blocks: [s.fill.id], places: [] } }
-    if known.is_empty() { known = Vec.filled(mc.data.KIND.len(), std.u16.MAX) }
-    let p = Palette { blocks: [], places: Vec.with_capacity(4096) }
-    for id in s.blocks {
-        if known[id] == std.u16.MAX {
-            known[id] = p.blocks.len().to_u16()
-            p.blocks.push(id)
-        }
-        p.places.push(known[id])
-    }
-    for id in p.blocks { known[id] = std.u16.MAX }
-    p
-}
-
-/// A chunk of air. It has to be as high as its world.
-pub fn Chunk.blank(sections: u32 = 24) -> Chunk { Chunk { sections: Vec.from_fn(sections.to_u64()) { _ => Section.filled(mc.block.AIR) } } }
-
-pub fn Chunk.set(mut c: Chunk, x: i32, layer: i32, z: i32, block: mc.Block) {
-    if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() { c.sections[(layer >> 4).to_u64()].set(x, layer, z, block) }
-}
-
+/// A chunk of this world. A world that shares another's chunks has none of its own: use `Server.chunk`.
 pub fn World.chunk(w: World, at: mc.ChunkPos) -> Option<view Chunk> from { w } {
     let c = w.chunks.get_view(at)?
     if c.sections.is_empty() { .None } else { .Some(c) }
 }
 
+/// Every loaded chunk.
+pub fn World.loaded(w: World) -> Vec<mc.ChunkPos> {
+    let out: Vec<mc.ChunkPos> = []
+    w.chunks.for_each { at, c => if !c.sections.is_empty() { out.push(at) } }
+    out
+}
+
 /// Air outside the world and in chunks that aren't loaded.
 pub fn World.block(w: World, p: mc.BlockPos) -> mc.Block {
-    let layer = p.y - w.min_y
     let .Some(c) = w.chunk(p.chunk()) else { return mc.block.AIR }
-    if layer < 0 || (layer >> 4).to_u64() >= c.sections.len() { return mc.block.AIR }
-    c.sections[(layer >> 4).to_u64()].get(p.x, layer, p.z)
+    c.get(p.x, p.y.wrapping_sub(w.min_y), p.z)
 }
 
 pub fn Server.add_world(mut s: Server, move w: World) -> WorldId {
     let id = WorldId { raw: s.next }
     s.next += 1
     w.id = id
+    let d = s.dimension(w.dimension)
+    w.min_y = d.min_y
+    w.sections = d.sections
     s.worlds.insert(id, w)
     id
 }
 
+/// Adds a world with the same blocks. From then on each has its own.
+pub fn Server.copy_world(mut s: Server, of: WorldId) -> Option<WorldId> {
+    let w = s.worlds.get_cloned(s.source(of))?
+    w.copies = []
+    let cs = w.chunks.values_view_mut()
+    for c in mut cs {
+        c.viewers = []
+        c.entities = []
+    }
+    .Some(s.add_world(w))
+}
+
+/// Adds a world that shows the chunks of another, with players and entities of its own. A change in one shows in both.
+pub fn Server.share_world(mut s: Server, of: WorldId) -> Option<WorldId> {
+    let source = s.source(of)
+    let w = s.worlds.get_view(source)?
+    let (dimension, time) = (w.dimension, w.time)
+    let id = s.add_world(World { dimension, time, source: .Some(source) })
+    let _ = s.worlds.modify(source) { w => w.copies.push(id) }
+    .Some(id)
+}
+
+/// Removes a world with everything in it. False while players are in it or other worlds show its chunks.
+pub fn Server.remove_world(mut s: Server, id: WorldId) -> bool {
+    let .Some(w) = s.worlds.get_view(id) else { return false }
+    if !w.copies.is_empty() { return false }
+    let source = w.source
+    let inside: Vec<EntityId> = []
+    for e in s.entities.values_view() { if e.world == id { inside.push(e.id) } }
+    if inside.any({ e => s.players.contains(e) }) { return false }
+    for e in inside { s.remove_entity(e) }
+    if source is .Some(of) { let _ = s.worlds.modify(of) { w => w.copies.retain { c => c != id } } }
+    let _ = s.worlds.remove(id)
+    true
+}
+
+/// The world that holds the chunks this one shows, which is itself unless it was made with `share_world`.
+pub fn Server.source(s: Server, w: WorldId) -> WorldId { if s.worlds.get_view(w) is .Some(world) { world.source ?? w } else { w } }
+
+/// The world whose blocks a world shows.
+fn blocks_of(worlds: Map<WorldId, World>, id: WorldId) -> Option<view World> from { worlds } {
+    let w = worlds.get_view(id)?
+    if w.source is .Some(from) { worlds.get_view(from) } else { .Some(w) }
+}
+
+pub fn Server.chunk(s: Server, w: WorldId, at: mc.ChunkPos) -> Option<view Chunk> from { s } { s.worlds.get_view(s.source(w))?.chunk(at) }
+
 pub fn Server.block(s: Server, w: WorldId, p: mc.BlockPos) -> mc.Block {
-    if s.worlds.get_view(w) is .Some(world) { world.block(p) } else { mc.block.AIR }
+    if s.worlds.get_view(s.source(w)) is .Some(world) { world.block(p) } else { mc.block.AIR }
 }
 
-/// Changes a block for everyone. False outside the world and in chunks that aren't loaded.
-pub fn Server.set_block(mut s: Server, w: WorldId, p: mc.BlockPos, block: mc.Block) -> bool {
-    let to: Vec<EntityId> = []
-    let done = false
-    let _ = s.worlds.modify(w) { world =>
-        let layer = p.y - world.min_y
-        let _ = world.chunks.modify(p.chunk()) { c =>
-            if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() {
-                c.set(p.x, layer, p.z, block)
-                to = c.viewers.clone()
-                done = true
-            }
-        }
-    }
-    s.post(to, .Block { at: p, block })
-    done
+/// Everyone who sees a chunk, in any world that shows it.
+fn Server.onlookers(s: Server, w: WorldId, at: mc.ChunkPos) -> Vec<EntityId> {
+    let out: Vec<EntityId> = []
+    let source = s.source(w)
+    let .Some(root) = s.worlds.get_view(source) else { return out }
+    if root.chunks.get_view(at) is .Some(c) { for v in c.viewers { out.push(v) } }
+    for id in root.copies { if s.worlds.get_view(id) is .Some(copy) && copy.chunks.get_view(at) is .Some(c) { for v in c.viewers { out.push(v) } } }
+    out
 }
 
-/// Loads or replaces a chunk, and shows it to whoever is near.
+/// Loads or replaces a chunk, and shows it to whoever is near. Whatever was built there with `later` is added.
 pub fn Server.set_chunk(mut s: Server, w: WorldId, at: mc.ChunkPos, move c: Chunk) {
-    let to: Vec<EntityId> = []
-    let _ = s.worlds.modify(w) { world =>
-        let i = world.chunks.ensure(at, Chunk {})
-        world.chunks.with_value_mut(i) { old =>
-            to = old.viewers.clone()
-            old.sections = std.mem.take(mut c.sections)
+    let source = s.source(w)
+    let now = s.ticks
+    let lit = false
+    let _ = s.worlds.modify(source) { world =>
+        // A chunk of another height would break the clients.
+        while c.sections.len() < world.sections { c.sections.push(Section.filled(mc.block.AIR)) }
+        c.sections.truncate(world.sections.to_u64())
+        for b in world.later.remove(at) ?? [] {
+            let layer = b.at.y - world.min_y
+            c.set(b.at.x, layer, b.at.z, b.block)
+            if b.nbt != .End { c.nbt.insert(Chunk.place(b.at.x, layer, b.at.z), b.nbt.clone()) }
         }
+        let i = world.chunks.ensure(at, Chunk {})
+        world.dim(i, at)
+        world.chunks.with_value_mut(i) { old =>
+            old.sections = std.mem.take(mut c.sections)
+            old.nbt = std.mem.take(mut c.nbt)
+            old.data = std.mem.replace(mut c.data, .End)
+            old.light = []
+            old.left = now
+            old.edited = false
+        }
+        world.mark(i)
+        lit = world.light
+        if lit { world.darken(i, at) }
     }
-    s.post(to, .Chunk { world: w, at })
+    if !lit { s.post(s.onlookers(w, at), .Chunk { world: source, at }) }
 }
 
-test "a section stores blocks only once they differ" {
-    let s = Section.filled(mc.block.AIR)
-    s.set(1, 2, 3, mc.block.AIR)
-    assert s.uniform() == .Some(mc.block.AIR)
-    s.set(15, 15, 15, mc.block.STONE)
-    assert s.get(15, 15, 15) == mc.block.STONE && s.get(0, 0, 0) == mc.block.AIR
+/// Notes that a chunk is no longer what it was when it was last encoded.
+fn World.mark(mut w: World, i: u64) {
+    w.lamp.changes += 1
+    let v = w.lamp.changes
+    w.chunks.with_value_mut(i) { c => c.version = v }
+}
+
+/// Unloads a chunk nobody sees, after `Event.Unload`. Entities in it are removed. False if it isn't loaded, someone
+/// sees it, or the game wants to keep it.
+pub fn Server.unload<G: Game>(mut s: Server, mut g: G, w: WorldId, at: mc.ChunkPos) -> bool {
+    let world = s.source(w)
+    if s.chunk(world, at).is_none() || !s.onlookers(world, at).is_empty() { return false }
+    if g.on(mut s, .Unload { world, at }) is .Deny || !s.onlookers(world, at).is_empty() { return false }
+    let .Some(root) = s.worlds.get_view(world) else { return false }
+    let all = root.copies.clone()
+    all.push(world)
+    for id in all {
+        let inside = if s.worlds.get_view(id) is .Some(x) && x.chunks.get_view(at) is .Some(c) { c.entities.clone() } else { [] }
+        for e in inside { s.remove_entity(e) }
+        let _ = s.worlds.modify(id) { x => let _ = x.chunks.remove(at) }
+    }
+    true
+}
+
+/// Unloads what nobody has seen for as long as each world says.
+fn Server.sweep<G: Game>(mut s: Server, mut g: G) {
+    if s.ticks % 20 != 0 { return }
+    let old: Vec<(WorldId, mc.ChunkPos)> = []
+    for w in s.worlds.values_view() {
+        if w.unload_after == 0 { continue }
+        let (id, before, keep) = (w.id, w.unload_after.to_u64(), w.keep_edited)
+        w.chunks.for_each { at, c =>
+            if c.viewers.is_empty() && c.left + before <= s.ticks && !(keep && !c.sections.is_empty() && (c.edited || !c.asked)) { old.push((id, at)) }
+        }
+    }
+    for (w, at) in old {
+        if s.unload(mut g, w, at) { continue }
+        // Nobody gave this one, or it only notes who is in a chunk of another world.
+        let _ = s.worlds.modify(w) { x =>
+            if x.chunks.get_view(at) is .Some(c) && c.sections.is_empty() && c.viewers.is_empty() && c.entities.is_empty() { let _ = x.chunks.remove(at) }
+        }
+    }
 }

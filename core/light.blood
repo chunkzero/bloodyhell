@@ -1,0 +1,343 @@
+/// Light from the sky and from blocks, equal to vanilla's once it has settled. A change queues the places it may
+/// have darkened and those that may shine further, and each tick works off a limited number of them.
+namespace bloodyhell
+
+/// How many places a world relights in one tick. A new chunk of hilly land takes some 10,000.
+const LIGHT_RATE: u64 = 300_000
+
+/// The light in one section: from the sky, and from blocks.
+pub struct Light {
+    pub sky: Glow = Glow {}
+    pub block: Glow = Glow {}
+    /// It changed since players were last sent it.
+    fresh: bool = false
+}
+
+/// A brightness from 0 to 15 for each block of a section.
+pub struct Glow {
+    fill: u8 = 0
+    /// 4 bits for each block by y, then z, then x, low ones first. Empty while all are `fill`.
+    cells: Vec<u8> = []
+}
+
+pub fn Glow.get(g: Glow, x: i32, y: i32, z: i32) -> u8 { g.at(slot_of(x, y, z)) }
+
+/// The one brightness everywhere, if it is one.
+pub fn Glow.uniform(g: Glow) -> Option<u8> { if g.cells.is_empty() { .Some(g.fill) } else { .None } }
+
+/// 2048 bytes, two blocks in each, the first in the low bits.
+pub fn Glow.bytes(g: Glow) -> Vec<u8> { if g.cells.is_empty() { Vec.filled(2048, g.fill * 17) } else { g.cells.clone() } }
+
+priv fn Glow.at(g: Glow, i: u64) -> u8 { if g.cells.is_empty() { g.fill } else { g.cells[i >> 1] >> ((i & 1) * 4).to_u8() & 15 } }
+
+priv fn Glow.put(mut g: Glow, i: u64, v: u8) {
+    if g.cells.is_empty() { g.cells = Vec.filled(2048, g.fill * 17) }
+    let shift = ((i & 1) * 4).to_u8()
+    g.cells[i >> 1] = g.cells[i >> 1] & ~(15 << shift) | v << shift
+}
+
+/// What a world still has to relight.
+struct Lamp {
+    changes: u64 = 0
+    /// Chunks that have no light yet.
+    dark: Vec<mc.ChunkPos> = []
+    /// Places that were as bright as `level` and may have lit others.
+    dimmed: std.VecDeque<Glint> = std.VecDeque.new()
+    /// Places that are as bright as `level` and may light others.
+    lifted: std.VecDeque<Glint> = std.VecDeque.new()
+    /// Sections whose light changed this tick.
+    fresh: Vec<(mc.ChunkPos, u64)> = []
+}
+
+@derive(Copy)
+struct Glint { x: i32, layer: i32, z: i32, level: u8, sky: bool }
+
+/// The chunk that was looked at last. Most neighbors are in the same one.
+@derive(Copy)
+priv struct Near { at: mc.ChunkPos, i: Option<u64> }
+
+/// Light from the sky and from blocks, 0 to 15. 15 and 0 in worlds that don't compute it.
+pub fn Server.light(s: Server, w: WorldId, p: mc.BlockPos) -> (u8, u8) {
+    let .Some(world) = s.worlds.get_view(s.source(w)) else { return (15, 0) }
+    let .Some(c) = world.chunk(p.chunk()) else { return (15, 0) }
+    let layer = p.y.wrapping_sub(world.min_y)
+    if layer < 0 || (layer >> 4).to_u64() >= c.light.len() { return (15, 0) }
+    let l = c.light[(layer >> 4).to_u64()]
+    (l.sky.get(p.x, layer, p.z), l.block.get(p.x, layer, p.z))
+}
+
+priv fn World.find(w: World, mut near: Near, x: i32, z: i32) -> Option<u64> {
+    let at = mc.ChunkPos { x: x >> 4, z: z >> 4 }
+    if near.at != at {
+        let i = w.chunks.index_of_opt(at)
+        // One without light has nothing to give or take. It joins in when its turn comes.
+        near = Near { at, i: if i is .Some(n) && w.chunks.values_view()[n].light.is_empty() { .None } else { i } }
+    }
+    near.i
+}
+
+fn World.darken(mut w: World, i: u64, at: mc.ChunkPos) {
+    w.chunks.with_value_mut(i) { c => c.dark = true }
+    w.lamp.dark.push(at)
+}
+
+priv fn World.shine(mut w: World, i: u64, p: Glint) {
+    let n = (p.layer >> 4).to_u64()
+    let k = slot_of(p.x, p.layer, p.z)
+    let cs = w.chunks.values_view_mut()
+    if p.sky { cs[i].light[n].sky.put(k, p.level) } else { cs[i].light[n].block.put(k, p.level) }
+    let first = !cs[i].light[n].fresh
+    cs[i].light[n].fresh = true
+    if first { w.lamp.fresh.push((mc.ChunkPos { x: p.x >> 4, z: p.z >> 4 }, n)) }
+}
+
+priv fn brightness(c: Chunk, x: i32, layer: i32, z: i32, sky: bool) -> u8 {
+    let l = c.light[(layer >> 4).to_u64()]
+    if sky { l.sky.at(slot_of(x, layer, z)) } else { l.block.at(slot_of(x, layer, z)) }
+}
+
+priv fn step(p: Glint, f: mc.Face) -> Glint {
+    match f {
+        .Down => Glint { layer: p.layer - 1, ..p }, .Up => Glint { layer: p.layer + 1, ..p },
+        .North => Glint { z: p.z - 1, ..p }, .South => Glint { z: p.z + 1, ..p },
+        .West => Glint { x: p.x - 1, ..p }, .East => Glint { x: p.x + 1, ..p },
+    }
+}
+
+/// Takes away the light that came from a place that got darker, up to where other light is found.
+priv fn World.fade(mut w: World, mut near: Near, p: Glint) {
+    for f in mc.FACES {
+        let n = step(p, f)
+        if n.layer < 0 || n.layer >= w.sections.to_i32() * 16 { continue }
+        let .Some(i) = w.find(mut near, n.x, n.z) else { continue }
+        let c = w.chunks.values_view()[i]
+        let have = brightness(c, n.x, n.layer, n.z, p.sky)
+        if have == 0 { continue }
+        let own = if p.sky { 0u8 } else { c.get(n.x, n.layer, n.z).light() }
+        if have >= p.level || own >= have {
+            w.lamp.lifted.push_back(Glint { level: have, ..n })
+            continue
+        }
+        w.shine(i, Glint { level: own, ..n })
+        w.lamp.dimmed.push_back(Glint { level: have, ..n })
+        if own > 0 { w.lamp.lifted.push_back(Glint { level: own, ..n }) }
+    }
+}
+
+/// Lights the neighbors of a place.
+priv fn World.spread(mut w: World, mut near: Near, p: Glint) {
+    if p.level < 2 { return }
+    let .Some(i) = w.find(mut near, p.x, p.z) else { return }
+    let c = w.chunks.values_view()[i]
+    if brightness(c, p.x, p.layer, p.z, p.sky) != p.level { return }
+    let from = c.get(p.x, p.layer, p.z)
+    for f in mc.FACES {
+        let n = step(p, f)
+        if n.layer < 0 || n.layer >= w.sections.to_i32() * 16 { continue }
+        let .Some(i) = w.find(mut near, n.x, n.z) else { continue }
+        let c = w.chunks.values_view()[i]
+        let have = brightness(c, n.x, n.layer, n.z, p.sky)
+        if have + 1 >= p.level { continue }
+        let to = c.get(n.x, n.layer, n.z)
+        let cost = std.num.max(to.opacity(), 1)
+        if have + cost >= p.level || from.hides(to, f) { continue }
+        let lit = Glint { level: p.level - cost, ..n }
+        w.shine(i, lit)
+        w.lamp.lifted.push_back(lit)
+    }
+}
+
+/// Whether the sky shines straight through from one block into the one below.
+priv fn is_open(above: mc.Block, below: mc.Block) -> bool { below.opacity() == 0 && !above.hides(below, .Down) }
+
+/// Queues what a changed block does to the light. `layer` counts from the bottom of the world.
+fn World.relight(mut w: World, i: u64, x: i32, layer: i32, z: i32, old: mc.Block, sky: bool) {
+    let c = w.chunks.values_view()[i]
+    if c.light.is_empty() { return }
+    let new = c.get(x, layer, z)
+    if mc.data.LIGHT[old.id] == mc.data.LIGHT[new.id] && mc.data.COVER[old.id] == mc.data.COVER[new.id] { return }
+    let p = Glint { x, layer, z, level: 0, sky: false }
+    w.lamp.dimmed.push_back(Glint { level: brightness(c, x, layer, z, false), ..p })
+    let own = new.light()
+    w.shine(i, Glint { level: own, ..p })
+    if own > 0 { w.lamp.lifted.push_back(Glint { level: own, ..p }) }
+    if !sky { return }
+    // 15 is only found in the open, so it says how far down the sky reached before.
+    let c = w.chunks.values_view()[i]
+    let open = layer + 1 == c.sections.len().to_i32() * 16 || brightness(c, x, layer + 1, z, true) == 15
+    let above = c.get(x, layer + 1, z)
+    let y = layer
+    while y >= 0 {
+        let c = w.chunks.values_view()[i]
+        let here = c.get(x, y, z)
+        let had = brightness(c, x, y, z, true)
+        open = open && is_open(above, here)
+        if y != layer && open == (had == 15) { return }
+        w.lamp.dimmed.push_back(Glint { x, layer: y, z, level: had, sky: true })
+        let lit = Glint { x, layer: y, z, level: if open { 15 } else { 0 }, sky: true }
+        w.shine(i, lit)
+        if open { w.lamp.lifted.push_back(lit) }
+        above = here
+        y -= 1
+    }
+}
+
+/// Lights a new chunk where the sky and its own blocks reach, and queues where that spreads from.
+priv fn World.kindle(mut w: World, i: u64, at: mc.ChunkPos, sky: bool) {
+    let height = w.sections.to_i32() * 16
+    let light: Vec<Light> = Vec.from_fn(w.sections.to_u64()) { _ => Light {} }
+    let c = w.chunks.values_view()[i]
+    // How far down the sky reaches in each column.
+    let floor: Vec<i32> = Vec.filled(256, if sky { 0 } else { height })
+    let highest = 0i32
+    if sky {
+        for n in 0..256u64 {
+            let (x, z) = ((n & 15).to_i32(), (n >> 4).to_i32())
+            let top = c.height(x, z, { b => b.opacity() > 0 || mc.data.COVER[b.id] != 0 })
+            let above = mc.block.AIR
+            while top > 0 {
+                let here = c.get(x, top - 1, z)
+                if !is_open(above, here) { break }
+                above = here
+                top -= 1
+            }
+            floor[n] = top
+            highest = std.num.max(highest, top)
+        }
+        for n in 0..light.len() {
+            let low = n.to_i32() * 16
+            if low >= highest { light[n].sky.fill = 15 } else {
+                for k in 0..4096u64 { if low + (k >> 8).to_i32() >= floor[k & 255] { light[n].sky.put(k, 15) } }
+            }
+        }
+        for n in 0..256u64 {
+            let (x, z) = ((n & 15).to_i32(), (n >> 4).to_i32())
+            let reach = floor[n] + 1
+            if x > 0 { reach = std.num.max(reach, floor[n - 1]) }
+            if x < 15 { reach = std.num.max(reach, floor[n + 1]) }
+            if z > 0 { reach = std.num.max(reach, floor[n - 16]) }
+            if z < 15 { reach = std.num.max(reach, floor[n + 16]) }
+            for y in floor[n]..std.num.min(reach, height) { w.lamp.lifted.push_back(Glint { x: at.x * 16 + x, layer: y, z: at.z * 16 + z, level: 15, sky: true }) }
+        }
+    }
+    for n in 0..c.sections.len() {
+        if !c.sections[n].palette().any({ b => b.light() > 0 }) { continue }
+        for k in 0..4096u64 {
+            let level = c.sections[n].at(k).light()
+            if level == 0 { continue }
+            light[n].block.put(k, level)
+            w.lamp.lifted.push_back(Glint { x: at.x * 16 + (k & 15).to_i32(), layer: (n * 16 + (k >> 8)).to_i32(), z: at.z * 16 + (k >> 4 & 15).to_i32(), level, sky: false })
+        }
+    }
+    w.chunks.with_value_mut(i) { c =>
+        c.light = std.mem.take(mut light)
+        c.dark = false
+    }
+    w.mark(i)
+    w.border(i, at)
+}
+
+/// Takes back what a lit chunk gave its neighbors, before it is replaced.
+fn World.dim(mut w: World, i: u64, at: mc.ChunkPos) {
+    let c = w.chunks.values_view()[i]
+    for n in 0..c.light.len() { for sky in [false, true] {
+        if (if sky { c.light[n].sky.uniform() } else { c.light[n].block.uniform() }) == .Some(0) { continue }
+        for k in 0..4096i32 {
+            let (x, z) = (k & 15, k >> 4 & 15)
+            if x > 0 && x < 15 && z > 0 && z < 15 { continue }
+            let p = Glint { x: at.x * 16 + x, layer: n.to_i32() * 16 + (k >> 8), z: at.z * 16 + z, level: 0, sky }
+            p.level = brightness(c, p.x, p.layer, p.z, sky)
+            if p.level > 1 { w.lamp.dimmed.push_back(p) }
+        }
+    } }
+}
+
+/// The one brightness of a section, if it is one.
+priv fn World.even(w: World, i: u64, n: u64, sky: bool) -> Option<u8> {
+    let c = w.chunks.values_view()[i]
+    if sky { c.light[n].sky.uniform() } else { c.light[n].block.uniform() }
+}
+
+/// Queues the places where light crosses between a new chunk and those around it.
+priv fn World.border(mut w: World, i: u64, at: mc.ChunkPos) {
+    for f in [mc.Face.North, .South, .West, .East] {
+        let start = Glint { x: at.x * 16 + (if f is .East { 15 } else { 0 }), layer: 0, z: at.z * 16 + (if f is .South { 15 } else { 0 }), level: 0, sky: false }
+        let across = step(start, f)
+        let near = Near { at, i: .Some(i) }
+        let .Some(j) = w.find(mut near, across.x, across.z) else { continue }
+        for n in 0..w.sections.to_u64() { for sky in [false, true] {
+            if w.even(i, n, sky) is .Some(x) && w.even(j, n, sky) == .Some(x) { continue }
+            for k in 0..256i32 {
+                let p = Glint { layer: n.to_i32() * 16 + (k >> 4), sky, ..start }
+                if f is .North | .South { p.x += k & 15 } else { p.z += k & 15 }
+                let q = step(p, f)
+                let (here, there) = (brightness(w.chunks.values_view()[i], p.x, p.layer, p.z, sky), brightness(w.chunks.values_view()[j], q.x, q.layer, q.z, sky))
+                if here > there + 1 { w.lamp.lifted.push_back(Glint { level: here, ..p }) }
+                if there > here + 1 { w.lamp.lifted.push_back(Glint { level: there, ..q }) }
+            }
+        } }
+    }
+}
+
+/// Works off a tick's share. Returns the chunks that can now be shown, and the sections that changed in others.
+fn World.settle_light(mut w: World, sky: bool, rate: u64) -> (Vec<mc.ChunkPos>, Map<mc.ChunkPos, Vec<u64>>) {
+    let near = Near { at: mc.ChunkPos { x: std.i32.MAX, z: 0 }, i: .None }
+    let ready: Vec<mc.ChunkPos> = []
+    let left = rate
+    let from: u64 = 0
+    while left > 0 {
+        left -= 1
+        if w.lamp.dimmed.pop_front() is .Some(p) { w.fade(mut near, p) } else if w.lamp.lifted.pop_front() is .Some(p) { w.spread(mut near, p) } else {
+            if from == w.lamp.dark.len() { break }
+            let at = w.lamp.dark[from]
+            from += 1
+            near = Near { at: mc.ChunkPos { x: std.i32.MAX, z: 0 }, i: .None }
+            if w.chunks.index_of_opt(at) is .Some(i) && !w.chunks.values_view()[i].sections.is_empty() {
+                w.kindle(i, at, sky)
+                ready.push(at)
+                left -= std.num.min(left, 1000)
+            }
+        }
+    }
+    w.lamp.dark = w.lamp.dark.slice(from, w.lamp.dark.len())
+    let changed: Map<mc.ChunkPos, Vec<u64>> = Map.new()
+    for (at, n) in std.mem.take(mut w.lamp.fresh) {
+        let .Some(i) = w.chunks.index_of_opt(at) else { continue }
+        w.chunks.with_value_mut(i) { c => if n < c.light.len() {
+            c.light[n].fresh = false
+            c.light[n].sky.tidy()
+            c.light[n].block.tidy()
+        } }
+        w.mark(i)
+        if !ready.contains(at) { changed.push_entry(at, n) }
+    }
+    (ready, changed)
+}
+
+/// Gives back the memory of light that is the same everywhere.
+priv fn Glow.tidy(mut g: Glow) {
+    if g.cells.is_empty() { return }
+    let first = g.cells[0]
+    if first >> 4 != first & 15 { return }
+    for b in g.cells { if b != first { return } }
+    g = Glow { fill: first & 15 }
+}
+
+/// Lights new chunks and what changed, and shows it.
+fn Server.shine(mut s: Server) {
+    for id in s.worlds.keys() {
+        let .Some(w) = s.worlds.get_view(id) else { continue }
+        if w.lamp.dark.is_empty() && w.lamp.dimmed.is_empty() && w.lamp.lifted.is_empty() && w.lamp.fresh.is_empty() { continue }
+        let sky = s.dimension(w.dimension).sky_light
+        let done: (Vec<mc.ChunkPos>, Map<mc.ChunkPos, Vec<u64>>) = ([], Map.new())
+        let _ = s.worlds.modify(id) { w => done = w.settle_light(sky, LIGHT_RATE) }
+        // Only those who already had the chunk when it was replaced see it here.
+        for at in done.0 { s.post(s.onlookers(id, at), .Chunk { world: id, at }) }
+        for (at, sections) in done.1.into_entries() {
+            // From the bottom up, as the packets have them.
+            let up = sections.clone()
+            up.sort()
+            s.post(s.onlookers(id, at), .Light { world: id, at, sections: up })
+        }
+    }
+}

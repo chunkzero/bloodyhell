@@ -69,6 +69,21 @@ pub fn Face.from_id(id: i32) -> Option<Face> {
     .Some(match id { 0 => .Down, 1 => .Up, 2 => .North, 3 => .South, 4 => .West, 5 => .East, _ => return .None })
 }
 
+pub fn Face.id(f: Face) -> u64 { match f { .Down => 0, .Up => 1, .North => 2, .South => 3, .West => 4, .East => 5 } }
+
+pub fn Face.opposite(f: Face) -> Face { match f { .Down => .Up, .Up => .Down, .North => .South, .South => .North, .West => .East, .East => .West } }
+
+/// Seen from above, for the four sides.
+pub fn Face.clockwise(f: Face) -> Face { match f { .North => .East, .East => .South, .South => .West, .West => .North, _ => f } }
+
+/// As block properties name it.
+pub fn Face.name(f: Face) -> str { match f { .Down => "down", .Up => "up", .North => "north", .South => "south", .West => "west", .East => "east" } }
+
+/// `x`, `y` or `z`.
+pub fn Face.axis(f: Face) -> str { match f { .Down | .Up => "y", .North | .South => "z", .West | .East => "x" } }
+
+pub const FACES: [Face; 6] = [.Down, .Up, .North, .South, .West, .East]
+
 @derive(Copy, Eq, Hash)
 pub struct ChunkPos { pub x: i32, pub z: i32 }
 

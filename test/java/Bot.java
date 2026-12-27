@@ -88,6 +88,7 @@ final class Bot extends Link {
     private int loadingTicks;
     private BlockPos breaking;
     private int breakTicks;
+    private boolean skyLight;
     private Component heard;
 
     Bot(String host, int port, String name) {
@@ -306,6 +307,8 @@ final class Bot extends Link {
                 world.setBlockEntity(p.getPos(), p.getType(), p.getTag());
                 return false;
             }
+            case ClientboundBlockDestructionPacket p ->
+                    Peer.emit("crack", "id", p.getId(), "x", p.getPos().getX(), "y", p.getPos().getY(), "z", p.getPos().getZ(), "stage", p.getProgress());
             case ClientboundBlockChangedAckPacket p -> Peer.emit("block_ack", "sequence", p.sequence());
 
             case ClientboundPlayerInfoUpdatePacket p -> {
@@ -378,6 +381,7 @@ final class Bot extends Link {
             dimension = info.dimension();
             var type = info.dimensionType().value();
             world = new World(registries, type.minY(), type.height(), viewDistance);
+            skyLight = type.hasSkyLight();
             entities = new Entities();
         }
         setGameMode(info.gameType());
@@ -533,10 +537,12 @@ final class Bot extends Link {
                 case "check" -> Peer.emit("checked", "line", rest, "result", commands.verifyCommand(rest, suggestionContext(), suggestionContext()).name(),
                         "why", commands.parse(rest, suggestionContext()).parseResults().getExceptions().values().stream().map(Peer::causes).toList());
                 case "press" -> press(Integer.parseInt(args[0]), rest.substring(args[0].length()).strip());
-                case "break" -> startBreaking(position(args));
+                case "break" -> startBreaking(position(args), args.length > 3 ? Integer.parseInt(args[3]) : -1);
                 case "place" -> {
                     Direction face = Objects.requireNonNull(Direction.byName(args[3]), "face must be up, down, north, south, east or west");
-                    var hit = new BlockHitResult(Vec3.atCenterOf(position(args)).relative(face, 0.5), face, position(args), false);
+                    Vec3 point = args.length < 7 ? Vec3.atCenterOf(position(args)).relative(face, 0.5)
+                            : Vec3.atLowerCornerOf(position(args)).add(number(args[4]), number(args[5]), number(args[6]));
+                    var hit = new BlockHitResult(point, face, position(args), false);
                     send(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND, hit, ++sequence));
                     Peer.emit("sent", "command", "place", "sequence", sequence);
                 }
@@ -579,6 +585,8 @@ final class Bot extends Link {
                 case "sneak" -> send(new ServerboundPlayerInputPacket(new Input(false, false, false, false, false, args[0].equals("on"), false)));
                 case "respawn" -> send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
                 case "block" -> world.report(position(args));
+                case "pick_block" -> send(new ServerboundPickItemFromBlockPacket(position(args), false));
+                case "light" -> world.compareLight(skyLight);
                 default -> throw new IllegalArgumentException("unknown command");
             }
         } catch (Exception e) {
@@ -612,11 +620,12 @@ final class Bot extends Link {
         send(new ServerboundChatCommandSignedPacket(command, Instant.now(), ThreadLocalRandom.current().nextLong(), ArgumentSignatures.EMPTY, seen.update()));
     }
 
-    /** Assumes bare hands: slow with a tool, but never faster than a server allows. */
-    private void startBreaking(BlockPos pos) {
+    /** Without a number of ticks it assumes bare hands: slow with a tool, but never faster than a server allows. */
+    private void startBreaking(BlockPos pos, int ticks) {
         BlockState state = Objects.requireNonNull(world.state(pos), "block is not loaded");
         float hardness = state.getDestroySpeed(EmptyBlockGetter.INSTANCE, pos);
         breakTicks = (int) Math.ceil(hardness * (state.requiresCorrectToolForDrops() ? 100 : 30));
+        if (ticks >= 0) breakTicks = ticks;
         breaking = instantBreak || breakTicks == 0 ? null : pos;
         if (hardness < 0) breakTicks = Integer.MAX_VALUE;
         act(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos);

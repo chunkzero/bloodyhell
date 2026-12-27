@@ -46,18 +46,18 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | ✅ Instance container | A world with its own chunks; as many as you like | 1 | same |
-| Shared instance | Another world on the same chunks, with other players and entities | 2 | same |
-| Chunks and sections | Dynamic chunks, palettes, heightmaps, custom chunk types | 1 | differs on the wire |
-| Chunk sending | Adapts to each client's speed; view distance per player and instance | 1 | differs |
-| Block get and set | With neighbor updates, block entities, biomes; place and break as a player | 1 | same, ids mapped |
-| Batches | Chunk, absolute and relative block batches, with undo | 2 | same |
-| Generator | Fill, height, relative blocks, biomes; forks that reach into neighbor chunks | 1 | same |
+| ✅ Shared instance | Another world on the same chunks, with other players and entities | 2 | same |
+| ✅ Chunks and sections | Dynamic chunks, palettes, heightmaps, custom chunk types | 1 | differs on the wire; the Nether shows 128 blocks |
+| ✅ Chunk sending | Adapts to each client's speed; view distance per player and instance | 1 | differs: paced by what is still queued |
+| ✅ Block get and set | With neighbor updates, block entities, biomes; place and break as a player | 1 | same, ids mapped |
+| ✅ Batches | Chunk, absolute and relative block batches, with undo | 2 | same |
+| ✅ Generator | Fill, height, relative blocks, biomes; forks that reach into neighbor chunks | 1 | same |
 | Chunk loaders | Interface plus Anvil load and save | 2 | same |
-| Lighting | Block and sky light with relighting | 2 | mostly the client's job |
+| ✅ Lighting | Block and sky light with relighting | 2 | the client's own job |
 | ✅ World border | Size, center, movement, warning | 2 | not drawn, but it holds players in |
 | Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | same, timelines none |
 | ✅ Weather | Rain and thunder, with transitions | 2 | same |
-| Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs |
+| Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs; the custom biome is untested |
 | Game rules | Typed rules sent to the client | 3 | same |
 | Explosions | A hook and the packet; you decide what breaks | 2 | same |
 | Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
@@ -66,13 +66,13 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Block | Immutable block state with properties, data, tag values and a handler | 1 | same, ids mapped |
+| ✅ Block | Immutable block state with properties, data, tag values and a handler | 1 | same, ids mapped |
 | Block handler | On place, destroy, interact, touch and tick; which data the client gets | 1 | same |
-| Placement rules | Hook for how a block is placed and reacts to neighbors. **None ship with it** (the demo has two) | 2 | same |
-| Break time | Computed from tool, enchantment-driven attributes and state | 1 | differs |
+| ✅ Placement rules | Hook for how a block is placed and reacts to neighbors. **None ship with it** (the demo has two) | 2 | same |
+| ✅ Break time | Computed from tool, enchantment-driven attributes and state | 1 | same, but custom tools dig at the item's own speed |
 | Collision shapes | Real shapes for every state, occlusion for light | 1 | same |
 | Block predicates and transformers, fluids, sound sets | Typed data | 3 | differs |
-| Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same |
+| Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same, without potted plants |
 
 ## 5. Entities
 

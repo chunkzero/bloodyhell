@@ -1,0 +1,113 @@
+/// Changing blocks, one or many at a time, and what that sets off.
+namespace bloodyhell
+
+/// How many changed blocks a world tells its neighbors about in one tick, and how many may wait for that.
+const STIR_RATE: u64 = 4096
+const MAX_STIRRED: u64 = 65536
+
+/// A block to put somewhere. `nbt` is what a sign or a chest carries, the way Java's client reads it.
+pub struct BlockChange { pub at: mc.BlockPos, pub block: mc.Block, pub nbt: mc.Nbt = .End }
+
+/// Changes a block of a loaded chunk and returns what was there.
+priv fn World.put(mut w: World, p: mc.BlockPos, block: mc.Block, nbt: mc.Nbt, sky: bool) -> Option<BlockChange> {
+    let layer = p.y.wrapping_sub(w.min_y)
+    if layer < 0 || layer >= w.sections.to_i32() * 16 { return .None }
+    let i = w.chunks.index_of_opt(p.chunk())?
+    if w.chunks.values_view()[i].sections.is_empty() { return .None }
+    let key = Chunk.place(p.x, layer, p.z)
+    let was = BlockChange { at: p, block }
+    w.chunks.with_value_mut(i) { c =>
+        was.block = c.get(p.x, layer, p.z)
+        c.set(p.x, layer, p.z, block)
+        c.edited = true
+        // A chest that turns stays the same chest.
+        let kept = nbt == .End && was.block.same_kind(block)
+        was.nbt = if kept { c.nbt.get_cloned(key) ?? .End } else { c.nbt.remove(key) ?? .End }
+        if nbt != .End { c.nbt.insert(key, nbt.clone()) }
+    }
+    w.mark(i)
+    w.relight(i, p.x, layer, p.z, was.block, sky)
+    .Some(was)
+}
+
+/// Changes a block for everyone. False outside the world and in chunks that aren't loaded.
+pub fn Server.set_block(mut s: Server, w: WorldId, p: mc.BlockPos, block: mc.Block, nbt: mc.Nbt = .End) -> bool {
+    let done = false
+    let sky = s.has_sky(w)
+    let _ = s.worlds.modify(s.source(w)) { world =>
+        done = world.put(p, block, nbt, sky).is_some()
+        if done && (world.neighbors || world.joins) && world.stirred.len() < MAX_STIRRED { world.stirred.push_back(p) }
+    }
+    if !done { return false }
+    let to = s.onlookers(w, p.chunk())
+    s.post(to, .Block { at: p, block })
+    if nbt != .End { s.post(to, .BlockData { world: w, at: p }) }
+    true
+}
+
+/// Changes many blocks at once and returns what undoes it. Neighbors aren't told. With `later`, blocks for chunks that
+/// aren't loaded wait for them, which lets a tree reach into the next chunk.
+pub fn Server.set_blocks(mut s: Server, w: WorldId, changes: [BlockChange], later: bool = false) -> Vec<BlockChange> {
+    let undo: Vec<BlockChange> = []
+    let sections: Map<(mc.ChunkPos, i32), Vec<(mc.BlockPos, mc.Block)>> = Map.new()
+    let sky = s.has_sky(w)
+    let _ = s.worlds.modify(s.source(w)) { world =>
+        for c in changes {
+            if world.put(c.at, c.block, c.nbt, sky) is .Some(was) {
+                undo.push(was)
+                sections.push_entry((c.at.chunk(), c.at.y >> 4), (c.at, c.block))
+            } else if later && world.chunk(c.at.chunk()).is_none() { world.later.push_entry(c.at.chunk(), c.clone()) }
+        }
+    }
+    for ((chunk, _), blocks) in sections.into_entries() { s.post(s.onlookers(w, chunk), .Blocks { blocks: blocks.clone() }) }
+    for c in changes { if c.nbt != .End { s.post(s.onlookers(w, c.at.chunk()), .BlockData { world: w, at: c.at }) } }
+    undo.reverse()
+    undo
+}
+
+/// What a block carries, or `.End`.
+pub fn Server.block_nbt(s: Server, w: WorldId, p: mc.BlockPos) -> mc.Nbt {
+    let .Some(world) = s.worlds.get_view(s.source(w)) else { return .End }
+    let .Some(c) = world.chunk(p.chunk()) else { return .End }
+    let layer = p.y.wrapping_sub(world.min_y)
+    if layer < 0 || layer >= world.sections.to_i32() * 16 { return .End }
+    c.nbt.get_cloned(Chunk.place(p.x, layer, p.z)) ?? .End
+}
+
+/// Changes what a block carries and shows it. False if the block carries nothing.
+pub fn Server.set_block_nbt(mut s: Server, w: WorldId, p: mc.BlockPos, nbt: mc.Nbt) -> bool {
+    let block = s.block(w, p)
+    if block.entity().is_none() { return false }
+    let _ = s.worlds.modify(s.source(w)) { world => let _ = world.put(p, block, nbt, false) }
+    s.post(s.onlookers(w, p.chunk()), .BlockData { world: w, at: p })
+    true
+}
+
+/// Whether a world has light from the sky.
+pub fn Server.has_sky(s: Server, w: WorldId) -> bool { if s.worlds.get_view(s.source(w)) is .Some(world) { s.dimension(world.dimension).sky_light } else { false } }
+
+/// Lets neighbors of changed blocks react. What they change in turn waits for its turn in the same queue.
+fn Server.stir<G: Game>(mut s: Server, mut g: G) {
+    for w in s.worlds.keys() {
+        for _ in 0..STIR_RATE {
+            let next: Option<mc.BlockPos> = .None
+            let (tell, join) = (false, false)
+            let _ = s.worlds.modify(w) { world =>
+                next = world.stirred.pop_front()
+                tell = world.neighbors
+                join = world.joins
+            }
+            let .Some(p) = next else { break }
+            for f in mc.FACES {
+                let at = p.next(f)
+                let block = s.block(w, at)
+                if block.is_air() { continue }
+                if join {
+                    let joined = s.joined(w, at, block)
+                    if joined != block { let _ = s.set_block(w, at, joined) }
+                }
+                if tell { let _ = g.on(mut s, .Neighbor { world: w, at, from: f.opposite() }) }
+            }
+        }
+    }
+}

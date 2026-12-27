@@ -26,8 +26,7 @@ pub struct Front {
     pub options: Options
     listener: i32
     links: Vec<Link>
-    /// Scratch space for `Section.palette`.
-    known: Vec<u16> = []
+    chunks: Chunks = Chunks {}
 }
 
 @derive(Copy, Eq)
@@ -52,6 +51,10 @@ struct Link {
     window: Window = Window {}
     /// It got the packet that starts the game.
     entered: bool = false
+    /// How many chunks a tick it can take, and how many batches of them it hasn't confirmed or may leave so.
+    pace: f32 = 9.0
+    batches: u32 = 0
+    max_batches: u32 = 1
     /// Block actions to confirm once their outcome was sent.
     done: i32 = -1
     /// Teleports sent and confirmed. Movement in between is from the old place.
@@ -117,6 +120,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             s.set_view(id, f.links[i].view)
             f.links[i].resized = false
         }
+        if f.links[i].player is .Some(id) { s.set_pace(id, if f.links[i].batches < f.links[i].max_batches { f.links[i].pace } else { 0.0 }) }
     }
     f.drop_closed(mut s, mut g)
 }
@@ -141,7 +145,7 @@ priv fn Front.drop_closed<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyh
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
     let cache = Cache {}
     for i in 0..f.links.len() {
-        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, s, mut g) }
+        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.chunks, s, mut g) }
         if !write(mut f.links[i]) { f.links[i].closing = true }
     }
 }

@@ -1,0 +1,144 @@
+/// Hills that go on forever, with light, for both editions, and a tall dimension of its own. `just dev terrain`
+namespace terrain
+
+pub struct Game {
+    land: bloodyhell.WorldId
+    tall: bloodyhell.WorldId
+    ash: mc.Biome
+    /// Chunks players wait for.
+    wanted: Vec<mc.ChunkPos> = []
+    undo: Vec<bloodyhell.BlockChange> = []
+}
+
+/// Everything that outlives a turn.
+pub struct App {
+    pub server: bloodyhell.Server
+    pub game: Game
+    pub java: java.Front
+    pub bedrock: bedrock.Front
+    pub over: bool = false
+}
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => {
+            s.set_mode(player, .Creative)
+            s.spawn(player, g.land, mc.Pos.new(0.5, 100.0, 0.5))
+            let items = [mc.item.STONE_PICKAXE, mc.item.OAK_STAIRS, mc.item.OAK_FENCE, mc.item.OAK_DOOR, mc.item.TORCH, mc.item.CHEST]
+            for i in 0..items.len() { s.set_slot(player, i.to_u32(), bloodyhell.Stack { item: items[i], count: 64 }) }
+        }
+        // Made in `App.turn`, on all cores.
+        .NeedChunk { world, at } => if world == g.land { g.wanted.push(at) } else {
+            let c = bloodyhell.Chunk.blank(40, g.ash)
+            c.fill(0, 129, mc.block.END_STONE)
+            s.set_chunk(world, at, c)
+        },
+        .Command { player, line } => return g.command(mut s, player, line),
+        .Touch { player, at, .. } => s.say([player], mc.Text.of("You touched ${s.block(g.land, at).name()}")),
+        .Pick { player, block, .. } => s.say([player], mc.Text.of("You picked ${block.name()}")),
+        _ => (),
+    }
+    .Allow
+}
+
+fn Game.command(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, line: str) -> bloodyhell.Reply {
+    let at = mc.BlockPos.new(4, 100, 4)
+    match line {
+        "survival" => s.set_mode(player, .Survival),
+        "tall" => s.spawn(player, g.tall, mc.Pos.new(0.5, 1.0, 0.5)),
+        "land" => s.spawn(player, g.land, mc.Pos.new(0.5, 100.0, 0.5)),
+        // A lit room of stone, all at once.
+        "build" => {
+            let blocks: Vec<bloodyhell.BlockChange> = []
+            for x in -3..=3i32 { for y in -1..=4i32 { for z in -3..=3i32 {
+                let wall = x.abs() == 3 || z.abs() == 3 || y == -1 || y == 4
+                blocks.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x + x, at.y + y, at.z + z), block: if wall { mc.block.STONE } else { mc.block.AIR } })
+            } } }
+            blocks.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x, at.y + 3, at.z), block: mc.block.GLOWSTONE })
+            g.undo = s.set_blocks(g.land, blocks)
+        }
+        "undo" => { let _ = s.set_blocks(g.land, g.undo) }
+        "sign" => {
+            let lines: mc.Nbt = .List([.Str("Hello"), .Str("from"), .Str("a sign"), .Str("")])
+            let front: mc.Nbt = .Compound([("messages", lines), ("color", .Str("red")), ("has_glowing_text", .Byte(1))])
+            let _ = s.set_block(g.land, at, mc.block.OAK_SIGN, .Compound([("front_text", front)]))
+        }
+        _ => return .Allow,
+    }
+    .Deny
+}
+
+/// Gives the chunks that were asked for.
+fn Game.fill(mut g: Game, mut s: bloodyhell.Server) needs { std.tasks.Tasks } {
+    let wanted = std.mem.take(mut g.wanted)
+    if wanted.is_empty() { return }
+    let ash = g.ash
+    for l in std.tasks.par_map(wanted, { at => make(at, ash) }) {
+        s.set_chunk(g.land, l.at, l.chunk.clone())
+        let _ = s.set_blocks(g.land, l.trees, true)
+    }
+}
+
+fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25650) })?
+    let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25651), identity: [1; 48] })?
+    let server = bloodyhell.Server.new()
+    let ash = server.add_biome(bloodyhell.BiomeType { name: "terrain:ash", water: 0x444444, grass: .Some(0x777777), leaves: .Some(0x999999), rain: false })
+    let high = server.add_dimension(bloodyhell.DimensionType { name: "terrain:tall", min_y: -128, sections: 40 })
+    let land = server.add_world(bloodyhell.World { light: true, joins: true })
+    let tall = server.add_world(bloodyhell.World { dimension: high, light: true })
+    App { server, game: Game { land, tall, ash }, java, bedrock }
+}
+
+fn App.turn(mut a: App) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
+    a.java.receive(mut a.server, mut a.game)
+    a.bedrock.receive(mut a.server, mut a.game)
+    a.server.tick(mut a.game)
+    a.game.fill(mut a.server)
+    a.java.flush(a.server, mut a.game)
+    a.bedrock.flush(a.server, mut a.game)
+    a.server.clear()
+    std.sys.Clock.sleep(a.server.rest())
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = start()?
+        while !app.over { app.turn() }
+    }
+}
+
+/// How the live reload host drives the same game. See `dev/host.blood`.
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if op == 0 {
+            return std.hot.box_new(start() catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("terrain: $path: ${kind.message()}")
+                    return 0
+                }
+            })
+        }
+        let .Claimed(a) = std.hot.try_box_claim<App>(app) else { return 0 }
+        if op == 1 { a.turn() }
+        if op == 2 {
+            a.java.close()
+            a.bedrock.close()
+        }
+        std.hot.box_put(app, a)
+        if op == 2 {
+            std.hot.box_drop<App>(app)
+            return 0
+        }
+    }
+    app
+}

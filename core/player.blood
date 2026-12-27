@@ -37,6 +37,11 @@ pub struct Player {
     /// They were put somewhere else this turn, so what they say about where they are is outdated.
     sent: bool = false
     center: mc.ChunkPos = mc.ChunkPos { x: 0, z: 0 }
+    /// How many chunks they get each tick, and what is left over from the last ones.
+    pace: f32 = 12.0
+    quota: f32 = 0.0
+    pub mining: mc.Mining = mc.Mining {}
+    digging: Option<Digging> = .None
 }
 
 pub const SLOTS: u64 = 47
@@ -52,8 +57,10 @@ pub const CRAFTED: u32 = 45
 /// What hangs on the mouse while an inventory is open.
 pub const CURSOR: u32 = 46
 
-/// How many chunks a player gets each tick.
-const CHUNK_RATE: u64 = 12
+/// Front ends call this with the number of chunks a client can take each tick. 0 pauses.
+pub fn Server.set_pace(mut s: Server, id: EntityId, chunks: f32) {
+    let _ = s.players.modify(id) { p => p.pace = if chunks >= 0.0 { std.num.min(chunks, 64.0) } else { 0.0 } }
+}
 
 pub struct Refused { pub why: mc.Text }
 
@@ -194,6 +201,8 @@ priv fn Server.unwatch(mut s: Server, id: EntityId, world: WorldId, at: mc.Chunk
         }
     }
     if !had { return }
+    let now = s.ticks
+    let _ = s.worlds.modify(s.source(world)) { w => let _ = w.chunks.modify(at) { c => c.left = now } }
     for e in hidden { if e != id { s.post([id], .Hide { entity: e }) } }
     s.post([id], .DropChunk { at })
 }
@@ -214,14 +223,20 @@ fn Server.stream<G: Game>(mut s: Server, mut g: G) {
         let .Some(p) = s.players.get_view(id) else { continue }
         if p.center != here { s.look_from(id, here) }
         let queue: Vec<mc.ChunkPos> = []
-        let _ = s.players.modify(id) { p => queue = std.mem.take(mut p.queue) }
+        let rate: u64 = 0
+        let _ = s.players.modify(id) { p =>
+            queue = std.mem.take(mut p.queue)
+            p.quota = std.num.min(p.quota + p.pace, std.num.max(p.pace, 1.0))
+            rate = p.quota.to_u64()
+        }
         let given: u64 = 0
         // The game gave them another place meanwhile, with a queue of its own.
         let moved = false
         let later: Vec<mc.ChunkPos> = []
-        while given < CHUNK_RATE && queue.try_pop() is .Some(at) {
-            if s.needs_asking(world, at) {
-                let _ = g.on(mut s, .NeedChunk { world, at })
+        while given < rate && queue.try_pop() is .Some(at) {
+            let source = s.source(world)
+            if s.needs_asking(source, at) {
+                let _ = g.on(mut s, .NeedChunk { world: source, at })
                 moved = if s.entities.get_view(id) is .Some(e) { e.epoch != epoch } else { true }
                 if moved { break }
             }
@@ -230,36 +245,39 @@ fn Server.stream<G: Game>(mut s: Server, mut g: G) {
         if moved { continue }
         later.reverse()
         queue.append_move(later)
-        let _ = s.players.modify(id) { p => p.queue = std.mem.take(mut queue) }
+        let _ = s.players.modify(id) { p =>
+            p.queue = std.mem.take(mut queue)
+            p.quota -= given.to_f32()
+        }
     }
 }
 
 priv fn Server.needs_asking(mut s: Server, world: WorldId, at: mc.ChunkPos) -> bool {
     let ask = false
+    let now = s.ticks
     let _ = s.worlds.modify(world) { w =>
         let i = w.chunks.ensure(at, Chunk {})
         w.chunks.with_value_mut(i) { c =>
             ask = c.sections.is_empty() && !c.asked
-            c.asked = true
+            c.left = now
+            if ask { c.asked = true }
         }
     }
     ask
 }
 
-/// Shows a chunk and what is in it. False if it isn't loaded.
+/// Shows a chunk and what is in it. False if it isn't loaded, or not lit yet.
 priv fn Server.watch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPos) -> bool {
-    let found = false
     let inside: Vec<EntityId> = []
+    let .Some(c) = s.chunk(world, at) else { return false }
+    if c.dark { return false }
     let _ = s.worlds.modify(world) { w =>
-        let _ = w.chunks.modify(at) { c =>
-            found = !c.sections.is_empty()
-            if found {
-                c.viewers.push(id)
-                inside = c.entities.clone()
-            }
+        let i = w.chunks.ensure(at, Chunk {})
+        w.chunks.with_value_mut(i) { c =>
+            c.viewers.push(id)
+            inside = c.entities.clone()
         }
     }
-    if !found { return false }
     s.post([id], .Chunk { world, at })
     for e in inside {
         if e == id { continue }

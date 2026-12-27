@@ -23,6 +23,9 @@ pub struct Server {
     pub teams: Map<TeamId, Team> = Map.new()
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
+    /// Added with `add_dimension` and `add_biome`.
+    pub dimensions: Vec<DimensionType> = []
+    pub biomes: Vec<BiomeType> = []
     next: u32
     /// How many more places paths may look at in this tick.
     effort: u32 = EFFORT
@@ -48,6 +51,14 @@ pub enum Update {
     /// The chunk around which others get loaded.
     Center { at: mc.ChunkPos }
     Block { at: mc.BlockPos, block: mc.Block }
+    /// Several blocks of one section.
+    Blocks { blocks: Vec<(mc.BlockPos, mc.Block)> }
+    /// What a block carries changed, such as the text of a sign.
+    BlockData { world: WorldId, at: mc.BlockPos }
+    /// The light in these sections of a chunk changed.
+    Light { world: WorldId, at: mc.ChunkPos, sections: Vec<u64> }
+    /// How far someone is with digging a block, 0 to 9, or -1 when they stopped. It takes them `ticks`, given at the start.
+    Crack { entity: EntityId, at: mc.BlockPos, stage: i32, ticks: u32 }
     ListAdd { player: EntityId }
     ListRemove { player: EntityId, uuid: std.Uuid }
     Show { entity: EntityId, at: mc.Pos }
@@ -110,7 +121,11 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.step(mut g)
     s.pass_time()
     s.settle(mut g)
+    s.crack()
+    s.stir(mut g)
+    s.shine()
     s.stream(mut g)
+    s.sweep(mut g)
     s.list_commands(mut g)
 }
 

@@ -35,8 +35,9 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `suggest text` | asks the server to complete a command, like Tab |
 | `check text` | whether the client's own parser takes a command, or shows it in red |
 | `press button {i0:1b}` | presses a button of the open dialog, by its place, the one of Escape last. Inputs keep what they start with unless given |
-| `break x y z` | waits for the bare-hand time in survival |
-| `place x y z face` | uses the held item on that face of the block |
+| `break x y z [ticks]` | waits for the bare-hand time in survival, or so many ticks |
+| `place x y z face [dx dy dz]` | uses the held item on that face of the block, at a point from 0 to 1 |
+| `pick_block x y z` | asks for the item of a block |
 | `hold slot` | 0 to 8 |
 | `creative slot item[components] count` | container slot (hotbar is 36 to 44); count 0 clears it |
 | `click slot button kind`, `drag button slot...` | in the open window, with vanilla's kinds: `pickup`, `quick_move`, `swap`, `clone`, `throw`, `pickup_all`. Vanilla's own menus guess the outcome |
@@ -47,6 +48,7 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `click` | clicks the last chat line where it runs a command |
 | `swing`, `sneak on\|off`, `respawn` | |
 | `block x y z` | reports the block from the received chunks |
+| `light` | lights the received blocks with vanilla's engine and reports how many places the server lit differently |
 | `status` | server list ping on a second connection |
 | `wait ms`, `quit` | end of input also quits |
 

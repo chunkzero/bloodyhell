@@ -24,15 +24,21 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
         .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
-            // What breaks at once is never said to be finished.
-            let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
-            let soft = if s.entities.get_view(id) is .Some(e) { s.block(e.world, block_pos(a.pos)).kind().hardness == 0.0 } else { false }
-            if a.action is .Finish || (a.action is .Start && (creative || soft)) { s.dig(mut g, id, block_pos(a.pos)) }
+            let at = block_pos(a.pos)
+            match a.action {
+                .Start => {
+                    let face: mc.Face = match a.face { .Down => .Down, .Up => .Up, .North => .North, .South => .South, .West => .West, .East => .East }
+                    let _ = s.touch(mut g, id, at, face)
+                }
+                .Finish => s.dig(mut g, id, at),
+                .Cancel => s.stop_digging(id),
+                _ => (),
+            }
             l.held_action(mut s, mut g, id, a.action)
             l.done = std.num.max(l.done, a.sequence)
         }
         .UseItemOn(u) => {
-            if u.hand is .Main { s.use_block(mut g, id, block_pos(u.pos), face(u.face)) }
+            if u.hand is .Main { s.use_block(mut g, id, block_pos(u.pos), face(u.face), mc.Vec3.new(u.x.to_f64(), u.y.to_f64(), u.z.to_f64())) }
             // The client has already taken one off.
             if s.players.get_view(id) is .Some(p) { l.window.dirty.push(.Own(p.held)) }
             l.done = std.num.max(l.done, u.sequence)
@@ -43,6 +49,13 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .ContainerClose(_) => {
             l.window.turn()
             s.closed(mut g, id)
+        }
+        .PickItemFromBlock(p) => s.pick(mut g, id, block_pos(p.pos), p.include_data),
+        .ChunkBatchReceived(b) => {
+            l.batches = l.batches.saturating_sub(1)
+            // It starts with one batch at a time, until it has shown how fast it is.
+            l.max_batches = 10
+            l.pace = if b.chunks_per_tick > 0.0 { std.num.clamp(b.chunks_per_tick, 0.05, 64.0) } else { 0.05 }
         }
         .ContainerButtonClick(b) => if b.container == l.window.id { s.input(mut g, id, .Button { index: b.button }) },
         .RenameItem(r) => if r.name.len() <= 200 { s.input(mut g, id, .Rename { name: r.name.clone() }) },

@@ -108,7 +108,16 @@ func (b *bot) command(verb, rest string) error {
 				answer["extraName"], answer["extraStates"], _ = world.DefaultBlockRegistry.RuntimeIDToState(extra)
 			}
 		}
+		if data := b.terrain.actors[p]; data != nil {
+			answer["blockEntity"] = data
+		}
 		emit("block", answer)
+	case "pick_block":
+		n, err := numbers(rest, 3, 3)
+		if err != nil {
+			return err
+		}
+		b.send(&packet.BlockPickRequest{Position: blockPos(n), HotBarSlot: byte(b.held)})
 	case "skin":
 		pixels := make([]byte, 64*64*4)
 		for i := range pixels {
