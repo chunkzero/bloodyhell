@@ -1,0 +1,53 @@
+/// One flat room for both editions. `just dev room` runs it and reloads it when you save.
+namespace room
+
+pub struct Game { spawn: bloodyhell.WorldId }
+
+/// Everything that outlives a turn.
+pub struct App {
+    pub server: bloodyhell.Server
+    pub game: Game
+    pub open: bool = true
+}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        .Allow
+    }
+}
+
+fn start() -> App {
+    let server = bloodyhell.Server.new()
+    let spawn = server.add_world(bloodyhell.World {})
+    App { server, game: Game { spawn } }
+}
+
+fn App.turn(mut a: App) needs { std.sys.Clock } {
+    a.server.tick(mut a.game)
+    a.server.clear()
+    std.sys.Clock.sleep(std.time.millis(50))
+}
+
+pub fn main() {
+    provide { std.sys.Host } {
+        let app = start()
+        while app.open { app.turn() }
+    }
+}
+
+/// How the live reload host drives the same game. See `dev/host.blood`.
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 {
+    provide { std.sys.Host } {
+        if op == 0 { return std.hot.box_new(start()) }
+        let .Claimed(a) = std.hot.try_box_claim<App>(app) else { return 0 }
+        if op == 1 { a.turn() }
+        let over = op == 2 || !a.open
+        std.hot.box_put(app, a)
+        if over {
+            std.hot.box_drop<App>(app)
+            return 0
+        }
+    }
+    app
+}

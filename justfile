@@ -13,3 +13,8 @@ gen:
 share from:
     mkdir -p .cache
     for f in {{from}}/.cache/*; do case "$f" in */gen|*/bloodyhell-gen) ;; *) ln -sfn "$f" .cache/ ;; esac; done
+
+# Runs a game and reloads it when a file changes: `just dev room`
+dev game:
+    {{blood}} build bloodyhell.dev.main --dev --export-rt -o .cache/bloodyhell-dev
+    .cache/bloodyhell-dev {{game}}
