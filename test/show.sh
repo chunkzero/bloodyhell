@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Goes through everything `examples/show` can show, and checks what a Java and a Bedrock client get of it.
-# The clients are independent of our own packet code. Needs ports 25640 and 25641.
+# The clients are independent of our own packet code. Needs ports 25640, 25641 and 25644.
 source "$(dirname "$0")/shared.bash"
 
 failed=0 tries=400
@@ -35,6 +35,11 @@ size=$(stat -c %s .cache/show/pack.mcpack)
 
 ${BLOOD:-blood} build show.main --dev -o .cache/bloodyhell-show >/dev/null
 .cache/bloodyhell-show 2> "$work/host.log" &
+python3 -uc '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("127.0.0.1", 25644))
+while True: print(s.recv(999).decode())' > "$work/lan.log" &
 mkfifo "$work/java" "$work/bedrock"
 test/java/run.sh bot 127.0.0.1:25640 Alice < "$work/java" > "$work/java.log" 2>&1 &
 test/bedrock/run.sh bot -net nethernet 127.0.0.1:25641 Bob < "$work/bedrock" > "$work/bedrock.log" 2>&1 &
@@ -45,6 +50,7 @@ expect bedrock "\"spawned\".*Shown 1.0.0 $size bytes"
 expect java '"entity_added".*"Bob"'
 expect bedrock '"entity_added".*"Alice"'
 ((failed)) && exit 1
+expect lan '^\[MOTD\]§6Show\[/MOTD\]\[AD\]25640\[/AD\]$'
 tries=30
 echo status >&"$j"
 expect java '"status".*"motd":"Show".*Come in.*"faviconBytes":[1-9]'
@@ -73,7 +79,7 @@ show 'list show';      expect java 'tab_list.*Welcome.*Have fun'; expect java 'p
 show 'list hide'; expect java 'player_unlisted.*Ghost'; expect bedrock '"added":false'
 show skin;      expect bedrock '"bytes":16384,"event":"skin"'; expect java 'player_info_update.*textures'
 act bedrock 'skin mine'; expect bedrock '"skin".*"skin":"mine"'
-show text;      expect java '"content".*more 7.*click me.*diamond_sword.*key.jump.*game.missing.*apple'; expect bedrock '"chat".*Look: §r§6\[more\].*fallback'
+show text;      expect java '"content".*more 7.*click me.*diamond_sword.*key.jump.*game.missing.*apple.*alt.*gameMode.creative'; expect bedrock '"chat".*Look: §r§6\[more\].*fallback'
 act java click; expect java 'clicked 7'
 show night;     expect java 'set_time.*18000'; expect bedrock 'SetTime Time:18000|SetTime.*Time:18000'; expect bedrock 'GameRulesChanged.*Value:false'
 show day;       expect java 'set_time.*1000'; expect bedrock 'GameRulesChanged.*Value:true'

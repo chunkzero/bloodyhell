@@ -116,6 +116,7 @@ final class Window {
             }
             case ClientboundSetHeldSlotPacket p -> {
                 hold(p.slot());
+                Peer.emit("held", "slot", p.slot());
                 return false;
             }
             case ClientboundContainerClosePacket _ -> {

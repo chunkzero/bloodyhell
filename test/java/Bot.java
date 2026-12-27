@@ -258,7 +258,14 @@ final class Bot extends Link {
                 enter(p.commonPlayerSpawnInfo());
                 Peer.emit("respawned", "dimension", dimension.identifier().toString(), "gameMode", gameMode.getName());
             }
-            case ClientboundBundlePacket p -> p.subPackets().forEach(this::on);
+            case ClientboundBundlePacket p -> {
+                List<String> kinds = new ArrayList<>();
+                p.subPackets().forEach(part -> {
+                    kinds.add(part instanceof ClientboundAddEntityPacket add ? EntityType.getKey(add.getType()).toString() : part.type().id().getPath());
+                    on(part);
+                });
+                Peer.emit("bundle", "parts", kinds);
+            }
             case ClientboundUpdateTagsPacket p -> {
                 List<Registry.PendingTags<?>> pending = new ArrayList<>();
                 p.tags().forEach((key, tags) -> pending.add(Registries.pending(registries, key, tags)));
@@ -655,6 +662,12 @@ final class Bot extends Link {
                     var action = ServerboundPlayerActionPacket.Action.valueOf(args[0].toUpperCase(Locale.ROOT));
                     if (action != ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND) window.drop(action == ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS);
                     send(new ServerboundPlayerActionPacket(action, BlockPos.ZERO, Direction.DOWN));
+                }
+                case "settings" -> send(new ServerboundClientInformationPacket(new ClientInformation(args[0], Integer.parseInt(args[1]), ChatVisiblity.FULL, true,
+                        Integer.parseInt(args[3]), HumanoidArm.valueOf(args[2].toUpperCase(Locale.ROOT)), false, true, ParticleStatus.ALL)));
+                case "touch" -> {
+                    act(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, position(args));
+                    act(ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, position(args));
                 }
                 case "swing" -> send(ServerboundPunchPacket.INSTANCE);
                 case "sneak" -> send(new ServerboundPlayerInputPacket(new Input(false, false, false, false, false, args[0].equals("on"), false)));

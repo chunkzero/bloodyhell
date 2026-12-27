@@ -51,6 +51,12 @@ show table;           expect java '"opened".*crafting'
 act java 'recipe 1';  expect java '"item":"1 minecraft:wooden_axe'
 act java 'click 0 0 pickup'; expect java 'Crafts 1, 1 times'
 act java close
+# One shift click crafts all of it.
+show craft;           expect java '"item":"8 minecraft:oak_log'
+act java 'recipe 0 all'; expect java '"slot":1,"item":"8 minecraft:oak_log'
+act java 'click 0 0 quick_move'; expect java 'Crafts 0, 1 times'
+                      expect java '"slot":40,"item":"36 minecraft:oak_planks'
+grep -c 'Crafts 0, 1 times' "$work/java.log" | grep -qx 9 || die "not crafted nine times in all"
 show craft bedrock;   expect bedrock '"item":"8 minecraft:oak_log'
 act bedrock inventory; expect bedrock '"opened"'
 act bedrock 'request craft 1 2 own/11 own/9'; expect bedrock '"request".*"ok":true'; expect bedrock 'Crafts 0, 2 times'

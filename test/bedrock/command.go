@@ -67,6 +67,24 @@ func (b *bot) command(verb, rest string) error {
 			ticks = int(n[3])
 		}
 		b.breakBlock(blockPos(n), ticks)
+	case "touch":
+		n, err := numbers(rest, 3, 3)
+		if err != nil {
+			return err
+		}
+		for _, action := range []int32{protocol.PlayerActionStartBreak, protocol.PlayerActionAbortBreak} {
+			b.queue = append(b.queue, func(pk *packet.PlayerAuthInput) {
+				pk.BlockActions = protocol.Option([]protocol.PlayerBlockAction{{Action: action, BlockPos: blockPos(n), Face: 1}})
+				pk.InputData.Set(packet.InputFlagPerformBlockActions)
+			})
+		}
+	case "view":
+		n, err := numbers(rest, 1, 1)
+		if err != nil {
+			return err
+		}
+		b.radius = int32(n[0])
+		b.send(&packet.RequestChunkRadius{ChunkRadius: b.radius, MaxChunkRadius: uint8(b.radius)})
 	case "place":
 		n, err := numbers(rest, 4, 4)
 		if err != nil {
