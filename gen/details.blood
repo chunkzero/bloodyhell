@@ -387,9 +387,17 @@ fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, s
     starts.push("${bases.len()}")
     let items = std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?
     let ticks = Vec.filled(members(items).len(), "0")
+    let own: Vec<Vec<str>> = Vec.filled(ticks.len(), [])
     for k in members(items) {
         let .Some(x) = items.get_view(k) else { continue }
         let .Some(parts) = x.get_view("components") else { continue }
+        if parts.get_view("minecraft:attribute_modifiers") is .Some(.List { items: ms }) { for i in 0..ms.len() {
+            let m = ms[i]
+            // Horses' armor has no place here.
+            let slot = "any mainhand offhand feet legs chest head".split(" ").index_of(text(m, "slot")) catch { _ => continue }
+            let attribute = ids.index_of(text(m, "type")) catch { _ => continue }
+            own[number(x, "id").to_u64()].push("($attribute, $slot, ${float(m, "amount")}, ${text(m, "operation") == "add_multiplied_total"}, \"${text(m, "id")}\")")
+        } }
         // Vanilla keeps the time of the last ones in code. They are held until let go.
         let held = "bow trident spyglass brush crossbow".split(" ").contains(plain(k))
         if parts.get_view("minecraft:consumable") is .Some(c) {
@@ -413,6 +421,13 @@ fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, s
     o.push("/// How high above its feet a kind carries a rider, and sits itself.\npub const SEATS: [(f32, f32); ${seats.len()}] = ${array(seats)}\n\n")
     o.push("/// Ticks it takes to eat or drink an item, plus 16384 if only the hungry can. 65535 can be used until let
 /// go, 0 can't be held in use.\npub const USE_TICKS: [u16; ${ticks.len()}] = ${array(ticks)}\n\n")
+    let (first, modifiers): (Vec<str>, Vec<str>) = (["0"], [])
+    for xs in own {
+        modifiers.append_move(xs.clone())
+        first.push("${modifiers.len()}")
+    }
+    o.push("/// What items do to attributes by themselves: which one, worn where (0 is anywhere, then main hand, off hand, feet, legs, chest and head), how much,\n/// whether that multiplies the total instead of adding, and the modifier's name. `OWN` says where those of each item start.\n")
+    o.push("pub const MODIFIERS: [(u16, u8, f64, bool, str); ${modifiers.len()}] = ${array(modifiers)}\n\npub const OWN: [u16; ${first.len()}] = ${array(first)}\n\n")
     o.push("/// What follows `death.attack.` for each `mc.DamageType`.\npub const DEATHS: [str; ${messages.len()}] = ${array(messages)}\n\n")
     o.push("pub const EFFECT_COLORS: [i32; ${colors.len()}] = ${array(colors)}\n")
     save("data/generated", "living", o)?

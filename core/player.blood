@@ -92,6 +92,8 @@ pub struct Settings {
     pub left_handed: bool = false
     /// A bit for each of cape, jacket, left and right sleeve, left and right leg, and hat. Bedrock doesn't tell.
     pub skin_parts: u8 = 127
+    /// What the client calls itself, such as `vanilla` or `fabric`. Anyone can claim anything. Bedrock doesn't tell.
+    pub brand: str = ""
 }
 
 @derive(Copy, Eq)

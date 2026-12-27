@@ -67,6 +67,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send_ready(162, bedrock.data.ITEM_REGISTRY)
             if s.biomes.is_empty() { l.send_ready(122, bedrock.data.BIOMES) } else if biomes(s) is .Some(p) { l.send(p) }
             l.send_ready(119, bedrock.data.ACTORS)
+            for kind in CLIMATES { l.send(climates(kind)) }
             l.send(creative_content())
             if !s.recipes.is_empty() { l.send(crafting_data(s)) }
             l.state(s, id)

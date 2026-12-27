@@ -1,4 +1,4 @@
-/// Enchantments, trims, banner patterns, horns and songs of your own. Java clients hear of them when they log in, so add
+/// Enchantments, trims, banner patterns, horns, songs and causes of damage of your own. Java clients hear of them when they log in, so add
 /// them before anyone joins, and always in the same order if stacks with them are saved. Bedrock has no such thing and
 /// leaves them out.
 namespace bloodyhell
@@ -11,6 +11,7 @@ pub struct Added {
     pub banner_patterns: Vec<BannerPatternType> = []
     pub instruments: Vec<InstrumentType> = []
     pub songs: Vec<SongType> = []
+    pub damage_types: Vec<DamageSource> = []
     /// In the form of Java's data packs.
     pub timelines: Vec<(str, mc.Nbt)> = []
 }
@@ -36,6 +37,12 @@ pub struct BannerPatternType { pub name: str, pub texture: str, pub key: str }
 pub struct InstrumentType { pub name: str, pub label: mc.Text, pub sound: str, pub seconds: f32 = 7.0, pub range: f32 = 256.0 }
 
 pub struct SongType { pub name: str, pub label: mc.Text, pub sound: str, pub seconds: f32 }
+
+/// `words` follow `death.attack.` in the message about a death, and are one of vanilla's or in a resource pack. For other
+/// words, deny `Event.Die` and call `die`.
+pub struct DamageSource { pub name: str, pub words: str = "generic", pub sound: HurtSound = .Usual }
+
+pub enum HurtSound { Usual, Burning, Drowning, Freezing, Poking, Thorns }
 
 pub fn Server.add_enchantment(mut s: Server, move x: EnchantmentType) -> mc.Enchantment {
     s.added.enchantments.push(x)
@@ -65,6 +72,11 @@ pub fn Server.add_instrument(mut s: Server, move x: InstrumentType) -> mc.Instru
 pub fn Server.add_song(mut s: Server, move x: SongType) -> mc.Song {
     s.added.songs.push(x)
     mc.Song { id: place(mc.song.NAMES.len(), s.added.songs.len()) }
+}
+
+pub fn Server.add_damage_type(mut s: Server, move x: DamageSource) -> mc.DamageType {
+    s.added.damage_types.push(x)
+    mc.DamageType { id: place(mc.damage_type.NAMES.len(), s.added.damage_types.len()) }
 }
 
 /// Adds a timeline for `DimensionType.timelines`, in the form of a data pack's. Its clock is `minecraft:overworld`, or

@@ -19,6 +19,10 @@ fn added(s: bloodyhell.Server, registry: str) -> Vec<java.wire.RegistryEntry> {
         "jukebox_song" => [entry(x.name, [
             ("description", x.label.to_nbt()), ("sound_event", sound_nbt(x.sound)), ("length_in_seconds", .Float(x.seconds)), ("comparator_output", .Int(1)),
         ]) for x in s.added.songs],
+        "damage_type" => [entry(x.name, [
+            ("message_id", .Str(x.words.clone())), ("exhaustion", .Float(0.0)), ("scaling", .Str("never")),
+            ("effects", .Str(match x.sound { .Usual => "hurt", .Burning => "burning", .Drowning => "drowning", .Freezing => "freezing", .Poking => "poking", .Thorns => "thorns" })),
+        ]) for x in s.added.damage_types],
         "timeline" => [java.wire.RegistryEntry { id: named(t.0), data: .Some(t.1.clone()) } for t in s.added.timelines],
         _ => [],
     }

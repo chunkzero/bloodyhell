@@ -149,6 +149,7 @@ func (b *bot) command(verb, rest string) error {
 		rid, loaded := b.terrain.block(p.X(), p.Y(), p.Z(), 0)
 		if answer["loaded"] = loaded; loaded {
 			answer["name"], answer["states"], _ = world.DefaultBlockRegistry.RuntimeIDToState(rid)
+			answer["biome"] = b.terrain.biome(p.X(), p.Y(), p.Z())
 			if extra, _ := b.terrain.block(p.X(), p.Y(), p.Z(), 1); extra != world.DefaultBlockRegistry.AirRuntimeID() {
 				answer["extraName"], answer["extraStates"], _ = world.DefaultBlockRegistry.RuntimeIDToState(extra)
 			}

@@ -141,10 +141,15 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: b
             s.prefer(mut g, id, l.settings)
             true
         }
+        .Some(.CustomPayload(c)) => {
+            let r = std.bytes.Reader.new(c.data)
+            if c.channel == "minecraft:brand" && mc.get_string(mut r) is .Some(b) && b.len() <= 64 { l.settings.brand = b }
+            true
+        }
         .Some(.ClientInformation(c)) => {
             l.view = c.info.view_distance.to_i32()
             l.resized = true
-            l.settings = settings(c.info)
+            l.settings = settings(c.info, l.settings.brand)
             true
         }
         .Some(_) => true,

@@ -42,7 +42,7 @@ both '"spawned"'
 expect java '"entity_added".*"Bob"'
 # The farthest corner of what each sees comes last.
 expect java '"chunk","x":-12,"z":-12|"chunk".*"x":-1[12],"z":-1[12]'
-shows java '20 -60 4' 'terrain:ash'; shows java '-20 -60 4' '"biome":"minecraft:'
+shows java '20 -60 4' 'terrain:ash'; shows bedrock '20 -60 4' '"biome":"terrain:ash"'; shows bedrock '-20 -60 4' '"biome":"[0-9]+"'; shows java '-20 -60 4' '"biome":"minecraft:'
 
 # Many blocks at once, with light.
 act java 'command build'

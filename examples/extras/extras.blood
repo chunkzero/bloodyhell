@@ -31,10 +31,13 @@ enum Cmd {
     Tag { name: str }
     Tagged { who: bloodyhell.Entities }
     Column { at: bloodyhell.Column }
+    /// Animals from the cold.
+    Herd
+    Zap
     Horse { @bloodyhell.Arg(ask: true) name: str }
 }
 
-struct Game { world: bloodyhell.WorldId, board: bloodyhell.BoardId, frost: mc.Enchantment, horn: mc.Instrument, trim: bloodyhell.Trim, banner: mc.BannerPattern, song: mc.Song, recipes: Vec<u32> }
+struct Game { world: bloodyhell.WorldId, board: bloodyhell.BoardId, frost: mc.Enchantment, zap: mc.DamageType, horn: mc.Instrument, trim: bloodyhell.Trim, banner: mc.BannerPattern, song: mc.Song, recipes: Vec<u32> }
 
 const SIGN: mc.BlockPos = mc.BlockPos { x: 2, y: -60, z: 0 }
 
@@ -69,6 +72,7 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
         .WantStats { player } => s.show_stats([player], [(.Own(mc.stat.JUMP), 7), (.Mined(mc.block.STONE), 3), (.Killed(mc.entity.COW), 2)]),
         .Craft { player, recipe, times } => tell(mut s, player, "Crafts $recipe, $times times"),
         .Break { player, .. } => tell(mut s, player, "Broke it"),
+        .Settings { player } => if s.players.get_view(player) is .Some(p) { tell(mut s, player, "Brand ${p.settings.brand}") },
         .Form { player, line } => tell(mut s, player, "Answered $line"),
         _ => (),
     }
@@ -136,6 +140,11 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
         .Tag { name } => { let _ = s.entities.modify(who) { e => e.tags.push(name.clone()) } }
         .Tagged { who: found } => tell(mut s, who, "Tagged: ${found.ids.len()}"),
         .Column { at } => tell(mut s, who, "Column ${at.x} ${at.z}"),
+        .Herd => for (kind, detail) in [(mc.entity.COW, bloodyhell.Detail.Cow(mc.cow_variant.COLD)), (mc.entity.WOLF, .Wolf(mc.wolf_variant.WOODS))] {
+            let id = s.add_entity(kind, g.world, mc.Pos.new(3.5, -60.0, 3.5))
+            let _ = s.set_detail(id, detail)
+        },
+        .Zap => { let _ = s.damage(mut g, who, bloodyhell.Damage { kind: g.zap, amount: 1.0 }) }
         .Horse { name } => tell(mut s, who, "Horse $name"),
     }
 }
@@ -169,6 +178,7 @@ pub fn main() fails { std.sys.IoError } {
             world: s.add_world(bloodyhell.World { dimension }),
             board: s.add_board(bloodyhell.Board { title: mc.Text.of("Points") }),
             frost: s.add_enchantment(bloodyhell.EnchantmentType { name: "extras:frost", label: mc.Text.of("Frost"), max_level: 3, items: "#minecraft:swords" }),
+            zap: s.add_damage_type(bloodyhell.DamageSource { name: "extras:zap", words: "magic", sound: .Freezing }),
             horn: s.add_instrument(bloodyhell.InstrumentType { name: "extras:toot", label: mc.Text.of("Toot"), sound: "minecraft:block.bell.use" }),
             trim: bloodyhell.Trim {
                 pattern: s.add_trim_pattern(bloodyhell.TrimPatternType { name: "extras:dots", label: mc.Text.of("Dots"), texture: "extras:dots" }),

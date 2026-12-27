@@ -38,7 +38,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .ClientInformation(c) => {
             l.view = c.info.view_distance.to_i32()
             l.resized = true
-            s.prefer(mut g, id, settings(c.info))
+            s.prefer(mut g, id, settings(c.info, l.settings.brand))
         }
         .ConfigurationAcknowledged(_) => if s.players.get_view(id) is .Some(p) && p.suspended { l.configure() },
         .CustomPayload(c) => { let _ = g.on(mut s, .Message { player: id, channel: c.channel.clone(), data: c.data.clone() }) }
@@ -121,11 +121,11 @@ priv fn entity(id: i32) -> bloodyhell.EntityId { bloodyhell.EntityId { raw: std.
 
 priv fn hand(h: java.wire.Hand) -> bloodyhell.Hand { if h is .Main { .Main } else { .Off } }
 
-fn settings(i: java.wire.ClientInfo) -> bloodyhell.Settings {
+fn settings(i: java.wire.ClientInfo, brand: str) -> bloodyhell.Settings {
     let k = i.skin
     let parts: u8 = 0
     for (on, bit) in [(k.cape, 1u8), (k.jacket, 2), (k.left_sleeve, 4), (k.right_sleeve, 8), (k.left_pants, 16), (k.right_pants, 32), (k.hat, 64)] { if on { parts |= bit } }
-    bloodyhell.Settings { language: if i.locale.len() <= 16 { i.locale.clone() } else { "en_us" }, left_handed: i.main_hand is .Left, skin_parts: parts }
+    bloodyhell.Settings { language: if i.locale.len() <= 16 { i.locale.clone() } else { "en_us" }, left_handed: i.main_hand is .Left, skin_parts: parts, brand: brand.clone() }
 }
 
 priv fn face(f: java.wire.Face) -> mc.Face {

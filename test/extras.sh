@@ -37,7 +37,7 @@ test/bedrock/run.sh bot -net nethernet 127.0.0.1:25681 Bob < "$work/bedrock" > "
 exec {j}> "$work/java" {b}> "$work/bedrock"
 to=([java]=$j [bedrock]=$b)
 expect java 'code_of_conduct.*Be nice'; expect java 'server_links.*example.com'; expect java 'custom_report_details.*extras'
-expect java '"spawned"'
+expect java '"spawned"'; expect java 'Brand vanilla'
 expect bedrock '"recipes"'; expect bedrock '"spawned"'
 expect java '"entity_added".*"Bob"'
 expect bedrock '"entity_added".*"Alice"'
@@ -103,6 +103,9 @@ act java 'suggest horse b'; expect java '"suggestions".*bolt.*The fast one'
 show 'tag red';       show 'tagged @a[tag=red]'; expect java 'Tagged: 1'
 show 'tagged @a[tag=!red]' bedrock; expect bedrock 'Tagged: 1'
 show 'column ~3 -5';  expect java 'Column 3 -5'
+show herd;            expect java '"entity_added".*minecraft:cow'
+                      expect bedrock '"entity_properties".*"minecraft:climate_variant":"cold"'; expect bedrock '"entity_data".*8'
+show zap;             expect java '"damaged".*"kind":"zap"'; expect bedrock '"entity_event".*"what":2'
 show pot;             expect java 'potted_poppy'; expect bedrock 'minecraft:poppy.*FlowerPot.*"block_entity"'
 show adventure;       expect java '"game_event"'
 act java 'hold 2';    act java 'break 0 -61 2 6'; expect java 'Broke it'

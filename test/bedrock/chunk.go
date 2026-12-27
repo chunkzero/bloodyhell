@@ -47,10 +47,12 @@ type terrain struct {
 	ranges    map[int32][2]int32 // Lowest sub chunk and number of sub chunks per dimension.
 	columns   map[[2]int32][]subChunk
 	actors    map[[3]int32]map[string]any // What the server said about signs, chests and the like.
+	biomes    map[[2]int32][]*storage     // For each sub chunk.
+	names     map[uint32]string           // Of biomes.
 }
 
 func newTerrain() *terrain {
-	return &terrain{ranges: map[int32][2]int32{0: {-4, 24}, 1: {0, 8}, 2: {0, 16}}, columns: map[[2]int32][]subChunk{}, actors: map[[3]int32]map[string]any{}}
+	return &terrain{ranges: map[int32][2]int32{0: {-4, 24}, 1: {0, 8}, 2: {0, 16}}, columns: map[[2]int32][]subChunk{}, biomes: map[[2]int32][]*storage{}, actors: map[[3]int32]map[string]any{}, names: map[uint32]string{}}
 }
 
 // resolve turns a block ID as sent over the network into an index in the vanilla palette.
@@ -90,6 +92,19 @@ func (t *terrain) block(x, y, z int32, layer int) (rid uint32, loaded bool) {
 	return subs[i][layer].at(index), true
 }
 
+func (t *terrain) biome(x, y, z int32) string {
+	column, sub, index := locate(x, y, z)
+	all, i := t.biomes[column], sub-t.ranges[t.dimension][0]
+	if i < 0 || int(i) >= len(all) {
+		return ""
+	}
+	id := all[i].at(index)
+	if name := t.names[id]; name != "" {
+		return name
+	}
+	return fmt.Sprint(id)
+}
+
 func (t *terrain) set(x, y, z int32, layer int, rid uint32) {
 	if _, loaded := t.block(x, y, z, layer); !loaded {
 		return
@@ -127,10 +142,19 @@ func (t *terrain) levelChunk(pk *packet.LevelChunk) (request int32, err error) {
 			}
 		}
 	}
+	all := make([]*storage, len(subs))
 	for i := range subs {
 		biomes, err := readStorage(buf, func(id uint32) (uint32, error) { return id, nil })
 		if err != nil || biomes == nil && i == 0 {
 			return 0, fmt.Errorf("biomes of sub chunk %d: %v", i, err)
+		}
+		if all[i] = biomes; biomes == nil { // The same as below.
+			all[i] = all[i-1]
+		}
+		for _, id := range all[i].palette {
+			if id >= 1000 && t.names[id] == "" { // Vanilla's are all below.
+				return 0, fmt.Errorf("unknown biome %d in sub chunk %d", id, i)
+			}
 		}
 	}
 	if border, err := buf.ReadByte(); err != nil || border != 0 {
@@ -150,7 +174,7 @@ func (t *terrain) levelChunk(pk *packet.LevelChunk) (request int32, err error) {
 		}
 		clear(subs[:request])
 	}
-	t.columns[pk.Position] = subs
+	t.columns[pk.Position], t.biomes[pk.Position] = subs, all
 	return request, nil
 }
 

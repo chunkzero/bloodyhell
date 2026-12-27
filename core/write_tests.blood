@@ -140,3 +140,25 @@ test "an item can be drunk at its own pace, and then has to wait" {
         assert s.stack_at(id, .Own(0)).count == left
     }
 }
+
+test "vanilla's items change attributes by themselves, unless the stack says otherwise" {
+    let (s, _, a) = start()
+    let damage = s.attribute(a, mc.attribute.ATTACK_DAMAGE)
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_SWORD))
+    s.set_slot(a, 38, bloodyhell.Stack.of(mc.item.IRON_CHESTPLATE))
+    // A helmet in the hand protects nobody.
+    s.set_slot(a, 40, bloodyhell.Stack.of(mc.item.IRON_HELMET))
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage + 6.0 && s.attribute(a, mc.attribute.ARMOR) == 6.0
+    let own = bloodyhell.ItemModifier { attribute: mc.attribute.ATTACK_DAMAGE, id: "t:own", amount: 1.0, worn: .MainHand }
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).wearing(bloodyhell.Extra { modifiers: [own] }))
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage + 1.0
+    s.set_slot(a, 0, bloodyhell.Stack {})
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage
+}
+
+test "a death by the game's own cause has its words" {
+    let (s, _, a) = start()
+    let zap = s.add_damage_type(bloodyhell.DamageSource { name: "t:zap", words: "magic" })
+    let words = s.obituary(a, bloodyhell.Damage { kind: zap, amount: 1.0 })
+    assert words.translate == "death.attack.magic" && s.obituary(a, bloodyhell.Damage { kind: mc.DamageType { id: 60000 }, amount: 1.0 }).translate == "death.attack.generic"
+}
