@@ -74,9 +74,9 @@ every() {
     [[ -e $work/every/region/c.0.-1.mcc ]] || die "not too big for a region file"
     same <(theirs "$work/every" -4 24 true | unlit) <(mine "$work/every" -4 24 true | unlit) "every block state and biome, in .mcc files"
 }
-# Into a file of `save`, which has to hold the same.
+# Into a file of `aghast`, which has to hold the same.
 converted() {
-    local to; to=$(mktemp -u "$work/XXXX.world")
+    local to; to=$(mktemp -u "$work/XXXX.aghast")
     "$ours" convert "$@" "$to" > "$to.txt"
     grep -q ' 0 wrong$' "$to.txt" || die "converted $(cat "$to.txt")"
     echo "ok converted $1: $(cat "$to.txt")"

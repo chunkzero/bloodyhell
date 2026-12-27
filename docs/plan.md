@@ -6,7 +6,7 @@ The bar is to manage at least what Minestom's core manages, with abstractions th
 
 1. **First milestone.** One flat room where a Java 26.4.1 and a Bedrock 1.26.70 player see each other move, chat, place and break blocks, and a code change reaches the running room.
 2. **Stage 1, 2 and 3** of the checklist.
-3. **A world format of its own**, in stage 2, as an optional module. It is `save/`, described in [world-format.md](world-format.md); the name is still open.
+3. **A world format of its own**, in stage 2, as an optional module. It is `aghast/`, described in [aghast.md](aghast.md).
 
 All three are done, as far as bots can tell. Next: real clients.
 
@@ -28,4 +28,4 @@ The goal is to beat [Polar](https://github.com/hollow-cube/polar) on size and sp
 
 Ideas to measure, keeping only what earns its lines: a chunk index over separately compressed groups, one palette for the file, storing identical sections once, a layout close to the one in memory, leaving out light, and a shared compression dictionary.
 
-Proof: worlds imported from Polar and Anvil without loss, and a benchmark of a small lobby, a map full of builds and a large generated world. It compares file size, full load, loading one chunk, saving after a small change, and memory, and says where Polar's Java runtime explains a difference. The user picks the name.
+Proof: worlds imported from Polar and Anvil without loss, and a benchmark of a small lobby, a map full of builds and a large generated world. It compares file size, full load, loading one chunk, saving after a small change, and memory, and says where Polar's Java runtime explains a difference.

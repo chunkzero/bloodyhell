@@ -1,7 +1,7 @@
 /// Prints what our reader makes of a world the way `test/java/Anvil.java` prints what vanilla's makes of it, and copies
 /// worlds. Worlds are given as `FOLDER LOWEST_SECTION SECTIONS SKY`, without `region`.
 /// `dump WORLD`, `polar FILE`, `level WORLD_FOLDER`, `every WORLD` writes two chunks with every block state and biome,
-/// `copy WORLD TO gzip|zlib|plain|lz4`, `time WORLD`, and `convert WORLD|FILE.polar TO` makes a file of `save`.
+/// `copy WORLD TO gzip|zlib|plain|lz4`, `time WORLD`, and `convert WORLD|FILE.polar TO` makes a file of `aghast`.
 namespace anvil_test
 
 /// What was renamed since 1.18.
@@ -76,7 +76,7 @@ fn every() -> Vec<(mc.ChunkPos, anvil.Stored)> {
     out
 }
 
-fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, anvil.Error, save.Error, std.Malformed, std.Overflow } {
+fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, anvil.Error, aghast.Error, std.Malformed, std.Overflow } {
     let rest = args.view_of()[1..]
     match args[0] {
         "dump" => {
@@ -109,13 +109,13 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails 
         "convert" => {
             let place: Vec<str> = if args[1].ends_with(".polar") { ["", "-4", "24", "true"] } else { [a.clone() for a in rest] }
             let (s, w, from) = world(place)?
-            let to = save.open(args[args.len() - 1], s, w, save.keep)?
+            let to = aghast.open(args[args.len() - 1], s, w, aghast.keep)?
             let all = if args[1].ends_with(".polar") { anvil.read_polar(std.sys.Fs.read(args[1])?, s, renamed)?.chunks } else {
                 let out: Vec<(mc.ChunkPos, anvil.Stored)> = []
                 for at in from.list() { if (try from.read(at, renamed)) is .Ok(.Some(c)) { out.push((at, c)) } }
                 out
             }
-            for (at, c) in all { to.put(at, save.Stored { chunk: c.chunk.clone(), entities: c.entities.clone(), version: c.version })? }
+            for (at, c) in all { to.put(at, aghast.Stored { chunk: c.chunk.clone(), entities: c.entities.clone(), version: c.version })? }
             to.save()?
             let wrong: u64 = 0
             for (at, c) in all {
@@ -148,6 +148,6 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails 
     }
 }
 
-pub fn main() fails { std.sys.IoError, anvil.Error, save.Error, std.Malformed, std.Overflow } {
+pub fn main() fails { std.sys.IoError, anvil.Error, aghast.Error, std.Malformed, std.Overflow } {
     provide { std.sys.Host } { run(std.os.args())? }
 }

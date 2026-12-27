@@ -17,7 +17,7 @@ both() { shows java "$1" "$2"; shows bedrock "$1" "${3:-$2}"; }
 
 # Starts the server and both clients, with logs of their own for round $1.
 begin() {
-    .cache/bloodyhell-keep "$work/keep.world" >> "$work/server.log" 2>&1 &
+    .cache/bloodyhell-keep "$work/keep.aghast" >> "$work/server.log" 2>&1 &
     server=$!
     [[ -p $work/java ]] || mkfifo "$work/java" "$work/bedrock"
     for w in java bedrock; do [[ ! -f $work/$w.log ]] || mv "$work/$w.log" "$work/$w-before-$1.log"; seen[$w]=0; done
@@ -69,5 +69,5 @@ both '2 -60 2' 'oak_stairs'
 both '8 -60 8' 'glowstone'
 act java quit
 [[ ! -s $work/server.log ]] || die "the server complained: $(cat "$work/server.log")"
-echo "ok the file has $(stat -c %s "$work/keep.world") bytes"
+echo "ok the file has $(stat -c %s "$work/keep.aghast") bytes"
 if grep -h '"warning"' "$work"/*.log; then echo "with warnings"; else echo "all passed"; fi
