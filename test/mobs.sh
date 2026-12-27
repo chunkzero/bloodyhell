@@ -1,30 +1,12 @@
 #!/usr/bin/env bash
 # A Java and a Bedrock client watch arrows and a zombie in `examples/mobs`. Needs ports 25620 and 25621.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
-die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log; exit 1; }
-
-# Waits until a new line of someone's log matches.
-expect() {
-    local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
-        if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE "$what"; then echo "ok $who: $what"; return; fi
-        sleep 0.05
-    done
-    die "$who never got $what"
-}
-both() { expect java "$1"; expect bedrock "$1"; }
-declare -A seen
-act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
+source "$(dirname "$0")/shared.bash"
 
 ${BLOOD:-blood} build mobs.main --dev -o .cache/bloodyhell-mobs >/dev/null
 .cache/bloodyhell-mobs &
 mkfifo "$work/java" "$work/bedrock"
 test/java/run.sh bot 127.0.0.1:25620 Alice < "$work/java" > "$work/java.log" 2>&1 &
 test/bedrock/run.sh bot -net nethernet 127.0.0.1:25621 Bob < "$work/bedrock" > "$work/bedrock.log" 2>&1 &
-declare -A to
 exec {j}> "$work/java" {b}> "$work/bedrock"
 to=([java]=$j [bedrock]=$b)
 both '"spawned"'
