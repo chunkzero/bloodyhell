@@ -199,9 +199,8 @@ fn Server.list_commands<G: Game>(mut s: Server, mut g: G) {
             s.refresh_commands(s.everyone())
         }
     }
-    let .Choice { words, .. } = s.commands else { return }
-    if words.is_empty() { return }
-    let shape = s.commands.clone()
+    // A client without any hears so too: a proxy that adds commands of its own waits for the list.
+    let shape = match s.commands { .Choice { .. } => s.commands.clone(), _ => Shape.Choice { title: "", words: [] } }
     for id in s.everyone() {
         let .Some(p) = s.players.get_view(id) else { continue }
         if p.listed || !p.entered { continue }
