@@ -1,0 +1,136 @@
+/// Signs, advancements, maps and more of `bloodyhell.Display` as Java packets.
+namespace java
+
+fn put_extra(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Display) {
+    match d {
+        .EditSign { at, front } => put(mut o, java.wire.server.OpenSignEditor { pos: wire_pos(at), side: if front { .Front } else { .Back } }),
+        .Advancements { all } => put(mut o, java.wire.server.UpdateAdvancements {
+            reset: true, show: false, added: [java.wire.AdvancementEntry {
+                id: a.id.clone(), x: a.x, y: a.y, advancement: advancement(a.title, a.about, a.icon, a.frame, java.wire.AdvancementLook {
+                    background: if a.parent.is_empty() { .Some(a.background.clone()) } else { .None }, hidden: a.hidden,
+                }, a.parent),
+            } for a in all], progress: [progress(a.id, a.done) for a in all],
+        }),
+        .Achieve { id, done } => put(mut o, java.wire.server.UpdateAdvancements { show: false, progress: [progress(id, done)] }),
+        .Toast { icon, title, frame, about } => {
+            // Only advancements have toasts, so one comes and goes.
+            let id = "bloodyhell:toast"
+            let a = advancement(title, about, icon, frame, java.wire.AdvancementLook { toast: true, hidden: true }, "")
+            put(mut o, java.wire.server.UpdateAdvancements { added: [java.wire.AdvancementEntry { id, advancement: a }], progress: [progress("bloodyhell:toast", true)] })
+            put(mut o, java.wire.server.UpdateAdvancements { removed: ["bloodyhell:toast"] })
+        }
+        .Map { map, part, marks } => {
+            let patch: Option<java.wire.MapPatch> = if part.pixels.is_empty() { .None } else {
+                .Some(java.wire.MapPatch {
+                    x: part.x.to_u8(), y: part.y.to_u8(), width: part.width.to_u8(), height: (part.pixels.len() / part.width.to_u64()).to_u8(), colors: map_colors(part.pixels),
+                })
+            }
+            let icons = [java.wire.MapIcon {
+                kind: match m.kind { .Player => 0, .Frame => 1, .RedMarker => 2, .BlueMarker => 3, .TargetX => 4, .TargetPoint => 5, .RedX => 26 },
+                x: (m.x.to_i32() * 2 - 128).to_i8(), z: (m.y.to_i32() * 2 - 128).to_i8(), rotation: (m.turn & 15).to_i8(),
+                name: if m.name.is_empty() { .None } else { .Some(mc.Text.of(m.name)) },
+            } for m in marks]
+            put(mut o, java.wire.server.MapItemData { map: map.to_i32(), locked: true, icons: .Some(icons), patch })
+        }
+        .Waypoint { name, way } => {
+            let id: java.wire.WaypointId = .Name(name.clone())
+            put(mut o, if way is .Some(w) {
+                let b = w.at.block()
+                let color = w.color.map { move c => java.wire.Rgb { red: (c >> 16 & 255).to_u8(), green: (c >> 8 & 255).to_u8(), blue: (c & 255).to_u8() } }
+                java.wire.server.Waypoint { operation: .Track, id, color, target: .Position(java.wire.Vec3i { x: b.x, y: b.y, z: b.z }) }
+            } else { java.wire.server.Waypoint { operation: .Untrack, id, target: .Empty } })
+        }
+        .Rules(r) => {
+            put(mut o, java.wire.server.GameEvent { event: .ImmediateRespawn, value: if r.instant_respawn { 1.0 } else { 0.0 } })
+            put(mut o, java.wire.server.GameEvent { event: .LimitedCrafting, value: if r.limited_crafting { 1.0 } else { 0.0 } })
+        }
+        .Recipes { recipes, new } => put(mut o, java.wire.server.RecipeBookAdd { recipes: [java.wire.RecipeEntry {
+            id: i.to_i32(), display: recipe(s.recipes[i]), category: match s.recipes[i].tab { .Building => 0, .Redstone => 1, .Equipment => 2, .Misc => 3 },
+            ingredients: .Some([.Ids([x.id.to_i32() for x in c]) for c in s.recipes[i].cells if !c.is_empty()]), flags: java.wire.RecipeFlags { notification: new, highlight: new },
+        } for i in recipes] }),
+        .DropRecipes { recipes } => put(mut o, java.wire.server.RecipeBookRemove { recipes: [i.to_i32() for i in recipes] }),
+        .PostEffects { effects } => put(mut o, java.wire.server.PostEffects { effects: effects.clone() }),
+        .Stats { stats } => put(mut o, java.wire.server.AwardStats { stats: [stat(x.0, x.1) for x in stats] }),
+        _ => (),
+    }
+}
+
+fn recipe(r: bloodyhell.Recipe) -> java.wire.RecipeDisplay {
+    let ingredients: Vec<java.wire.SlotDisplay> = [match c.len() {
+        0 => .Empty, 1 => .Item(c[0].id.to_i32()), _ => .Composite([.Item(x.id.to_i32()) for x in c]),
+    } for c in r.cells]
+    let (result, station): (java.wire.SlotDisplay, java.wire.SlotDisplay) = (.ItemStack(wire_stack(r.result)), .Item(mc.item.CRAFTING_TABLE.id.to_i32()))
+    if r.width == 0 { return .CraftingShapeless { ingredients, result, station } }
+    .CraftingShaped { width: r.width.to_i32(), height: (r.cells.len() / r.width).to_i32(), ingredients, result, station }
+}
+
+/// What depends on the player.
+fn Link.own_extra(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, d: bloodyhell.Display) {
+    match d {
+        // It opens the one in their hand, so it is there for a moment.
+        .Book { book } => {
+            let .Some(p) = s.players.get_view(id) else { return }
+            l.send(java.wire.server.SetPlayerInventory { slot: p.held.to_i32(), item: slot(bloodyhell.Stack.of(mc.item.WRITTEN_BOOK).with { x => x.book = .Some(book.clone()) }) })
+            l.send(java.wire.server.OpenBook {})
+            l.window.dirty.push(.Own(p.held))
+        }
+        .Rules(r) => l.send(java.wire.server.EntityEvent { entity: id.raw.to_i32(), event: if r.coordinates { 23 } else { 22 } }),
+        _ => (),
+    }
+}
+
+priv fn advancement(title: mc.Text, about: mc.Text, icon: bloodyhell.Stack, frame: bloodyhell.Frame, look: java.wire.AdvancementLook, parent: str) -> java.wire.Advancement {
+    java.wire.Advancement {
+        parent: if parent.is_empty() { .None } else { .Some(parent.clone()) }, requirements: [["done"]],
+        display: .Some(java.wire.AdvancementDisplay {
+            title: title.clone(), description: about.clone(), icon: wire_stack(if icon.is_empty() { bloodyhell.Stack.of(mc.item.STONE) } else { icon.clone() }),
+            frame: match frame { .Task => .Task, .Goal => .Goal, .Challenge => .Challenge }, look: look.clone(),
+        }),
+    }
+}
+
+priv fn progress(id: str, done: bool) -> java.wire.AdvancementProgress {
+    java.wire.AdvancementProgress { id: id.clone(), criteria: [java.wire.CriterionProgress { criterion: "done", achieved: if done { .Some(0) } else { .None } }] }
+}
+
+priv fn stat(what: bloodyhell.Counted, value: i32) -> java.wire.Stat {
+    let (kind, id): (java.wire.StatKind, u16) = match what {
+        .Own(x) => (.Custom, x.id), .Mined(b) => (.Mined, mc.data.KIND[b.id]), .Crafted(i) => (.Crafted, i.id), .Used(i) => (.Used, i.id), .Broken(i) => (.Broken, i.id),
+        .PickedUp(i) => (.PickedUp, i.id), .Dropped(i) => (.Dropped, i.id), .Killed(e) => (.Killed, e.id), .KilledBy(e) => (.KilledBy, e.id),
+    }
+    java.wire.Stat { kind, id: id.to_i32(), value }
+}
+
+/// The closest of the client's colors, each of which comes in four shades.
+priv fn map_colors(pixels: Vec<u32>) -> Vec<u8> {
+    let known: Map<u32, u8> = Map.new()
+    let out: Vec<u8> = Vec.with_capacity(pixels.len())
+    for rgb in pixels {
+        if rgb >> 24 != 0 {
+            out.push(0)
+            continue
+        }
+        if known.get_cloned(rgb) is .Some(id) {
+            out.push(id)
+            continue
+        }
+        let (best, off) = (0u8, std.i32.MAX)
+        for i in 4..java.registry.MAP_COLORS.len() * 4 {
+            let (c, shade) = (java.registry.MAP_COLORS[i / 4], [180u32, 220, 255, 135][i % 4])
+            let d = 0i32
+            for shift in [0u32, 8, 16] {
+                let x = ((c >> shift & 255) * shade / 255).to_i32() - (rgb >> shift & 255).to_i32()
+                d += x * x
+            }
+            if d < off {
+                best = i.to_u8()
+                off = d
+            }
+        }
+        known.insert(rgb, best)
+        out.push(best)
+    }
+    out
+}
+
+test "map colors come out as the closest" { assert map_colors([0xffffff, 0xff0000, bloodyhell.CLEAR]) == [34, 18, 0] }

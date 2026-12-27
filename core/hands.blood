@@ -43,7 +43,14 @@ pub fn Player.in_hand(p: Player, hand: Hand) -> Stack { if hand is .Main { p.hol
 
 /// As in `USE_TICKS`, or for the food the game made of it.
 priv fn Stack.use_ticks(s: Stack) -> u16 {
-    if s.extra is .Some(x) && x.view().food is .Some(f) { if f.always { 32 } else { 32 | 0x4000 } } else { mc.data.USE_TICKS[s.item.id] }
+    let x = s.more()
+    let own: Option<u16> = if x.consume is .Some(c) { .Some(std.num.max(use_time(c.seconds), 1).to_u16()) } else if x.food.is_some() { .Some(32) } else { .None }
+    let .Some(own) = own else { return mc.data.USE_TICKS[s.item.id] }
+    if x.food is .Some(f) && !f.always { own | 0x4000 } else { own }
+}
+
+/// Seconds may come from a client's own item.
+priv fn use_time(seconds: f32) -> u32 { if seconds > 0.0 && seconds < 800.0 { (seconds * 20.0).to_u32() } else { 0 }
 }
 
 /// The player used what they hold, on nothing in particular. Food, bows, shields and the like are then in use
@@ -104,6 +111,7 @@ fn Server.busy<G: Game>(mut s: Server, mut g: G) {
         let _ = s.stop_using(id)
         if g.on(mut s, .Consume { player: id, hand: u.hand, item: item.clone() }) is .Allow {
             s.post([id], .Act { entity: id, act: .FinishUsing })
+            if item.more().cooldown is .Some(c) { s.cool_down(id, item.item, use_time(c)) }
             if mode is .Creative { continue }
             // The game may have put something else there.
             if s.players.get_view(id) is .Some(p) && p.slots[slot] == item { s.set_slot(id, slot, item.counted(item.count - 1)) }

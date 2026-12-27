@@ -15,7 +15,7 @@ fn wire_stack(s: bloodyhell.Stack) -> java.wire.Stack {
     if x.model is .Some(m) { c.push(.ItemModel(m)) }
     if !x.lore.is_empty() { c.push(.Lore(x.lore)) }
     if !x.enchantments.is_empty() {
-        let all = [java.wire.Enchantment { id: e.0.id.to_i32(), level: e.1.to_i32() } for e in x.enchantments]
+        let all = [java.wire.Enchantment { id: e.kind.id.to_i32(), level: e.level.to_i32() } for e in x.enchantments]
         c.push(if s.item == mc.item.ENCHANTED_BOOK { .StoredEnchantments(all) } else { .Enchantments(all) })
     }
     if !x.modifiers.is_empty() {
@@ -29,7 +29,7 @@ fn wire_stack(s: bloodyhell.Stack) -> java.wire.Stack {
     if x.glint is .Some(g) { c.push(.EnchantmentGlintOverride(g)) }
     if x.food is .Some(f) {
         c.push(.Food { nutrition: f.nutrition, saturation: f.saturation, can_always_eat: f.always })
-        c.push(.Consumable {})
+        if x.consume.is_none() { c.push(.Consumable {}) }
     }
     if x.tool is .Some(t) {
         let rules = [java.wire.ToolRule {
@@ -38,8 +38,103 @@ fn wire_stack(s: bloodyhell.Stack) -> java.wire.Stack {
         c.push(.Tool { rules, default_mining_speed: t.speed, damage_per_block: t.wear })
     }
     if x.color is .Some(rgb) { c.push(.DyedColor(rgb.to_i32())) }
-    if !x.contents.is_empty() { c.push(.BundleContents([wire_stack(i) for i in x.contents])) }
+    if !x.contents.is_empty() {
+        c.push(if s.is_bundle() { .BundleContents([wire_stack(i) for i in x.contents]) } else {
+            .Container([if i.is_empty() { .None } else { .Some(wire_stack(i)) } for i in x.contents])
+        })
+    }
+    if !x.loaded.is_empty() { c.push(.ChargedProjectiles([wire_stack(i) for i in x.loaded])) }
+    if x.potion is .Some(p) {
+        c.push(.PotionContents {
+            potion: p.kind.map { move k => k.id.to_i32() }, color: p.color.map { move rgb => rgb.to_i32() },
+            effects: [java.wire.Effect { id: e.effect.id.to_i32(), settings: java.wire.EffectSettings {
+                amplifier: e.level.to_i32() - 1, duration: e.ticks, particles: e.particles,
+            } } for e in p.effects],
+        })
+    }
+    if x.book is .Some(b) {
+        c.push(if s.item == mc.item.WRITABLE_BOOK { .WritableBookContent([java.wire.FilteredString { raw: p.to_plain() } for p in b.pages]) } else {
+            .WrittenBookContent { title: java.wire.FilteredString { raw: b.title }, author: b.author, pages: [java.wire.FilteredText { raw: p.clone() } for p in b.pages] }
+        })
+    }
+    if x.firework is .Some(f) {
+        let bursts = [java.wire.FireworkExplosion {
+            shape: match b.shape { .Small => .SmallBall, .Large => .LargeBall, .Star => .Star, .Creeper => .Creeper, .Spray => .Burst },
+            colors: [rgb.to_i32() for rgb in b.colors], fade_colors: [rgb.to_i32() for rgb in b.fade], trail: b.trail, twinkle: b.twinkle,
+        } for b in f.bursts]
+        if s.item != mc.item.FIREWORK_STAR { c.push(.Fireworks { flight: f.flight.to_i32(), explosions: bursts }) } else if !bursts.is_empty() {
+            c.push(.FireworkExplosion(bursts[0].clone()))
+        }
+    }
+    if x.trim is .Some(t) { c.push(.Trim { material: .Id(t.material.id.to_i32()), pattern: .Id(t.pattern.id.to_i32()) }) }
+    if !x.patterns.is_empty() { c.push(.BannerPatterns([java.wire.BannerLayer { pattern: .Id(l.pattern.id.to_i32()), color: DYES[l.color.id()] } for l in x.patterns])) }
+    if x.base is .Some(d) { c.push(.BaseColor(DYES[d.id()])) }
+    if x.map is .Some(id) { c.push(.MapId(id.to_i32())) }
+    if !x.breaks.is_empty() { c.push(.CanBreak(any_of(x.breaks))) }
+    if !x.places_on.is_empty() { c.push(.CanPlaceOn(any_of(x.places_on))) }
+    if x.cooldown is .Some(seconds) { c.push(.UseCooldown { seconds }) }
+    if x.durability is .Some(n) { c.push(.MaxDamage(n.to_i32())) }
+    if x.consume is .Some(e) { c.push(.Consumable { seconds: e.seconds, animation: ANIMATIONS[at_animation(e.how)].1, sound: e.sound.map { move n => heard(n) }, particles: e.particles }) }
+    if x.wear is .Some(w) {
+        c.push(.Equippable {
+            slot: match w.on { .Head => .Head, .Chest => .Chest, .Legs => .Legs, .Feet => .Feet, .OffHand => .OffHand, _ => .MainHand },
+            equip_sound: w.sound.map { move n => heard(n) }, asset: w.look, swappable: w.swaps,
+        })
+    }
+    if x.head is .Some(h) {
+        c.push(.Profile(java.wire.PlayerHead { profile: .Partial(java.wire.PartialProfile { properties: [java.wire.Property {
+            name: "textures", value: h.textures, signature: if h.signature.is_empty() { .None } else { .Some(h.signature) },
+        }] }) }))
+    }
+    if x.instrument is .Some(i) { c.push(.Instrument(.Id(i.id.to_i32()))) }
+    if x.song is .Some(i) { c.push(.JukeboxPlayable(.Id(i.id.to_i32()))) }
+    if !x.hide.is_empty() { c.push(.TooltipDisplay { hidden_components: [h.id.to_i32() for h in x.hide] }) }
+    for raw in x.java {
+        let r = std.bytes.Reader.new(raw)
+        if java.wire.Component.get(mut r) is .Some(own) { c.push(own) }
+    }
     java.wire.Stack { components: c, ..o }
+}
+
+/// One of Java's components, for `Extra.java`: `java.component(.Rarity(.Epic))`.
+pub fn component(c: java.wire.Component) -> Vec<u8> {
+    let o = std.bytes.Bytes.new()
+    c.put(mut o)
+    o.into_vec()
+}
+
+const DYES: [java.wire.Dye; 16] = [.White, .Orange, .Magenta, .LightBlue, .Yellow, .Lime, .Pink, .Gray, .LightGray, .Cyan, .Purple, .Blue, .Brown, .Green, .Red, .Black]
+
+const ANIMATIONS: [(bloodyhell.Consuming, java.wire.ItemAnimation); 12] = [
+    (.Still, .None), (.Eat, .Eat), (.Drink, .Drink), (.Block, .Block), (.Bow, .Bow), (.Trident, .Trident), (.Crossbow, .Crossbow),
+    (.Spyglass, .Spyglass), (.Horn, .TootHorn), (.Brush, .Brush), (.Bundle, .Bundle), (.Spear, .Spear),
+]
+
+priv fn at_animation(how: bloodyhell.Consuming) -> u64 {
+    for i in 0..ANIMATIONS.len() { if ANIMATIONS[i].0 == how { return i } }
+    0
+}
+
+priv fn core_dye(d: java.wire.Dye) -> bloodyhell.Dye {
+    for i in 0..16u64 { if DYES[i] == d { return bloodyhell.DYES[i] } }
+    .White
+}
+
+priv fn heard(s: mc.Sound) -> java.wire.Holder<java.wire.Sound> { .Id(s.id.to_i32()) }
+
+priv fn core_heard(s: Option<java.wire.Holder<java.wire.Sound>>) -> Option<mc.Sound> {
+    match s? { .Id(i) => mc.Sound.from_id(i.to_i64()), .Inline(own) => mc.Sound.find(own.name) }
+}
+
+priv fn any_of(blocks: Vec<mc.Block>) -> Vec<java.wire.BlockPredicate> {
+    [java.wire.BlockPredicate { blocks: .Some(.Ids([mc.data.KIND[b.id].to_i32() for b in blocks])) }]
+}
+
+priv fn blocks_of(ids: java.wire.IdSet) -> Vec<mc.Block> {
+    let .Ids(ids) = ids else { return [] }
+    let out: Vec<mc.Block> = []
+    for id in ids { if id >= 0 && id.to_u64() < mc.data.KINDS.len() { out.push(mc.Block { id: mc.data.KINDS[id.to_u64()].default }) } }
+    out
 }
 
 /// What a creative client made up. Components the core has no word for are lost, which the client then sees.
@@ -60,7 +155,7 @@ priv fn core_stack(s: java.wire.Stack) -> bloodyhell.Stack {
         .ItemModel(m) => x.model = .Some(m.clone()),
         .Lore(l) => x.lore = l.clone(),
         .Enchantments(es) | .StoredEnchantments(es) => for e in es {
-            if mc.Enchantment.from_id(e.id.to_i64()) is .Some(kind) { x.enchantments.push((kind, std.num.clamp(e.level, 1, 255).to_u8())) }
+            if mc.Enchantment.from_id(e.id.to_i64()) is .Some(kind) { x.enchantments.push(bloodyhell.Enchanted { kind, level: std.num.clamp(e.level, 1, 255).to_u8() }) }
         },
         .AttributeModifiers(ms) => for m in ms {
             let .Some(attribute) = mc.Attribute.from_id(m.attribute.to_i64()) else { continue }
@@ -77,18 +172,65 @@ priv fn core_stack(s: java.wire.Stack) -> bloodyhell.Stack {
         .Tool { rules, default_mining_speed, damage_per_block, .. } => {
             let own: Vec<bloodyhell.ToolRule> = []
             for r in rules {
-                let .Ids(ids) = r.blocks else { continue }
-                let blocks: Vec<mc.Block> = []
-                for id in ids { if id >= 0 && id.to_u64() < mc.data.KINDS.len() { blocks.push(mc.Block { id: mc.data.KINDS[id.to_u64()].default }) } }
-                own.push(bloodyhell.ToolRule { blocks, speed: r.speed ?? default_mining_speed, drops: r.correct_for_drops ?? false })
+                own.push(bloodyhell.ToolRule { blocks: blocks_of(r.blocks), speed: r.speed ?? default_mining_speed, drops: r.correct_for_drops ?? false })
             }
             x.tool = .Some(bloodyhell.Tool { rules: own, speed: default_mining_speed, wear: damage_per_block })
         }
         .DyedColor(c) => x.color = .Some(c.to_u32() & 0xffffff),
         .BundleContents(all) => x.contents = [core_stack(i) for i in all],
+        .Container(all) => x.contents = [if i is .Some(i) { core_stack(i) } else { bloodyhell.Stack {} } for i in all],
+        .ChargedProjectiles(all) => x.loaded = [core_stack(i) for i in all],
+        .PotionContents { potion, color, effects, .. } => {
+            let own = bloodyhell.Potion { color: color.map { move rgb => rgb.to_u32() & 0xffffff } }
+            if potion is .Some(id) { own.kind = mc.Potion.from_id(id.to_i64()) }
+            for e in effects { if mc.Effect.from_id(e.id.to_i64()) is .Some(effect) {
+                let level = (std.num.clamp(e.settings.amplifier, 0, 254) + 1).to_u8()
+                own.effects.push(bloodyhell.Brew { effect, level, ticks: e.settings.duration, particles: e.settings.particles })
+            } }
+            x.potion = .Some(own)
+        }
+        .WritableBookContent(pages) => x.book = .Some(bloodyhell.Book { pages: [mc.Text.of(p.raw) for p in pages] }),
+        .WrittenBookContent { title, author, pages, .. } => x.book = .Some(bloodyhell.Book { pages: [p.raw.clone() for p in pages], title: title.raw.clone(), author: author.clone() }),
+        .FireworkExplosion(e) => x.firework = .Some(bloodyhell.Firework { bursts: [burst(e)] }),
+        .Fireworks { flight, explosions } => x.firework = .Some(bloodyhell.Firework { bursts: [burst(e) for e in explosions], flight: std.num.clamp(flight, 0, 255).to_u8() }),
+        .Trim { material: .Id(m), pattern: .Id(p) } => x.trim = .Some(bloodyhell.Trim { pattern: mc.TrimPattern { id: p.to_u16() }, material: mc.TrimMaterial { id: m.to_u16() } }),
+        .BannerPatterns(layers) => for l in layers {
+            if l.pattern is .Id(p) { x.patterns.push(bloodyhell.BannerLayer { pattern: mc.BannerPattern { id: p.to_u16() }, color: core_dye(l.color) }) }
+        },
+        .BaseColor(d) => x.base = .Some(core_dye(d)),
+        .MapId(id) => x.map = .Some(id.to_u32()),
+        .CanBreak(all) => for p in all { if p.blocks is .Some(ids) { x.breaks.append_move(blocks_of(ids)) } },
+        .CanPlaceOn(all) => for p in all { if p.blocks is .Some(ids) { x.places_on.append_move(blocks_of(ids)) } },
+        .UseCooldown { seconds, .. } => x.cooldown = .Some(seconds),
+        .MaxDamage(n) => x.durability = .Some(std.num.clamp(n, 1, 65535).to_u16()),
+        .Consumable { seconds, animation, sound, particles, .. } => {
+            let how: bloodyhell.Consuming = .Eat
+            for a in ANIMATIONS { if a.1 == animation { how = a.0 } }
+            x.consume = .Some(bloodyhell.Consume { seconds, how, sound: core_heard(sound.clone()), particles })
+        }
+        .Equippable { slot, equip_sound, asset, swappable, .. } => {
+            let on: bloodyhell.WornAt = match slot { .Head => .Head, .Chest | .Body => .Chest, .Legs => .Legs, .Feet => .Feet, .OffHand => .OffHand, _ => .MainHand }
+            x.wear = .Some(bloodyhell.Wear { on, look: asset.clone(), sound: core_heard(equip_sound.clone()), swaps: swappable })
+        }
+        .Profile(p) => {
+            let properties = match p.profile { .Partial(p) => p.properties.clone(), .Full(p) => p.properties.clone() }
+            for p in properties { if p.name == "textures" { x.head = .Some(bloodyhell.Skin { textures: p.value.clone(), signature: p.signature.clone() ?? "" }) } }
+        }
+        .Instrument(.Id(i)) => x.instrument = .Some(mc.Instrument { id: i.to_u16() }),
+        .JukeboxPlayable(.Id(i)) => x.song = .Some(mc.Song { id: i.to_u16() }),
+        .TooltipDisplay { hidden_components, .. } => for id in hidden_components { if mc.Component.from_id(id.to_i64()) is .Some(h) { x.hide.push(h) } },
+        // Their ids can't be checked, and a wrong one would disconnect whoever sees the item.
         _ => (),
     } }
+    if x.food.is_some() && x.consume == .Some(bloodyhell.Consume {}) { x.consume = .None }
     o.wearing(x)
+}
+
+priv fn burst(e: java.wire.FireworkExplosion) -> bloodyhell.Burst {
+    bloodyhell.Burst {
+        shape: match e.shape { .SmallBall => .Small, .LargeBall => .Large, .Star => .Star, .Creeper => .Creeper, .Burst => .Spray },
+        colors: [rgb.to_u32() & 0xffffff for rgb in e.colors], fade: [rgb.to_u32() & 0xffffff for rgb in e.fade_colors], trail: e.trail, twinkle: e.twinkle,
+    }
 }
 
 priv fn worn(w: bloodyhell.WornAt) -> java.wire.SlotGroup {
@@ -103,7 +245,7 @@ test "stacks go both ways" {
     let s = bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).with { x =>
         x.name = .Some(mc.Text.of("Rock"))
         x.lore = [mc.Text.of("Old")]
-        x.enchantments = [(mc.enchantment.SHARPNESS, 5)]
+        x.enchantments = [bloodyhell.Enchanted { kind: mc.enchantment.SHARPNESS, level: 5 }]
         x.damage = 7
         x.unbreakable = true
         x.glint = .Some(false)
@@ -114,8 +256,27 @@ test "stacks go both ways" {
         x.food = .Some(bloodyhell.Food { nutrition: 4 })
         x.tool = .Some(bloodyhell.Tool { rules: [bloodyhell.ToolRule { blocks: [mc.block.STONE], speed: 9.0 }] })
         x.modifiers = [bloodyhell.ItemModifier { attribute: mc.attribute.ATTACK_DAMAGE, id: "a:c", amount: 3.0, worn: .Head }]
-        x.contents = [bloodyhell.Stack.of(mc.item.DIRT, 2)]
+        x.contents = [bloodyhell.Stack.of(mc.item.DIRT, 2), bloodyhell.Stack {}]
+        x.loaded = [bloodyhell.Stack.of(mc.item.ARROW)]
+        x.potion = .Some(bloodyhell.Potion { kind: .Some(mc.potion.HEALING), color: .Some(0xff), effects: [bloodyhell.Brew { effect: mc.effect.SPEED, level: 3 }] })
+        x.book = .Some(bloodyhell.Book { pages: [mc.Text.of("One").bolded()], title: "T", author: "A" })
+        x.firework = .Some(bloodyhell.Firework { bursts: [bloodyhell.Burst { shape: .Spray, colors: [0xff0000], trail: true }], flight: 2 })
+        x.trim = .Some(bloodyhell.Trim { pattern: mc.trim_pattern.WILD, material: mc.trim_material.GOLD })
+        x.patterns = [bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: .Lime }]
+        x.base = .Some(.Black)
+        x.map = .Some(4)
+        x.breaks = [mc.block.STONE]
+        x.places_on = [mc.block.DIRT]
+        x.cooldown = .Some(1.5)
+        x.durability = .Some(99)
+        x.consume = .Some(bloodyhell.Consume { how: .Horn, sound: .Some(mc.sound.UI_TOAST_IN) })
+        x.wear = .Some(bloodyhell.Wear { on: .Head, look: .Some("a:hat") })
+        x.head = .Some(bloodyhell.Skin { textures: "e30=" })
+        x.instrument = .Some(mc.instrument.SING_GOAT_HORN)
+        x.song = .Some(mc.song.PIGSTEP)
+        x.hide = [mc.component.ENCHANTMENTS]
+        x.java = [component(.Rarity(.Epic))]
         x.data = .Some(.Compound([("owner", .Int(3))]))
     }
-    assert stack(slot(s)) == s
+    assert stack(slot(s)) == s.clone().with { x => x.java = [] } && bloodyhell.Stack.from_nbt(s.to_nbt()) == .Some(s)
 }

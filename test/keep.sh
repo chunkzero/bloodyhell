@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
 # A Java and a Bedrock client build in `examples/keep`. Then the server is killed, and later stopped, and each time
 # everything is still there. Needs ports 25670 and 25671.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
-die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log | cut -c1-600; exit 1; }
+source "$(dirname "$0")/shared.bash"
 
-# Waits until a new line of someone's log matches.
-expect() {
-    local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
-        if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE "$what"; then echo "ok $who: $what"; return; fi
-        sleep 0.05
-    done
-    die "$who never got $what"
-}
-declare -A seen to
-act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
 # Asks a client for a block it has. The answer to `block` may come before the change, so it asks again.
 shows() {
     local i

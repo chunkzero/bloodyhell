@@ -59,7 +59,7 @@ pub fn Click.at(c: Click) -> Slot {
 pub fn Server.click<G: Game>(mut s: Server, mut g: G, id: EntityId, click: Click) -> bool {
     let .Some(p) = s.players.get_view(id) else { return false }
     let at = click.at()
-    if p.mode is .Spectator || !s.table(id).has(at) || g.on(mut s, .Click { player: id, click: click.clone(), at }) is .Deny { return false }
+    if p.mode is .Spectator || !s.table(id).has(at) || g.on(mut s, .Click { player: id, click: click.clone(), at }) is .Deny || !s.may_craft(mut g, id, at) { return false }
     // Taken after the event, which may have changed things.
     let old = s.table(id)
     let t = s.table(id)
@@ -69,6 +69,7 @@ pub fn Server.click<G: Game>(mut s: Server, mut g: G, id: EntityId, click: Click
     if t.open is .Some(inventory) {
         for i in 0..t.window.len() { if t.window[i] != old.window[i] { s.set_item(inventory, i.to_u32(), t.window[i]) } }
     }
+    s.craft(id, at)
     let _ = g.on(mut s, .Clicked { player: id, click: click.clone(), at })
     true
 }
@@ -104,7 +105,7 @@ priv fn Table.is_result(t: Table, at: Slot) -> bool { match at { .Own(i) => i ==
 /// How many of a stack a slot could hold if it were empty.
 priv fn Table.limit(t: Table, at: Slot, stack: Stack) -> u8 {
     if !t.has(at) || t.is_result(at) { return 0 }
-    if at is .Own(i) && i >= 36 && i < OFF_HAND { return if mc.data.WORN[stack.item.id].to_u32() == i { 1 } else { 0 } }
+    if at is .Own(i) && i >= 36 && i < OFF_HAND { return if stack.worn_in() == i { 1 } else { 0 } }
     stack.limit()
 }
 
@@ -203,7 +204,7 @@ priv fn Table.other_side(t: Table, at: Slot) -> Vec<Slot> {
     if at is .Own(i) && i != CRAFTED {
         if i == CURSOR { return [] }
         if t.open.is_some() { return [.Window(w) for w in 0..t.window.len().to_u32()] }
-        let worn = mc.data.WORN[t.get(at).item.id].to_u32()
+        let worn = t.get(at).worn_in()
         if i < 36 && worn != 0 && t.get(.Own(worn)).is_empty() { return [.Own(worn)] }
         if i < 9 { return rest }
         if i < 36 { return bar }

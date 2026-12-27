@@ -4,7 +4,7 @@ namespace gen
 const JAR: str = "net/minestom/data"
 
 /// Registries that become a namespace of constants, with the type that wraps their ids.
-const NAMED: [(str, str, str); 11] = [
+const NAMED: [(str, str, str); 13] = [
     ("block_entity_type", "block_entity", "BlockEntity"),
     ("item", "item", "Item"),
     ("entity_type", "entity", "EntityKind"),
@@ -14,8 +14,21 @@ const NAMED: [(str, str, str); 11] = [
     ("attribute", "attribute", "Attribute"),
     ("menu", "menu", "Menu"),
     ("potion", "potion", "Potion"),
+    ("data_component_type", "component", "Component"),
+    ("custom_stat", "stat", "Stat"),
     ("villager_type", "villager_type", "VillagerType"),
     ("villager_profession", "profession", "Profession"),
+]
+
+/// The same for those that come from the data pack, where a game can add its own after these.
+const LOADED: [(str, str, str); 7] = [
+    ("worldgen/biome", "biome", "Biome"),
+    ("enchantment", "enchantment", "Enchantment"),
+    ("trim_material", "trim_material", "TrimMaterial"),
+    ("trim_pattern", "trim_pattern", "TrimPattern"),
+    ("banner_pattern", "banner_pattern", "BannerPattern"),
+    ("instrument", "instrument", "Instrument"),
+    ("jukebox_song", "song", "Song"),
 ]
 
 /// What a server names to a Java client while it logs in, in the order the client loads it.
@@ -31,25 +44,29 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
     let registries = read_json(".cache/vanilla/out/reports/registries.json")?
     for i in 0..NAMED.len() {
         let (registry, ns, ty) = NAMED[i]
-        named(ns, ty, by_id(registries.get("minecraft:$registry") catch { _ => fail Bad { what: "no registry $registry" } })?)?
+        named(registry, ns, ty, by_id(registries.get("minecraft:$registry") catch { _ => fail Bad { what: "no registry $registry" } })?)?
     }
-    let biomes = files(".cache/vanilla/out/data/minecraft/worldgen/biome", "")?
-    biomes.sort()
-    named("biome", "Biome", biomes)?
+    for i in 0..LOADED.len() {
+        let (registry, ns, ty) = LOADED[i]
+        named(registry, ns, ty, sorted(registry)?)?
+    }
     entity_table(std.json.Value.parse_bytes(jar.bytes("$JAR/entity_type.json", zip.Options.default())?)?)?
     living(jar)?
     item_table(std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?)?
-    let enchantments = files(".cache/vanilla/out/data/minecraft/enchantment", "")?
-    enchantments.sort()
-    named("enchantment", "Enchantment", enchantments)?
     let events = std.json.Value.parse_bytes(jar.bytes("$JAR/world_events.json", zip.Options.default())?)?
     world_events(events)?
-    java_registries(registries)?
+    java_registries(jar, registries)?
     bedrock_blocks(states)?
     bedrock_items(registries)?
-    bedrock_creative(registries, enchantments)?
+    bedrock_creative(registries, sorted("enchantment")?)?
     bedrock_join(registries)?
     bedrock_shows(registries, events)?
+}
+
+priv fn sorted(registry: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = files(".cache/vanilla/out/data/minecraft/$registry", "")?
+    all.sort()
+    all
 }
 
 fn members(v: std.json.Value) -> Vec<str> {
@@ -81,13 +98,32 @@ fn names(xs: Vec<str>) -> str {
     "pub const NAMES: [str; ${xs.len()}] = ${array(["\"${plain(x)}\"" for x in xs])}\n\npub const SORTED: [u16; ${xs.len()}] = ${array(["$i" for i in ids])}\n"
 }
 
-fn named(ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn named(registry: str, ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
     let o = "namespace mc\n\n@derive(Copy, Eq, Hash)\npub struct $ty { pub id: u16 }\n\n"
-    o.push("pub fn $ty.name(x: $ty) -> str { mc.$ns.NAMES[x.id] }\n\n")
+    o.push("/// `#` and its number for one that a game added.\npub fn $ty.name(x: $ty) -> str { mc.data.name(mc.$ns.NAMES, x.id) }\n\n")
     o.push("pub fn $ty.find(name: str) -> Option<$ty> { .Some($ty { id: mc.data.find(mc.$ns.NAMES, mc.$ns.SORTED, name)? }) }\n\n")
     o.push("pub fn $ty.from_id(id: i64) -> Option<$ty> { if id >= 0 && id < mc.$ns.NAMES.len().to_i64() { .Some($ty { id: id.to_u16() }) } else { .None } }\n\n")
+    o.push("impl std.Json for $ty {\n    fn to_json(x: $ty, mut out: [u8], mut at: u64) { std.Json.to_json(x.name(), mut out, mut at) }\n")
+    o.push("    fn from_json(bytes: [u8], mut at: u64) -> $ty fails { std.json.Bad } { $ty { id: mc.data.read_id(bytes, mut at, mc.$ns.NAMES, mc.$ns.SORTED)? } }\n")
+    o.push("    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> $ty fails { std.json.Bad } { std.Json.from_json<$ty>(bytes, mut at)? }\n")
+    o.push("    fn absent() -> $ty fails { std.json.Bad } { $ty { id: std.Json.absent<u16>()? } }\n}\n\n")
     o.push("namespace mc.$ns\n\n${names(xs)}\n")
     for i in 0..xs.len() { o.push("pub const ${upper(xs[i])}: mc.$ty = mc.$ty { id: $i }\n") }
+    let dir = ".cache/vanilla/out/data/minecraft/tags/$registry"
+    if std.sys.Fs.exists(dir)? {
+        let tags = files(dir, "")?
+        tags.sort()
+        let all = [plain(x) for x in xs]
+        let (starts, ids): (Vec<str>, Vec<str>) = (["0"], [])
+        for tag in tags {
+            for id in tag_ids(dir, tag, all)? { ids.push("$id") }
+            starts.push("${ids.len()}")
+        }
+        o.push("\n/// Where the entries of each tag start in `TAGGED`.\npub const TAGS: [str; ${tags.len()}] = ${array(["\"$t\"" for t in tags])}\n")
+        o.push("pub const STARTS: [u32; ${starts.len()}] = ${array(starts)}\npub const TAGGED: [u16; ${ids.len()}] = ${array(ids)}\n\nnamespace mc\n\n")
+        o.push("/// Every entry with this tag.\npub fn $ty.tagged(tag: str) -> Vec<$ty> { [$ty { id } for id in mc.data.tagged(mc.$ns.TAGS, mc.$ns.STARTS, mc.$ns.TAGGED, tag)] }\n\n")
+        o.push("pub fn $ty.is(x: $ty, tag: str) -> bool { mc.data.tagged(mc.$ns.TAGS, mc.$ns.STARTS, mc.$ns.TAGGED, tag).any({ id => id == x.id }) }\n")
+    }
     save("data/generated", ns, o)?
 }
 
@@ -252,7 +288,7 @@ priv fn item_table(items: std.json.Value) needs { std.sys.Fs } fails { std.sys.I
     save("data/generated", "items", o)?
 }
 
-priv fn java_registries(static: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
+priv fn java_registries(jar: zip.Archive, static: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad, std.Malformed, zip.Error } {
     let o = "namespace java.registry\n\n"
     let root = ".cache/vanilla/out/data/minecraft"
     let synced = SYNCED.split(" ")
@@ -290,6 +326,10 @@ priv fn java_registries(static: std.json.Value) needs { std.sys.Fs } fails { Bad
     let bytes = whole.into_vec()
     o.push("/// What a client has to be told the ids of. It knows the contents itself.\npub const SYNCED: [Registry; ${table.len()}] = ${array(table)}\n\n")
     o.push(byte_const("The body of the tags packet.", "TAGS", bytes))
+    let colors = std.json.Value.parse_bytes(jar.bytes("$JAR/map_colors.json", zip.Options.default())?)?
+    let shades = Vec.filled(colors.len(), "0")
+    for i in 0..colors.len() { if colors.at_view(i) is .Some(c) { shades[number(c, "id").to_u64()] = "${number(c, "color")}" } }
+    o.push("\n/// Colors of maps, `0xrrggbb`.\npub const MAP_COLORS: [u32; ${shades.len()}] = ${array(shades)}\n")
     save("java/generated", "registry", o)?
 }
 

@@ -6,7 +6,9 @@ The bar is to manage at least what Minestom's core manages, with abstractions th
 
 1. **First milestone.** One flat room where a Java 26.4.1 and a Bedrock 1.26.70 player see each other move, chat, place and break blocks, and a code change reaches the running room.
 2. **Stage 1, 2 and 3** of the checklist.
-3. **A world format of its own**, in stage 2, as an optional module. Until then the core only has to keep world loading replaceable.
+3. **A world format of its own**, in stage 2, as an optional module. It is `save/`, described in [world-format.md](world-format.md); the name is still open.
+
+The first and the third are done, and the second for the most part.
 
 ## Bedrock transport
 

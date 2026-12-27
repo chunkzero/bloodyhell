@@ -30,6 +30,19 @@ pub enum Display {
     StoreCookie { key: str, value: Vec<u8> }
     AskCookie { key: str }
     Transfer { host: str, port: u16 }
+    EditSign { at: mc.BlockPos, front: bool }
+    Book { book: Book }
+    Advancements { all: Vec<Advancement> }
+    Achieve { id: str, done: bool }
+    Toast { icon: Stack, title: mc.Text, frame: Frame, about: mc.Text }
+    Map { map: u32, part: MapPart, marks: Vec<MapMark> }
+    /// `None` takes it away.
+    Waypoint { name: str, way: Option<Waypoint> }
+    Rules(ClientRules)
+    Recipes { recipes: Vec<u32>, new: bool }
+    DropRecipes { recipes: Vec<u32> }
+    PostEffects { effects: Vec<str> }
+    Stats { stats: Vec<(Counted, i32)> }
 }
 
 fn Server.display(mut s: Server, to: [EntityId], move d: Display) { s.post(to, .Display(d)) }

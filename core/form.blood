@@ -22,7 +22,22 @@ pub struct Form {
 
 /// What a player sees, and the text it adds to the line.
 @derive(Eq)
-pub struct Button { pub label: mc.Text, pub line: str }
+pub struct Button {
+    pub label: mc.Text
+    pub line: str = ""
+    /// A picture beside it on Bedrock: a URL, or a texture such as `textures/items/apple`. On Java a label can have its own,
+    /// `mc.Text.picture`.
+    pub picture: str = ""
+    pub does: Pressed = .Answer
+}
+
+@derive(Eq)
+pub enum Pressed {
+    Answer
+    /// Opens a website, which has to start with `https://` or `http://`, or puts text on the clipboard. No answer comes back. Bedrock can't, and shows the text to copy.
+    Open(str)
+    Copy(str)
+}
 
 pub fn Button.of(label: str, line: str) -> Button { Button { label: mc.Text.of(label), line: line.clone() } }
 
@@ -39,8 +54,8 @@ pub enum InputKind {
     Slider { min: f64, max: f64, step: f64 = 1.0, value: Option<f64> = .None }
     /// The line of one of `options`. `chosen` is its place in them.
     Choice { options: Vec<Button>, chosen: u64 = 0 }
-    /// What they wrote, in quotes, at most `limit` characters.
-    Text { value: str = "", limit: u32 = 256 }
+    /// What they wrote, in quotes, at most `limit` characters. Bedrock has one line for all of it.
+    Text { value: str = "", limit: u32 = 256, lines: u32 = 1 }
 }
 
 /// Shows a form instead of the one they may have open. Only the last one shown can be answered, and once.
@@ -67,6 +82,10 @@ pub fn Server.fill_form<G: Game>(mut s: Server, mut g: G, id: EntityId, number: 
     if p.forms != number { return }
     let .Some(f) = p.form.clone() else { return }
     let _ = s.players.modify(id) { p => p.form = .None }
+    if button < f.buttons.len() && f.buttons[button].does is .Open(t) | .Copy(t) {
+        let show = Input { label: mc.Text {}, kind: .Text { value: t.clone(), limit: t.len().to_u32() } }
+        return s.show_form(id, Form { title: f.buttons[button].label.clone(), inputs: [show] })
+    }
     let .Some(line) = f.line(button, values) else { return }
     let _ = g.on(mut s, .Form { player: id, line })
 }

@@ -72,6 +72,7 @@ priv fn parser(k: bloodyhell.Kind) -> (java.wire.Parser, bool) {
         .Entities { one, players } => .Entity(java.wire.EntityArgument { single: one, players_only: players }),
         .Point => .Vec3 { centered: false },
         .BlockPos => .BlockPos,
+        .Column => .ColumnPos,
         .Rotation => .Rotation,
         .Block => .BlockState,
         .Item => .ItemStack,

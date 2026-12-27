@@ -60,6 +60,13 @@ pub enum Picture {
     Head { player: str = "", textures: str = "" }
 }
 
+impl std.Json for Text {
+    fn to_json(t: Text, mut out: [u8], mut at: u64) { std.Json.to_json(t.to_json(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Text fails { std.json.Bad } { Text.from_json(std.Json.from_json<str>(bytes, mut at)?) ?? Text {} }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Text fails { std.json.Bad } { std.Json.from_json<Text>(bytes, mut at)? }
+    fn absent() -> Text fails { std.json.Bad } { Text.of(std.Json.absent<str>()?) }
+}
+
 pub fn Text.of(text: str) -> Text { Text { text: text.clone() } }
 
 pub fn Text.translated(key: str, args: Vec<Text> = []) -> Text { Text { translate: key.clone(), args: args.clone() } }

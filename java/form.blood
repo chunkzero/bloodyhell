@@ -22,10 +22,11 @@ fn dialog(number: u32, f: bloodyhell.Form) -> mc.Nbt {
 
 priv fn button(number: u32, i: u64, b: bloodyhell.Button) -> mc.Nbt {
     let what: Vec<(str, mc.Nbt)> = [("form", .Int(number.to_i32())), ("button", .Int(i.to_i32()))]
-    .Compound([
-        ("label", b.label.to_nbt()),
-        ("action", .Compound([("type", .Str("minecraft:dynamic/custom")), ("id", .Str(ANSWER)), ("additions", .Compound(what))])),
-    ])
+    .Compound([("label", b.label.to_nbt()), ("action", .Compound(match b.does {
+        .Answer => [("type", .Str("minecraft:dynamic/custom")), ("id", .Str(ANSWER)), ("additions", .Compound(what))],
+        .Open(url) => [("type", .Str("minecraft:open_url")), ("url", .Str(url.clone()))],
+        .Copy(text) => [("type", .Str("minecraft:copy_to_clipboard")), ("value", .Str(text.clone()))],
+    }))])
 }
 
 /// The client refuses the whole packet, and leaves, if a value it starts with isn't allowed.
@@ -49,7 +50,8 @@ priv fn input(i: u64, n: bloodyhell.Input) -> mc.Nbt {
             ]) for o in 0..options.len()])))
             "single_option"
         }
-        .Text { value, limit } => {
+        .Text { value, limit, lines } => {
+            if lines > 1 { all.push(("multiline", .Compound([("max_lines", .Int(lines.to_i32()))]))) }
             all.push(("initial", .Str(value.clone())))
             all.push(("max_length", .Int(std.num.max(std.num.max(limit.to_i32(), units16(value)), 1))))
             "text"

@@ -1,9 +1,6 @@
 /// What signs, chests and other blocks carry, from Java's form to Bedrock's.
 namespace bedrock
 
-/// In the order dyes are numbered.
-const DYES: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
-
 /// The color of a sign's text for each dye.
 const INKS: [u32; 16] = [
     0xf0f0f0, 0xf9801d, 0xc74ebd, 0x3ab3da, 0xfed83d, 0x80c71f, 0xf38baa, 0x474f52, 0x9d9d97, 0x169c9c, 0x8932b8, 0x3c44aa, 0x835432, 0x5e7c16, 0xb02e26, 0x000000,
@@ -14,7 +11,7 @@ const PATTERNS: str = "square_bottom_left=bl square_bottom_right=br square_top_l
 
 /// The dye a name starts with, such as that of `light_blue_bed`.
 priv fn dye(name: str) -> u64 {
-    for i in 0..16u64 { if name == DYES[i] || name.starts_with("${DYES[i]}_") { return i } }
+    for i in 0..16u64 { if name == bloodyhell.DYE_NAMES[i] || name.starts_with("${bloodyhell.DYE_NAMES[i]}_") { return i } }
     0
 }
 
@@ -45,11 +42,17 @@ fn actor(at: mc.BlockPos, b: mc.Block, nbt: mc.Nbt) -> Option<mc.Nbt> {
     .Some(.Compound(all))
 }
 
-/// Beds have their color here, though they carry nothing on Java.
+/// Beds have their color here and pots their plant, though they carry nothing on Java.
 fn actor_of(at: mc.BlockPos, b: mc.Block, nbt: mc.Nbt) -> Option<mc.Nbt> {
-    if !b.is("beds") { return actor(at, b, nbt) }
-    .Some(.Compound([("id", .Str("Bed")), ("x", .Int(at.x)), ("y", .Int(at.y)), ("z", .Int(at.z)), ("color", .Byte(dye(b.name()).to_i8()))]))
+    let (id, key, value): (str, str, mc.Nbt) = if b.is("beds") { ("Bed", "color", .Byte(dye(b.name()).to_i8())) } else if b.is("flower_pots") {
+        let plant = mc.Block.find((b.name().strip_prefix("potted_") ?? "").replace("azalea_bush", "azalea")) ?? return .None
+        ("FlowerPot", "PlantBlock", .Compound([("name", .Str(block_name(plant))), ("states", .Compound([])), ("version", .Int(BLOCK_VERSION))]))
+    } else { return actor(at, b, nbt) }
+    .Some(.Compound([("id", .Str(id)), ("x", .Int(at.x)), ("y", .Int(at.y)), ("z", .Int(at.z)), ("isMovable", .Byte(1)), (key, value)]))
 }
+
+/// The version of the names of blocks, 1.21.60, which clients bring up to date by themselves.
+const BLOCK_VERSION: i32 = 18168865
 
 /// Degrees a head on the ground is turned by.
 priv fn turned(b: mc.Block) -> f32 {
@@ -79,7 +82,7 @@ priv fn written(side: Option<view mc.Nbt>) -> mc.Nbt {
     ])
 }
 
-priv fn patterns(nbt: mc.Nbt) -> Vec<mc.Nbt> {
+fn patterns(nbt: mc.Nbt) -> Vec<mc.Nbt> {
     let out: Vec<mc.Nbt> = []
     let .Some(.List(ps)) = nbt.get_view("patterns") else { return out }
     for p in ps {
@@ -99,4 +102,9 @@ test "a sign keeps its lines and its color" {
     let .Some(front) = a.get_view("FrontText") else { assert false }
     assert front.get_view("Text") is .Some(.Str(t)) && t == "one\n\nthree"
     assert front.get_view("SignTextColor") is .Some(.Int(c)) && c == -5231066
+}
+
+test "a pot shows its plant" {
+    let .Some(a) = actor_of(mc.BlockPos.new(1, 2, 3), mc.block.POTTED_FLOWERING_AZALEA_BUSH, .End) else { assert false }
+    assert a.get_view("PlantBlock") is .Some(p) && p.get_view("name") == .Some(mc.Nbt.Str("minecraft:flowering_azalea"))
 }

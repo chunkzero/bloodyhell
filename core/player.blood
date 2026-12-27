@@ -63,6 +63,8 @@ pub struct Player {
     pace: f32 = 12.0
     quota: f32 = 0.0
     digging: Option<Digging> = .None
+    /// The sign they may write on, and whether its front.
+    pub signing: Option<(mc.BlockPos, bool)> = .None
 }
 
 /// What a player can do beyond the rules of survival. `set_mode` sets them to what is usual for the mode.
@@ -90,6 +92,8 @@ pub struct Settings {
     pub left_handed: bool = false
     /// A bit for each of cape, jacket, left and right sleeve, left and right leg, and hat. Bedrock doesn't tell.
     pub skin_parts: u8 = 127
+    /// What the client calls itself, such as `vanilla` or `fabric`. Anyone can claim anything. Bedrock doesn't tell.
+    pub brand: str = ""
 }
 
 @derive(Copy, Eq)

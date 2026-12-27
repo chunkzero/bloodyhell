@@ -20,6 +20,12 @@ pub struct Options {
     pub icon: Vec<u8> = []
     /// Lines the server list shows while pointing at the number of players.
     pub sample: Vec<str> = []
+    /// Links in the pause menu, by what the client shows for them.
+    pub links: Vec<(mc.Text, str)> = []
+    /// Lines that go into a client's crash and connection reports, by their title.
+    pub details: Vec<(str, str)> = []
+    /// Players have to agree to this before they join, unless it is empty.
+    pub conduct: str = ""
     pub login: LoginMode = .Offline
     /// Only take connections that start with a header of the PROXY protocol, version 2.
     pub proxy_protocol: bool = false
@@ -92,6 +98,8 @@ struct Link {
     resized: bool = true
     settings: bloodyhell.Settings = bloodyhell.Settings {}
     configured: bool = false
+    /// To the code of conduct, if there is one.
+    agreed: bool = true
     player: Option<bloodyhell.EntityId> = .None
     window: Window = Window {}
     /// It got the packet that starts the game.

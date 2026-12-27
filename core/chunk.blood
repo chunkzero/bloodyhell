@@ -226,13 +226,16 @@ pub fn Chunk.edited(c: Chunk) -> bool { c.edited }
 
 /// Every block that carries data, such as signs and chests, with its data or `.End`. `y` counts from the bottom of the
 /// world, `x` and `z` from the corner of the chunk.
-pub fn Chunk.block_entities(c: Chunk) -> Vec<(mc.BlockPos, mc.Block, mc.Nbt)> {
+pub fn Chunk.block_entities(c: Chunk) -> Vec<(mc.BlockPos, mc.Block, mc.Nbt)> { c.find { b => b.entity().is_some() } }
+
+/// The same for blocks of the caller's choice.
+pub fn Chunk.find(c: Chunk, wanted: (mc.Block) -> bool) -> Vec<(mc.BlockPos, mc.Block, mc.Nbt)> {
     let out: Vec<(mc.BlockPos, mc.Block, mc.Nbt)> = []
     for n in 0..c.sections.len() {
-        if !c.sections[n].palette().any({ b => b.entity().is_some() }) { continue }
+        if !c.sections[n].palette().any({ b => wanted(b) }) { continue }
         for i in 0..4096u64 {
             let b = c.sections[n].at(i)
-            if b.entity().is_none() { continue }
+            if !wanted(b) { continue }
             let at = mc.BlockPos.new((i & 15).to_i32(), (n * 16 + (i >> 8)).to_i32(), (i >> 4 & 15).to_i32())
             out.push((at, b, c.nbt.get_cloned(Chunk.place(at.x, at.y, at.z)) ?? .End))
         }

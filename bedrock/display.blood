@@ -39,6 +39,7 @@ fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         // Those in `own_display` and `tag`, and what Bedrock doesn't have.
         .Bar { .. } | .Particles { .. } | .Team { .. } | .AskCookie { .. } => (),
         .ListText { .. } | .Listing { .. } | .Border { .. } | .Pack { .. } | .DropPack { .. } | .StoreCookie { .. } => (),
+        _ => put_extra(mut o, d),
     }
 }
 
@@ -67,6 +68,7 @@ fn own_display(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, d: bl
             }
         }
         .Particles { particles, at } => if s.worlds.get_view(e.world) is .Some(w) { l.draw(s, particles, at, dimension(w.dimension).to_u8()) },
+        .Waypoint { name, way } => l.show_waypoint(name, way),
         .AskCookie { key } => l.asked.push(key.clone()),
         _ => (),
     }

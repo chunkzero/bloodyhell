@@ -1,0 +1,164 @@
+/// Signs, books, explosions, rails and recipes.
+namespace bloodyhell.tests.write
+
+struct Desk { world: bloodyhell.WorldId, heard: str = "", deny: bool = false }
+
+impl bloodyhell.Game for Desk {
+    fn on(mut g: Desk, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 64.0, 0.5)),
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                c.fill(0, 128, mc.block.STONE)
+                s.set_chunk(world, at, c)
+            }
+            .Sign { front, lines, .. } => g.heard = "$front ${lines[0]}|${lines[3]}",
+            .Write { slot, book, signed, .. } => g.heard = "$slot ${book.pages.len()} ${book.title} $signed",
+            _ => (),
+        }
+        if g.deny { .Deny } else { .Allow }
+    }
+}
+
+const AT: mc.BlockPos = mc.BlockPos { x: 2, y: 64, z: 0 }
+
+fn start() -> (bloodyhell.Server, Desk, bloodyhell.EntityId) {
+    let s = bloodyhell.Server.new()
+    let g = Desk { world: s.add_world(bloodyhell.World {}) }
+    let id = s.join(mut g, .Java, "Ann", mc.name_uuid("Ann")) ?? bloodyhell.EntityId { raw: 0 }
+    for _ in 0..20 { s.tick(mut g) }
+    (s, g, id)
+}
+
+fn line(s: bloodyhell.Server, g: Desk, side: str) -> str {
+    let nbt = s.block_nbt(g.world, AT)
+    if nbt.get_view(side) is .Some(f) && f.get_view("messages") is .Some(.List(ls)) { mc.Text.from_nbt(ls[0]).to_plain() } else { "" }
+}
+
+test "only who was asked writes on a sign, and its color stays" {
+    let (s, g, id) = start()
+    let front = bloodyhell.SignSide { color: .Red, ..bloodyhell.SignSide.of(["Old"]) }
+    assert !s.edit_sign(id, AT) && s.set_block(g.world, AT, mc.block.OAK_SIGN, bloodyhell.sign(front))
+    s.signed(mut g, id, AT, ["Sneaky"])
+    assert g.heard == "" && line(s, g, "front_text") == "Old" && s.edit_sign(id, AT)
+    s.signed(mut g, id, AT, ["New"])
+    assert g.heard == "true New|" && line(s, g, "front_text") == "New"
+    assert s.block_nbt(g.world, AT).get_view("front_text") is .Some(f) && f.get_view("color") == .Some(mc.Nbt.Str("red"))
+    g.deny = true
+    assert s.edit_sign(id, AT, false)
+    s.signed(mut g, id, AT, ["Rude"])
+    assert g.heard == "false Rude|" && line(s, g, "back_text") == ""
+}
+
+test "a book is written, then signed" {
+    let (s, g, id) = start()
+    s.wrote(mut g, id, 0, ["x"], .None)
+    s.wrote(mut g, id, 9999, ["x"], .None)
+    assert g.heard == ""
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.WRITABLE_BOOK))
+    s.wrote(mut g, id, 0, ["One", "Two"], .None)
+    assert g.heard == "0 2  false"
+    s.wrote(mut g, id, 0, ["One"], .Some("Mine"))
+    let .Some(p) = s.players.get_view(id) else { assert false }
+    assert g.heard == "0 1 Mine true" && p.slots[0].item == mc.item.WRITTEN_BOOK
+    assert p.slots[0].more().book == .Some(bloodyhell.Book { pages: [mc.Text.of("One")], title: "Mine", author: "Ann" })
+}
+
+test "an explosion digs a hole and spares what is behind a wall" {
+    let (s, g, id) = start()
+    let b = s.blast(g.world, mc.Vec3.new(3.5, 64.5, 0.5))
+    assert b.blocks.len() > 20 && b.blocks.len() < 200 && !b.blocks.any { p => p.y > 63 || p.y < 58 }
+    assert b.hit.len() == 1 && b.hit[0].0 == id && b.hit[0].1 > 0.4
+    for y in 64..70i32 { for z in -6..7i32 { let _ = s.set_block(g.world, mc.BlockPos.new(2, y, z), mc.block.OBSIDIAN) } }
+    let b = s.blast(g.world, mc.Vec3.new(3.5, 64.5, 0.5))
+    assert b.hit.is_empty() && b.blocks.any { p => p.x > 2 } && !b.blocks.any { p => p.y > 63 }
+    s.explode(g.world, mc.Vec3.new(3.5, 64.5, 0.5), b.blocks)
+    assert s.block(g.world, mc.BlockPos.new(3, 63, 0)).is_air()
+}
+
+test "rails bend, climb and leave finished tracks alone" {
+    let (s, g, id) = start()
+    let w = g.world
+    let _ = s.worlds.modify(w) { x => x.joins = true }
+    let lay: Vec<(i32, i32, i32)> = [(4, 64, 0), (4, 64, 1), (5, 64, 1), (6, 65, 1)]
+    for (x, y, z) in lay {
+        let at = mc.BlockPos.new(x, y, z)
+        let _ = s.set_block(w, at, s.joined(w, at, mc.block.RAIL))
+        s.tick(mut g)
+        s.tick(mut g)
+    }
+    assert [s.block(w, mc.BlockPos.new(x, y, z)).get("shape") ?? "" for (x, y, z) in lay] == ["north_south", "north_east", "ascending_east", "east_west"]
+    let _ = s.set_block(w, mc.BlockPos.new(4, 64, 2), mc.block.RAIL)
+    s.tick(mut g)
+    assert s.block(w, mc.BlockPos.new(4, 64, 1)).get("shape") == .Some("north_east") && s.players.contains(id)
+}
+
+test "players craft what the server has recipes for" {
+    let (s, g, id) = start()
+    let (stone, stick) = (mc.item.STONE, mc.item.STICK)
+    let axe = s.add_recipe(bloodyhell.Recipe.shaped(["##", "#|", " |"], [('#', [stone, mc.item.COBBLESTONE]), ('|', [stick])], bloodyhell.Stack.of(mc.item.STONE_AXE)))
+    let dust = s.add_recipe(bloodyhell.Recipe.shapeless([[stone], [stick]], bloodyhell.Stack.of(mc.item.REDSTONE, 2)))
+    let place: Vec<bloodyhell.Stack> = [bloodyhell.Stack {}, bloodyhell.Stack.of(stone), bloodyhell.Stack.of(stone), bloodyhell.Stack {}, bloodyhell.Stack.of(stick), bloodyhell.Stack.of(mc.item.COBBLESTONE), bloodyhell.Stack {}, bloodyhell.Stack.of(stick), bloodyhell.Stack {}]
+    assert s.find_recipe(place) == .Some(axe) && s.find_recipe(std.slice.to_vec(place[1..])) is .None
+    s.set_slot(id, 9, bloodyhell.Stack.of(stick, 5))
+    s.set_slot(id, 10, bloodyhell.Stack.of(stone, 3))
+    // The axe doesn't fit into four slots.
+    assert !s.lay_out(id, axe, false) && s.lay_out(id, dust, true)
+    let out: bloodyhell.Slot = .Own(bloodyhell.CRAFTED)
+    let in_grid = s.stack_at(id, .Own(bloodyhell.CRAFTING))
+    assert in_grid.count == 3 && s.stack_at(id, .Own(9)).count == 2 && s.stack_at(id, out) == bloodyhell.Stack.of(mc.item.REDSTONE, 2)
+    assert s.click(mut g, id, .Left { at: out }) && s.stack_at(id, .Own(bloodyhell.CURSOR)).count == 2
+    assert s.stack_at(id, .Own(bloodyhell.CRAFTING)).count == 2 && s.stack_at(id, out).count == 2
+    g.deny = true
+    assert !s.click(mut g, id, .Shift { at: out })
+    g.deny = false
+    let used: Vec<(bloodyhell.Slot, u8)> = [(.Own(bloodyhell.CRAFTING), 2), (.Own(bloodyhell.CRAFTING + 1), 2)]
+    assert s.crafted(mut g, id, dust, 1, used) is .None && s.crafted(mut g, id, dust, 200, used) is .None
+    assert s.crafted(mut g, id, dust, 2, used) == .Some(bloodyhell.Stack.of(mc.item.REDSTONE, 4)) && s.stack_at(id, .Own(bloodyhell.CRAFTING)).is_empty()
+}
+
+test "in adventure mode the item says what it breaks and where it goes" {
+    let (s, g, id) = start()
+    let (on, at) = (mc.BlockPos.new(1, 63, 1), mc.BlockPos.new(1, 64, 1))
+    s.set_mode(id, .Adventure)
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT))
+    s.use_block(mut g, id, on, .Up)
+    assert s.break_ticks(id, mc.block.STONE) is .None && s.block(g.world, at).is_air()
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT).wearing(bloodyhell.Extra { breaks: [mc.block.STONE], places_on: [mc.block.STONE] }))
+    s.use_block(mut g, id, on, .Up)
+    assert s.break_ticks(id, mc.block.STONE) is .Some(_) && s.break_ticks(id, mc.block.DIRT) is .None && s.block(g.world, at) == mc.block.DIRT
+}
+
+test "an item can be drunk at its own pace, and then has to wait" {
+    let (s, g, id) = start()
+    let x = bloodyhell.Extra { consume: .Some(bloodyhell.Consume { seconds: 0.5, how: .Drink }), cooldown: .Some(1.0) }
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.STICK, 2).wearing(x))
+    let steps: Vec<(u32, u8)> = [(9, 2), (3, 1), (20, 1), (12, 0)]
+    for (ticks, left) in steps {
+        s.use_item(mut g, id, .Main)
+        for _ in 0..ticks { s.tick(mut g) }
+        assert s.stack_at(id, .Own(0)).count == left
+    }
+}
+
+test "vanilla's items change attributes by themselves, unless the stack says otherwise" {
+    let (s, _, a) = start()
+    let damage = s.attribute(a, mc.attribute.ATTACK_DAMAGE)
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_SWORD))
+    s.set_slot(a, 38, bloodyhell.Stack.of(mc.item.IRON_CHESTPLATE))
+    // A helmet in the hand protects nobody.
+    s.set_slot(a, 40, bloodyhell.Stack.of(mc.item.IRON_HELMET))
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage + 6.0 && s.attribute(a, mc.attribute.ARMOR) == 6.0
+    let own = bloodyhell.ItemModifier { attribute: mc.attribute.ATTACK_DAMAGE, id: "t:own", amount: 1.0, worn: .MainHand }
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).wearing(bloodyhell.Extra { modifiers: [own] }))
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage + 1.0
+    s.set_slot(a, 0, bloodyhell.Stack {})
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage
+}
+
+test "a death by the game's own cause has its words" {
+    let (s, _, a) = start()
+    let zap = s.add_damage_type(bloodyhell.DamageSource { name: "t:zap", words: "magic" })
+    let words = s.obituary(a, bloodyhell.Damage { kind: zap, amount: 1.0 })
+    assert words.translate == "death.attack.magic" && s.obituary(a, bloodyhell.Damage { kind: mc.DamageType { id: 60000 }, amount: 1.0 }).translate == "death.attack.generic"
+}

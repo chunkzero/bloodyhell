@@ -1,0 +1,196 @@
+/// Recipes for the grid of a player and of a `mc.menu.CRAFTING` window. Once a game adds some, players craft with them.
+namespace bloodyhell
+
+pub struct Recipe {
+    /// What fits in each place, row by row, where none means nothing. Without a `width` they go in any order. Bedrock
+    /// hears only of the first item for a place, so add a recipe for each of them if it should take others.
+    pub cells: Vec<Vec<mc.Item>>
+    pub width: u64 = 0
+    pub result: Stack
+    /// Where Java's recipe book has it.
+    pub tab: RecipeTab = .Misc
+}
+
+@derive(Copy, Eq)
+pub enum RecipeTab { Building, Redstone, Equipment, Misc }
+
+/// `Recipe.shaped(["##", " |"], [('#', [mc.item.STONE]), ('|', [mc.item.STICK])], result)`
+pub fn Recipe.shaped(rows: [str], keys: Vec<(u8, Vec<mc.Item>)>, result: Stack) -> Recipe {
+    let width: u64 = 1
+    for r in rows { width = std.num.max(width, r.len()) }
+    let cells: Vec<Vec<mc.Item>> = []
+    for r in rows { for i in 0..width {
+        let fits: Vec<mc.Item> = []
+        for k in keys { if i < r.len() && r.byte(i) == k.0 { fits = k.1.clone() } }
+        cells.push(fits)
+    } }
+    Recipe { cells, width, result: result.clone() }
+}
+
+pub fn Recipe.shapeless(cells: Vec<Vec<mc.Item>>, result: Stack) -> Recipe { Recipe { cells: cells.clone(), result: result.clone() } }
+
+/// Bedrock players see it in their recipe book if it was added before they joined, Java players once `show_recipes` is
+/// called.
+pub fn Server.add_recipe(mut s: Server, move r: Recipe) -> u32 {
+    s.recipes.push(r)
+    s.recipes.len().to_u32() - 1
+}
+
+/// Puts recipes in a Java player's book. With `new` a toast tells them.
+pub fn Server.show_recipes(mut s: Server, to: [EntityId], recipes: Vec<u32>, new: bool = false) {
+    s.display(to, .Recipes { recipes: recipes.filter { r => r.to_u64() < s.recipes.len() }, new })
+}
+
+pub fn Server.hide_recipes(mut s: Server, to: [EntityId], recipes: Vec<u32>) { s.display(to, .DropRecipes { recipes: recipes.clone() }) }
+
+/// The recipe for what lies in a square grid.
+pub fn Server.find_recipe(s: Server, grid: Vec<Stack>) -> Option<u32> {
+    if !grid.any({ x => !x.is_empty() }) { return .None }
+    for i in 0..s.recipes.len() { if s.recipes[i].fits(grid) { return .Some(i.to_u32()) } }
+    .None
+}
+
+priv fn Recipe.fits(r: Recipe, grid: Vec<Stack>) -> bool {
+    let side: u64 = if grid.len() >= 9 { 3 } else { 2 }
+    if r.width == 0 { return r.takes(grid.filter { x => !x.is_empty() }) }
+    // Where its content starts and ends.
+    let (left, top, right, bottom) = (side, side, 0u64, 0u64)
+    for i in 0..side * side { if !grid[i].is_empty() {
+        left = std.num.min(left, i % side)
+        right = std.num.max(right, i % side + 1)
+        top = std.num.min(top, i / side)
+        bottom = std.num.max(bottom, i / side + 1)
+    } }
+    if right - left != r.width || (bottom - top) * r.width != r.cells.len() { return false }
+    for flipped in [false, true] {
+        let same = true
+        for i in 0..r.cells.len() {
+            let x = if flipped { r.width - 1 - i % r.width } else { i % r.width }
+            let there = grid[(top + i / r.width) * side + left + x]
+            same = same && if there.is_empty() { r.cells[i].is_empty() } else { r.cells[i].contains(there.item) }
+        }
+        if same { return true }
+    }
+    false
+}
+
+/// Whether these stacks, one of each, are all it needs in any order.
+priv fn Recipe.takes(r: Recipe, stacks: Vec<Stack>) -> bool {
+    let left = r.cells.filter { c => !c.is_empty() }
+    if left.len() != stacks.len() { return false }
+    for x in stacks {
+        let at = left.len()
+        for i in 0..left.len() { if left[i].contains(x.item) { at = i } }
+        if at == left.len() { return false }
+        left[at] = []
+    }
+    true
+}
+
+/// The places of the grid a player has in front of them, and of what comes out.
+priv fn Server.grid(s: Server, id: EntityId) -> Option<(Vec<Slot>, Slot)> {
+    let p = s.players.get_view(id)?
+    let .Some(open) = p.open else { return .Some(([.Own(CRAFTING + i) for i in 0..4u32], .Own(CRAFTED))) }
+    if s.inventories.get_view(open)?.kind != mc.menu.CRAFTING { return .None }
+    .Some(([.Window(1 + i) for i in 0..9u32], .Window(0)))
+}
+
+pub fn Server.stack_at(s: Server, id: EntityId, at: Slot) -> Stack {
+    let .Some(p) = s.players.get_view(id) else { return Stack {} }
+    match at {
+        .Own(i) => p.slots.get_cloned(i.to_u64()) ?? Stack {},
+        .Window(i) => if p.open is .Some(open) && s.inventories.get_view(open) is .Some(w) { w.slots.get_cloned(i.to_u64()) ?? Stack {} } else { Stack {} },
+    }
+}
+
+priv fn Server.put_at(mut s: Server, id: EntityId, at: Slot, stack: Stack) {
+    match at {
+        .Own(i) => s.set_slot(id, i, stack),
+        .Window(i) => if s.players.get_view(id) is .Some(p) && p.open is .Some(open) { s.set_item(open, i, stack) },
+    }
+}
+
+/// Before someone takes what the grid gives: whether the game lets them.
+fn Server.may_craft<G: Game>(mut s: Server, mut g: G, id: EntityId, at: Slot) -> bool {
+    let .Some((cells, out)) = s.grid(id) else { return true }
+    if at != out || s.recipes.is_empty() { return true }
+    let .Some(recipe) = s.find_recipe([s.stack_at(id, c) for c in cells]) else { return true }
+    g.on(mut s, .Craft { player: id, recipe, times: 1 }) is .Allow
+}
+
+/// After a click: takes what was used up and shows what the grid gives now.
+fn Server.craft(mut s: Server, id: EntityId, at: Slot) {
+    if s.recipes.is_empty() { return }
+    let .Some((cells, out)) = s.grid(id) else { return }
+    if at == out && s.gives(id, cells) != s.stack_at(id, out) {
+        for c in cells {
+            let x = s.stack_at(id, c)
+            if !x.is_empty() { s.put_at(id, c, x.counted(x.count - 1)) }
+        }
+    }
+    let now = s.gives(id, cells)
+    if s.stack_at(id, out) != now { s.put_at(id, out, now) }
+}
+
+priv fn Server.gives(s: Server, id: EntityId, cells: Vec<Slot>) -> Stack {
+    if s.find_recipe([s.stack_at(id, c) for c in cells]) is .Some(r) { s.recipes[r].result.clone() } else { Stack {} }
+}
+
+/// A click in the recipe book: lays a recipe out from what they carry, once or as often as it goes. False if they lack something.
+pub fn Server.lay_out(mut s: Server, id: EntityId, recipe: u32, all: bool) -> bool {
+    let .Some((cells, out)) = s.grid(id) else { return false }
+    if recipe.to_u64() >= s.recipes.len() { return false }
+    let r = s.recipes[recipe].clone()
+    let side: u64 = if cells.len() == 9 { 3 } else { 2 }
+    let width = if r.width == 0 { side } else { r.width }
+    if width > side || r.cells.len() > width * side { return false }
+    for c in cells {
+        let x = s.stack_at(id, c)
+        if !x.is_empty() { s.put_at(id, c, x.counted((x.count.to_u32() - s.give(.Player(id), x, x.count.to_u32())).to_u8())) }
+        if !s.stack_at(id, c).is_empty() { return false }
+    }
+    let laid: Vec<Stack> = Vec.filled(cells.len(), Stack {})
+    let .Some(p) = s.players.get_view(id) else { return false }
+    let own = p.slots.clone()
+    let rounds = 0u32
+    while rounds < (if all { 64 } else { 1 }) {
+        let (next, left, whole) = (laid.clone(), own.clone(), true)
+        for i in 0..r.cells.len() {
+            if r.cells[i].is_empty() { continue }
+            let cell = i / width * side + i % width
+            let from = [n for n in 0..36u64 if r.cells[i].contains(left[n].item) && left[n].extra.is_none() && (next[cell].is_empty() || next[cell].matches(left[n]) && next[cell].count < left[n].limit())]
+            if from.is_empty() {
+                whole = false
+                break
+            }
+            next[cell] = left[from[0]].counted(next[cell].count + 1)
+            left[from[0]] = left[from[0]].counted(left[from[0]].count - 1)
+        }
+        if !whole { break }
+        laid = next
+        own = left
+        rounds += 1
+    }
+    for n in 0..36u32 { if s.stack_at(id, .Own(n)) != own[n] { s.set_slot(id, n, own[n]) } }
+    for i in 0..cells.len() { s.put_at(id, cells[i], laid[i]) }
+    s.put_at(id, out, s.gives(id, cells))
+    rounds > 0
+}
+
+/// Bedrock clients say what they made and what they used up for it. Takes that and returns what they get, or takes nothing.
+pub fn Server.crafted<G: Game>(mut s: Server, mut g: G, id: EntityId, recipe: u32, times: u8, used: Vec<(Slot, u8)>) -> Option<Stack> {
+    if recipe.to_u64() >= s.recipes.len() || times == 0 || times > 64 { return .None }
+    let r = s.recipes[recipe].clone()
+    let left: Map<Slot, Stack> = Map.new()
+    let ones: Vec<Stack> = []
+    for (at, count) in used {
+        let have = left.get_cloned(at) ?? s.stack_at(id, at)
+        if have.count < count || count % times != 0 { return .None }
+        for _ in 0..count / times { ones.push(have.clone()) }
+        left.insert(at, have.counted(have.count - count))
+    }
+    let made = r.result.count.to_u32() * times.to_u32()
+    if !r.takes(ones) || made > 255 || g.on(mut s, .Craft { player: id, recipe, times }) is .Deny { return .None }
+    for (at, stack) in left.into_entries() { s.put_at(id, at, stack) }
+    .Some(r.result.counted(made.to_u8()))
+}

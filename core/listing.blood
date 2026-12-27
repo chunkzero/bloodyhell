@@ -14,7 +14,7 @@ pub struct Listing {
 }
 
 /// How a player looks to each edition.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Skin {
     /// The value and signature of a `textures` property, which Java clients only take from Mojang. The server never asks for one.
     pub textures: str = ""
@@ -23,6 +23,30 @@ pub struct Skin {
     /// brought along, or a plain one.
     pub pixels: Vec<u8> = []
     pub slim: bool = false
+}
+
+/// The skin in a profile as Mojang's session server and services like it answer with. The game asks for it.
+pub fn Skin.from_profile(json: str) -> Option<Skin> {
+    let v = (try std.json.Value.parse(json)).ok()?
+    let parts = v.get_view("properties")?
+    for i in 0..parts.len() {
+        let p = parts.at_view(i)?
+        if p.get_view("name")?.as_str()? != "textures" { continue }
+        let textures = p.get_view("value")?.as_str()?
+        let raw = (try std.enc.base64_decode_vec(std.bytes.of_str(textures), .Standard)).ok()?
+        let about = (try std.json.Value.parse_bytes(raw)).ok()?
+        let slim = about.get_view("textures")?.get_view("SKIN")?.get_view("metadata") is .Some(m) && m.get_view("model") is .Some(kind) && kind.as_str() == .Some("slim")
+        return .Some(Skin { signature: if p.get_view("signature") is .Some(s) { s.as_str() ?? "" } else { "" }, textures, slim })
+    }
+    .None
+}
+
+test "a profile's skin" {
+    // {"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/0","metadata":{"model":"slim"}}}}
+    let textures = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMCIsIm1ldGFkYXRhIjp7Im1vZGVsIjoic2xpbSJ9fX19"
+    let json = "{\"id\":\"0\",\"name\":\"Ann\",\"properties\":[{\"name\":\"textures\",\"value\":\"$textures\",\"signature\":\"abc\"}]}"
+    assert Skin.from_profile(json) == .Some(Skin { textures, signature: "abc", slim: true })
+    assert Skin.from_profile("{}") is .None && Skin.from_profile("[") is .None
 }
 
 /// An entry in the tab list with no player behind it.

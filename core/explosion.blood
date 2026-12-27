@@ -1,0 +1,57 @@
+/// Explosions: what one would do, for the game to decide what comes of it.
+namespace bloodyhell
+
+pub struct Blast {
+    /// The blocks it breaks.
+    pub blocks: Vec<mc.BlockPos> = []
+    /// Whoever it reaches, and how hard: 1 in its middle, 0 at its edge or behind a wall.
+    pub hit: Vec<(EntityId, f32)> = []
+}
+
+/// What an explosion as strong as TNT, with a `power` of 4, would do here. Nothing happens by this alone.
+pub fn Server.blast(s: Server, world: WorldId, at: mc.Vec3, power: f32 = 4.0) -> Blast {
+    let out = Blast {}
+    let power = std.num.clamp(power, 0.0, 32.0)
+    let r = std.rand.seeded(s.ticks.wrapping_mul(0x9e3779b97f4a7c15) ^ at.x.to_bits() ^ at.z.to_bits().rotate_left(17))
+    let found: Set<mc.BlockPos> = Set.new()
+    // One ray to each block on the outside of a cube of 16.
+    for i in 0..4096i32 {
+        let (x, y, z) = (i & 15, i >> 4 & 15, i >> 8)
+        if x % 15 != 0 && y % 15 != 0 && z % 15 != 0 { continue }
+        let way = mc.Vec3.new(x.to_f64() / 7.5 - 1.0, y.to_f64() / 7.5 - 1.0, z.to_f64() / 7.5 - 1.0)
+        let step = way.scale(0.3 / way.distance(mc.Vec3 {}))
+        let left = power * (0.7 + r.unit_f32() * 0.6)
+        let p = at
+        while left > 0.0 {
+            let b = p.block()
+            let block = s.block(world, b)
+            if !block.is_air() || block.has_fluid() {
+                left -= (block.kind().resistance + 0.3) * 0.3
+                if left > 0.0 && !block.is_air() { let _ = found.insert(b) }
+            }
+            p = p.add(step)
+            left -= 0.225
+        }
+    }
+    for b in found.items_view() { out.blocks.push(b) }
+    let far = power.to_f64() * 2.0
+    s.each_near(world, Bounds { min: at, max: at }.grown(far)) { e =>
+        let middle = e.pos.at.add(mc.Vec3.new(0.0, (e.eyes().y - e.pos.at.y) / 2.0, 0.0))
+        let away = e.pos.at.distance(at) / far
+        let open = std.slice.to_vec([0u64, 1]).filter { i => s.ray(world, at, if i == 0 { middle } else { e.eyes() }) { _ => false } is .None }.len()
+        if away < 1.0 && open > 0 { out.hit.push((e.id, ((1.0 - away) * open.to_f64() / 2.0).to_f32())) }
+    }
+    out
+}
+
+/// Breaks these blocks and shows an explosion to whoever is near. It hurts and pushes nobody by itself.
+///
+///     let b = s.blast(w, at)
+///     s.explode(w, at, b.blocks.filter { p => !is_wall(p) })
+///     for (id, how) in b.hit { hurt(mut s, id, how * 20.0) }
+pub fn Server.explode(mut s: Server, world: WorldId, at: mc.Vec3, blocks: Vec<mc.BlockPos> = [], sound: mc.Sound = mc.sound.ENTITY_GENERIC_EXPLODE) {
+    let to = s.watchers(world, at.block())
+    let _ = s.set_blocks(world, [BlockChange { at: p, block: mc.block.AIR } for p in blocks])
+    s.show_particles(to, Particles { kind: if blocks.len() > 8 { mc.particle.EXPLOSION_EMITTER } else { mc.particle.EXPLOSION }, far: true }, at)
+    s.play_sound(to, Sound { volume: 4.0, source: .Blocks, ..Sound.of(sound) }, at)
+}

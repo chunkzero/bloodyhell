@@ -97,7 +97,7 @@ priv fn Line.select(r: Line, s: Server, word: str, one: bool, players: bool) -> 
             }
             "sort" => order = match value { "nearest" => .Nearest, "furthest" => .Furthest, "random" => .Random, "arbitrary" => .Any, _ => fail r.bad("There is no order $value") },
             "type" => if value == "player" || value == "minecraft:player" { only_players = true } else if !value.starts_with("!") && mc.EntityKind.find(value).is_none() { fail r.bad("There is no entity called $value") },
-            "name" | "gamemode" | "m" => (),
+            "name" | "gamemode" | "m" | "tag" => (),
             _ => fail r.bad("There is no filter $key"),
         }
         near = near || " x y z dx dy dz distance r rm ".contains(" $key ")
@@ -152,6 +152,8 @@ priv fn Server.fits(s: Server, e: Entity, filters: Vec<(str, str)>) -> bool {
                 let name = if s.players.get_view(e.id) is .Some(p) { p.name.clone() } else if e.name is .Some(n) { n.to_plain() } else { e.kind.name() }
                 name == (mc.unquote(value) ?? value)
             }
+            // An empty one is about having any.
+            "tag" => if value.is_empty() { e.tags.is_empty() } else { e.tags.contains(value) },
             "gamemode" | "m" => if s.players.get_view(e.id) is .Some(p) {
                 value == match p.mode { .Survival => "survival", .Creative => "creative", .Adventure => "adventure", .Spectator => "spectator" }
             } else { false },

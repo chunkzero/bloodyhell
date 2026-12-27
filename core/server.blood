@@ -32,6 +32,8 @@ pub struct Server {
     /// Added with `add_dimension` and `add_biome`.
     pub dimensions: Vec<DimensionType> = []
     pub biomes: Vec<BiomeType> = []
+    pub added: Added = Added {}
+    pub recipes: Vec<Recipe> = []
     /// For how many ticks after damage nothing else hurts. 0 turns that off.
     pub immunity: u32 = 10
     next: u32

@@ -26,6 +26,8 @@ pub struct Entity {
     pub no_gravity: bool = false
     /// Shown above it. A player's own name is shown without this.
     pub name: Option<mc.Text> = .None
+    /// The game's own words for it, which selectors find: `@e[tag=boss]`.
+    pub tags: Vec<str> = []
     /// Only shows the name to who looks at it.
     pub name_hidden: bool = false
     /// What it holds and wears. A player's follows from their slots; see `gear`.

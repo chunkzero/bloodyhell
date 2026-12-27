@@ -10,6 +10,7 @@ Workspace {
         "examples/terrain",
         "examples/anvil",
         "examples/show",
+        "examples/extras",
         "examples/keep",
         "test/bedrock-net",
         "test/anvil",
