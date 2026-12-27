@@ -1,6 +1,6 @@
 Workspace {
     members: [
-        "mc", "data", "core", "save", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "web", "kit", "dev",
+        "mc", "data", "core", "save", "anvil", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "web", "kit", "dev",
         "examples/room",
         "examples/arena",
         "examples/shop",
@@ -8,10 +8,12 @@ Workspace {
         "examples/commands",
         "examples/gate",
         "examples/terrain",
+        "examples/anvil",
         "examples/show",
         "examples/extras",
         "examples/keep",
         "test/bedrock-net",
+        "test/anvil",
         "test/save",
     ]
     toolchain: "0.0.25"

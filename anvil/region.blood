@@ -1,0 +1,222 @@
+/// Vanilla's world files. The folder `region` holds one for every 32 by 32 chunks, `entities` beside it one for what lives
+/// there. Nothing stays open between calls, and nothing in a file can end the server.
+namespace anvil
+
+@derive(Show)
+pub enum Error {
+    Io(std.sys.IoError)
+    /// The file isn't what it should be.
+    Damaged { what: str }
+    /// The `DataVersion` of a chunk from before 1.18 or from a newer version than this one.
+    Version { version: i32 }
+    /// A compression vanilla doesn't have.
+    Compression { id: u8 }
+    /// Vanilla hasn't generated this chunk to the end.
+    Unfinished
+    /// A block or biome this version doesn't have, and the upgrade didn't replace.
+    Unknown { name: str }
+}
+
+/// How chunks are packed. Vanilla reads all of them and writes `Zlib` unless told otherwise.
+@derive(Copy, Eq)
+pub enum Compression { Gzip, Zlib, Plain, Lz4 }
+
+const SECTOR: u64 = 4096
+
+/// The most bytes a chunk may unpack to. Real ones stay below 1 MiB.
+const MAX_CHUNK: u64 = 16_777_216
+
+priv fn file_of(dir: str, at: mc.ChunkPos) -> str { "$dir/r.${at.x >> 5}.${at.z >> 5}.mca" }
+
+/// Where a chunk too big for its region file is.
+priv fn outside(dir: str, at: mc.ChunkPos) -> str { "$dir/c.${at.x}.${at.z}.mcc" }
+
+/// Where a chunk's place is written down: 3 bytes for the first sector, one for how many. Its time is a sector later.
+priv fn entry(at: mc.ChunkPos) -> u64 { ((at.z & 31) << 5 | (at.x & 31)).to_u64() * 4 }
+
+/// The first sector and the number of them, if that is possible at all.
+priv fn sectors(entry: u32, size: u64) -> Option<(u64, u64)> {
+    let (first, count) = ((entry >> 8).to_u64(), (entry & 255).to_u64())
+    if first < 2 || count == 0 || first * SECTOR >= size { .None } else { .Some((first, count)) }
+}
+
+/// What the file has for this chunk, if anything.
+fn read(dir: str, at: mc.ChunkPos) -> Option<mc.Nbt> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let path = file_of(dir, at)
+    if !std.sys.Fs.exists(path)? { return .None }
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Shared)?
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, entry(at), 4, mut head)?
+    // A file that ends here has no chunks.
+    if head.len() < 4 || std.bytes.load_u32_be(head, 0) == 0 { return .None }
+    let .Some((first, count)) = sectors(std.bytes.load_u32_be(head, 0), std.sys.Fs.size(fd)?) else { fail Error.Damaged { what: "the chunk is outside of its file" } }
+    let raw = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, first * SECTOR, count * SECTOR, mut raw)?
+    let r = std.bytes.Reader.new(raw)
+    let .Some(len) = r.u32_be() else { fail Error.Damaged { what: "the file is cut off" } }
+    let .Some(kind) = r.u8() else { fail Error.Damaged { what: "the file is cut off" } }
+    if len == 0 { fail Error.Damaged { what: "the chunk is empty" } }
+    let plain = if kind & 128 != 0 {
+        unpack(kind & 127, std.sys.Fs.read_regular_bounded(outside(dir, at), MAX_CHUNK)?)?
+    } else {
+        let .Some(body) = r.take((len - 1).to_u64()) else { fail Error.Damaged { what: "the chunk is longer than its place" } }
+        unpack(kind, body)?
+    }
+    let r = std.bytes.Reader.new(plain)
+    let .Some(n) = mc.get_named_nbt(mut r, .Big) else { fail Error.Damaged { what: "the chunk is not NBT" } }
+    .Some(n)
+}
+
+/// Every chunk the files of a folder have.
+fn list(dir: str) -> Vec<mc.ChunkPos> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<mc.ChunkPos> = []
+    for f in std.sys.Fs.list(dir)? {
+        let part = f.name.split(".")
+        if part.len() != 4 || part[0] != "r" || part[3] != "mca" { continue }
+        let x = std.num.parse_i64(part[1]) catch { _ => continue }
+        let z = std.num.parse_i64(part[2]) catch { _ => continue }
+        if x.abs() > 1 << 25 || z.abs() > 1 << 25 { continue }
+        let fd = std.sys.Fs.open("$dir/${f.name}", .Read)?
+        defer std.sys.close_quiet(move fd)
+        let head = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, 0, SECTOR, mut head)?
+        let r = std.bytes.Reader.new(head)
+        for i in 0..1024i32 {
+            let .Some(e) = r.u32_be() else { break }
+            if e != 0 { out.push(mc.ChunkPos { x: x.to_i32() * 32 + (i & 31), z: z.to_i32() * 32 + (i >> 5) }) }
+        }
+    }
+    out
+}
+
+/// Writes chunks, or what lives in them, into the one file they share. All others stay as they are. Whenever this is
+/// interrupted, even by a power loss, each chunk is either the old or the new one. That takes waiting for the disk twice,
+/// so write many at once.
+fn write(dir: str, chunks: Vec<(mc.ChunkPos, mc.Nbt)>, how: Compression) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if chunks.is_empty() { return }
+    std.sys.Fs.make_dir_all(dir)?
+    let path = file_of(dir, chunks[0].0)
+    let new = !std.sys.Fs.exists(path)?
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate)?
+    defer std.sys.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    let size = std.sys.Fs.size(fd)?
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, SECTOR * 2, mut head)?
+    while head.len() < SECTOR * 2 { head.push_byte(0) }
+    let table = head.into_vec()
+    let used: Vec<bool> = [true, true]
+    for i in 0..1024u64 {
+        let .Some((first, count)) = sectors(std.bytes.load_u32_be(table, i * 4), size) else { continue }
+        while used.len() < first + count { used.push(false) }
+        for n in first..first + count { used[n] = true }
+    }
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u32()
+    let inside: Vec<mc.ChunkPos> = []
+    for (at, n) in chunks {
+        let plain = std.bytes.Bytes.with_capacity(65536)
+        n.put_named(mut plain, .Big)
+        let body = pack(plain, how)
+        let raw = std.bytes.Bytes.with_capacity(body.len() + SECTOR)
+        let big = body.len() + 5 > 255 * SECTOR
+        raw.push_u32_be(if big { 1 } else { (body.len() + 1).to_u32() })
+        raw.push_byte(match how { .Gzip => 1, .Zlib => 2, .Plain => 3, .Lz4 => 4 } | (if big { 128 } else { 0 }))
+        // The table still points to the old chunk, or to a file of its own that may just as well be the new one.
+        if big { std.sys.Fs.write_durable(outside(dir, at), body, .Stable)? } else {
+            raw.push_bytes(body)
+            inside.push(at)
+        }
+        while raw.len() % SECTOR != 0 { raw.push_byte(0) }
+        let count = raw.len() / SECTOR
+        // What the old chunks took isn't free before the table no longer names them.
+        let first: u64 = 2
+        let free: u64 = 0
+        while free < count {
+            let n = first + free
+            if n < used.len() && used[n] {
+                first = n + 1
+                free = 0
+            } else { free += 1 }
+        }
+        while used.len() < first + count { used.push(false) }
+        for n in first..first + count { used[n] = true }
+        let _ = std.sys.Fs.write_at(fd, first * SECTOR, raw)?
+        std.bytes.store_u32_be(mut table.items, entry(at), (first << 8 | count).to_u32())
+        std.bytes.store_u32_be(mut table.items, SECTOR + entry(at), now)
+    }
+    std.sys.Fs.sync(fd, .Stable)?
+    // Whatever part of this gets through, each entry points to a whole chunk.
+    let _ = std.sys.Fs.write_at(fd, 0, table)?
+    std.sys.Fs.sync(fd, .Stable)?
+    if new { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+    for at in inside { if std.sys.Fs.exists(outside(dir, at))? { std.sys.Fs.remove(outside(dir, at))? } }
+}
+
+priv fn pack(plain: [u8], how: Compression) -> Vec<u8> {
+    match how {
+        .Gzip => std.compress.gzip.compress(plain),
+        .Zlib => std.compress.deflate.deflate_zlib(plain),
+        .Plain => std.slice.to_vec(plain),
+        .Lz4 => pack_lz4(plain),
+    }
+}
+
+priv fn unpack(kind: u8, raw: [u8]) -> Vec<u8> fails { Error } {
+    match kind {
+        1 => std.compress.gzip.decompress(raw, MAX_CHUNK) catch { _ => fail Error.Damaged { what: "bad gzip data" } },
+        2 => {
+            let out: Vec<u8> = []
+            let _ = std.compress.deflate.inflate_zlib_consumed_into(raw, std.compress.deflate.Options { max_out: MAX_CHUNK }, mut out) catch { _ => fail Error.Damaged { what: "bad zlib data" } }
+            out
+        }
+        3 => std.slice.to_vec(raw),
+        4 => {
+            let .Some(out) = unpack_lz4(raw) else { fail Error.Damaged { what: "bad LZ4 data" } }
+            out
+        }
+        _ => fail Error.Compression { id: kind },
+    }
+}
+
+/// The blocks of lz4-java's streams, which isn't the usual LZ4 frame: this, a byte for how, both lengths and a checksum.
+const LZ4_MAGIC: [u8; 8] = b"LZ4Block"
+const LZ4_BLOCK: u64 = 65536
+const LZ4_SEED: u32 = 0x9747b28c
+
+priv fn pack_lz4(plain: [u8]) -> Vec<u8> {
+    let o = std.bytes.Bytes.with_capacity(plain.len() / 4)
+    let at: u64 = 0
+    loop {
+        // One without bytes ends it.
+        let part = plain[at..std.num.min(at + LZ4_BLOCK, plain.len())]
+        let small = lz4.compress_block(part) catch { _ => std.slice.to_vec(part) }
+        let raw = small.len() >= part.len()
+        o.push_bytes(LZ4_MAGIC)
+        // The low bits say how big blocks can be.
+        o.push_byte(if raw { 0x16 } else { 0x26 })
+        o.push_u32_le(if raw { part.len().to_u32() } else { small.len().to_u32() })
+        o.push_u32_le(part.len().to_u32())
+        o.push_u32_le(if part.len() == 0 { 0 } else { lz4.xxh32(part, LZ4_SEED) & 0xfffffff })
+        if part.len() == 0 { return o.into_vec() }
+        if raw { o.push_bytes(part) } else { o.push_bytes(small) }
+        at += part.len()
+    }
+}
+
+priv fn unpack_lz4(raw: [u8]) -> Option<Vec<u8>> {
+    let r = std.bytes.Reader.new(raw)
+    let out: Vec<u8> = []
+    loop {
+        if r.take(8)? != LZ4_MAGIC[..] { return .None }
+        let how = r.u8()? >> 4
+        let (small, size, sum) = (r.u32_le()?.to_u64(), r.u32_le()?.to_u64(), r.u32_le()?)
+        if size == 0 { return .Some(out) }
+        let body = r.take(small)?
+        if out.len() + size > MAX_CHUNK { return .None }
+        let part = match how { 1 => std.slice.to_vec(body), 2 => (try lz4.decompress_block(body, size)).ok()?, _ => return .None }
+        if part.len() != size || lz4.xxh32(part, LZ4_SEED) & 0xfffffff != sum { return .None }
+        out.append_copy(part)
+    }
+}

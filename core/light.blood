@@ -20,6 +20,13 @@ pub struct Glow {
     cells: Vec<u8> = []
 }
 
+/// From 2048 bytes, as `bytes` gives them.
+pub fn Glow.of(move cells: Vec<u8>) -> Glow {
+    let g = Glow { cells }
+    g.tidy()
+    g
+}
+
 pub fn Glow.get(g: Glow, x: i32, y: i32, z: i32) -> u8 { g.at(slot_of(x, y, z)) }
 
 /// The one brightness everywhere, if it is one.

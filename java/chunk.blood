@@ -117,17 +117,16 @@ priv fn put_biomes(mut o: std.bytes.Bytes, s: bloodyhell.Section) {
         return mc.put_varint(mut o, b.id.to_i32())
     }
     let known: Vec<u16> = []
-    let quarts: Vec<u64> = []
-    for i in 0..64i32 {
-        let id = s.biome_at((i & 3) * 4, (i >> 4) * 4, (i >> 2 & 3) * 4).id
+    let places: Vec<u64> = []
+    for id in s.biome_ids() {
         if !known.contains(id) { known.push(id) }
-        quarts.push(known.index_of(id) ?? 0)
+        places.push(known.index_of(id) ?? 0)
     }
     let bits = bits_for(std.num.max(known.len(), 2))
     o.push_byte(bits.to_u8())
     mc.put_varint(mut o, known.len().to_i32())
     for id in known { mc.put_varint(mut o, id.to_i32()) }
-    for word in pack(Vec.from_fn(4096) { i => quarts[i >> 10 << 4 | (i >> 6 & 3) << 2 | (i >> 2 & 3)] }, bits) { o.push_u64_be(word) }
+    for word in pack(places, bits) { o.push_u64_be(word) }
 }
 
 /// How high rain falls and mobs spawn: the top of what isn't air, and of what stops movement.

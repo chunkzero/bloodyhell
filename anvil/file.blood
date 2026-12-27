@@ -1,0 +1,114 @@
+/// A dimension of one of vanilla's worlds, used like a `File` of `save`. Nothing here runs by itself. `put` and `want` note
+/// what to do and `work` and `load` do a little of it, so a game calls the first two from its events and the others once a
+/// turn.
+namespace anvil
+
+/// A chunk and what lives in it.
+pub struct Stored {
+    pub chunk: bloodyhell.Chunk
+    /// Each as vanilla saves it, with an `id`, `Pos` and so on.
+    pub entities: Vec<mc.Nbt> = []
+    /// Whether `chunk.light` is right. The server may still be at it when you save, so leave this off then, and vanilla
+    /// makes light again.
+    pub lit: bool = false
+    /// The version of Minecraft's data the NBT is from. Yours to upgrade if it's older than `mc.data.VERSION`; blocks and
+    /// biomes always are of today, and so is all that is written.
+    pub version: u32 = mc.data.VERSION
+}
+
+/// A chunk that was asked for. `None` if there is none.
+pub struct Loaded { pub at: mc.ChunkPos, pub found: Result<Option<Stored>, Error> }
+
+pub struct File {
+    /// How chunks are packed from now on. All kinds are read.
+    pub compression: Compression = .Zlib
+    dir: str
+    shape: Shape
+    /// The chunks there are, and those something lives in.
+    chunks: Set<mc.ChunkPos>
+    living: Set<mc.ChunkPos>
+    changed: Map<mc.ChunkPos, Stored> = Map.new()
+    wanted: Vec<mc.ChunkPos> = []
+}
+
+/// Opens the folder of a dimension, that with `region` and `entities` in it, or a new one. See `folder`. How high it is
+/// comes from the world. Add your biomes to the server first. Vanilla mustn't have it open at the same time.
+pub fn open(dir: str, s: bloodyhell.Server, world: bloodyhell.WorldId) -> File needs { std.sys.Fs } fails { Error } {
+    File { dir: dir.clone(), shape: Shape.of(s, world), chunks: chunks_in("$dir/region")?, living: chunks_in("$dir/entities")? }
+}
+
+priv fn chunks_in(dir: str) -> Set<mc.ChunkPos> needs { std.sys.Fs } fails { Error } {
+    let out: Set<mc.ChunkPos> = Set.new()
+    try { if std.sys.Fs.exists(dir)? { for at in list(dir)? { let _ = out.insert(at) } } } catch { e => fail Error.Io(e) }
+    out
+}
+
+/// Whether there is such a chunk, though vanilla may not have finished it. Costs nothing.
+pub fn File.has(f: File, at: mc.ChunkPos) -> bool { f.chunks.contains(at) }
+
+/// Every chunk `has` knows.
+pub fn File.list(f: File) -> Vec<mc.ChunkPos> { f.chunks.items() }
+
+priv fn File.nbt(f: File, kind: str, at: mc.ChunkPos) -> Option<mc.Nbt> needs { std.sys.Fs } fails { Error } {
+    try { read("${f.dir}/$kind", at)? } catch { std.sys.IoError { path, kind } => fail Error.Io(std.sys.IoError { path, kind }), e => fail e }
+}
+
+/// Reads one chunk now. `upgrade` is that of `load`.
+pub fn File.read(f: File, at: mc.ChunkPos, upgrade: fn(u32, Name) -> Name) -> Option<Stored> needs { std.sys.Fs } fails { Error } {
+    if f.changed.get_cloned(at) is .Some(s) { return .Some(s) }
+    if !f.has(at) { return .None }
+    let .Some(n) = f.nbt("region", at)? else { return .None }
+    let out = to_chunk(n, f.shape, upgrade)?
+    if f.living.contains(at) && f.nbt("entities", at)? is .Some(n) {
+        let _ = version_of(n)?
+        if n.get_view("Entities") is .Some(.List(es)) { out.entities = es.clone() }
+    }
+    .Some(out)
+}
+
+/// Notes that a chunk is needed. `load` brings it.
+pub fn File.want(mut f: File, at: mc.ChunkPos) { f.wanted.push(at) }
+
+/// Reads some of the chunks that are wanted, which take about half a millisecond each. If one is from another version of
+/// Minecraft, `upgrade` gets that version and every name in it, and returns what the thing is called now.
+pub fn File.load(mut f: File, upgrade: fn(u32, Name) -> Name, chunks: u32 = 16) -> Vec<Loaded> needs { std.sys.Fs } {
+    let out: Vec<Loaded> = []
+    let n = std.num.min(chunks.to_u64(), f.wanted.len())
+    for i in 0..n { out.push(Loaded { at: f.wanted[i], found: try f.read(f.wanted[i], upgrade) }) }
+    f.wanted = f.wanted[n..].to_vec()
+    out
+}
+
+/// Notes a chunk to save, as it is now. `work` or `save` writes it, and until then it's read from memory. What was in
+/// `chunk.data` when it was read should still be there, or vanilla's structures and the like are lost.
+pub fn File.put(mut f: File, at: mc.ChunkPos, s: Stored) fails { Error } {
+    if s.chunk.sections.len() != f.shape.sections.to_u64() { fail Error.Damaged { what: "the chunk isn't as high as the world" } }
+    let _ = f.chunks.insert(at)
+    f.changed.insert(at, s.clone())
+}
+
+/// Writes up to `chunks` of the chunks that were noted, all into one file, and says whether there is more to do. Each takes
+/// about a millisecond, and the disk is waited for. After an error nothing is lost: the next call tries again.
+pub fn File.work(mut f: File, chunks: u32 = 16) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let own: Vec<mc.ChunkPos> = []
+    f.changed.for_each { at, _ => if own.len() < chunks.to_u64() && (own.is_empty() || at.x >> 5 == own[0].x >> 5 && at.z >> 5 == own[0].z >> 5) { own.push(at) } }
+    let regions: Vec<(mc.ChunkPos, mc.Nbt)> = []
+    let entities: Vec<(mc.ChunkPos, mc.Nbt)> = []
+    for at in own {
+        let .Some(s) = f.changed.get_view(at) else { continue }
+        regions.push((at, from_chunk(s, at, f.shape)))
+        if !s.entities.is_empty() || f.living.contains(at) {
+            entities.push((at, .Compound([("DataVersion", .Int(mc.data.VERSION.to_i32())), ("Position", .Ints([at.x, at.z])), ("Entities", .List(s.entities.clone()))])))
+        }
+    }
+    try {
+        write("${f.dir}/region", regions, f.compression)?
+        write("${f.dir}/entities", entities, f.compression)?
+    } catch { e => fail Error.Io(e) }
+    for (at, _) in entities { let _ = f.living.insert(at) }
+    for at in own { let _ = f.changed.remove(at) }
+    !f.changed.is_empty()
+}
+
+/// Saves everything that was noted, now.
+pub fn File.save(mut f: File) needs { std.sys.Fs, std.sys.Clock } fails { Error } { while f.work(1024)? {} }

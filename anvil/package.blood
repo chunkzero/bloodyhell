@@ -1,0 +1,5 @@
+Package {
+    name: "anvil",
+    caps: [.Fs, .Clock],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "lz4", source: .Blood }],
+}

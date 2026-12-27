@@ -37,6 +37,7 @@ public final class Peer {
         int code = switch (args.length > 3 ? mode : mode + args.length) {
             case "decode1" -> decode();
             case "bot3", "bot" -> new Bot(host(args[1]), port(args[1]), args[2], options(args)).run();
+            case "anvil3", "anvil" -> Anvil.run(args);
             case "status2" -> new StatusLink(host(args[1]), port(args[1]), true).run();
             case "legacy2" -> Raw.legacy(host(args[1]), port(args[1]));
             case "sessions2" -> Accounts.serve(port(args[1]));
@@ -44,7 +45,8 @@ public final class Peer {
             case "fuzz" -> Raw.fuzz(host(args[1]), port(args[1]), Integer.parseInt(args[2]), Long.parseLong(args[3]));
             default -> {
                 System.err.println("usage: run.sh decode | bot <host:port> <name> [option=value ...] | status <host:port> | legacy <host:port>"
-                        + " | sessions <host:port> | load <host:port> <players> <seconds> | fuzz <host:port> <seconds> <seed>");
+                        + " | sessions <host:port> | load <host:port> <players> <seconds> | fuzz <host:port> <seconds> <seed>"
+                        + " | anvil <folder> entities|<lowest section> <sections> <sky>");
                 yield 2;
             }
         };

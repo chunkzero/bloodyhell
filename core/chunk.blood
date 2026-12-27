@@ -32,7 +32,7 @@ pub struct Section {
     /// 4, 8 or 16 bits for each block by y, then z, then x. Empty while every block is `fill`.
     places: Vec<u8> = []
     biome: mc.Biome = mc.biome.PLAINS
-    /// By y, then z, then x in steps of 4 blocks. Empty while all of it is `biome`.
+    /// By y, then z, then x: 64 in steps of 4 blocks, or one for each block. Empty while all of it is `biome`.
     biomes: Vec<u16> = []
 }
 
@@ -146,15 +146,41 @@ pub fn Section.packed(s: Section) -> [u8] { s.places }
 
 priv fn quart(x: i32, y: i32, z: i32) -> u64 { ((y & 12) << 2 | (z & 12) | (x & 12) >> 2).to_u64() }
 
-pub fn Section.biome_at(s: Section, x: i32, y: i32, z: i32) -> mc.Biome { if s.biomes.is_empty() { s.biome } else { mc.Biome { id: s.biomes[quart(x, y, z)] } } }
+pub fn Section.biome_at(s: Section, x: i32, y: i32, z: i32) -> mc.Biome {
+    match s.biomes.len() { 0 => s.biome, 64 => mc.Biome { id: s.biomes[quart(x, y, z)] }, _ => mc.Biome { id: s.biomes[slot_of(x, y, z)] } }
+}
 
-/// Biomes are the same in every 4 by 4 by 4 blocks.
+/// Sets the biome of the 4 by 4 by 4 blocks around this one.
 pub fn Section.set_biome(mut s: Section, x: i32, y: i32, z: i32, biome: mc.Biome) {
     if s.biomes.is_empty() {
         if s.biome == biome { return }
         s.biomes = Vec.filled(64, s.biome.id)
     }
-    s.biomes[quart(x, y, z)] = biome.id
+    if s.biomes.len() == 64 { s.biomes[quart(x, y, z)] = biome.id } else {
+        for i in 0..64i32 { s.biomes[slot_of(x & 12 | i & 3, y & 12 | i >> 4, z & 12 | i >> 2 & 3)] = biome.id }
+    }
+}
+
+/// The biome of each block by y, then z, then x.
+pub fn Section.biome_ids(s: Section) -> Vec<u16> {
+    match s.biomes.len() { 0 => Vec.filled(4096, s.biome.id), 64 => Vec.from_fn(4096) { i => s.biomes[i >> 10 << 4 | (i >> 6 & 3) << 2 | (i >> 2 & 3)] }, _ => s.biomes.clone() }
+}
+
+/// Sets the biome of each block: 4096 of them. Takes 8 KiB unless `set_biome` could have done it.
+pub fn Section.set_biomes(mut s: Section, ids: [u16]) {
+    let quarts: Vec<u16> = Vec.from_fn(64) { i => ids[(i >> 4) << 10 | (i >> 2 & 3) << 6 | (i & 3) << 2] }
+    s.biome = mc.Biome { id: ids[0] }
+    s.biomes = []
+    for i in 0..4096u64 {
+        if ids[i] != quarts[i >> 10 << 4 | (i >> 6 & 3) << 2 | (i >> 2 & 3)] {
+            s.biomes = std.slice.to_vec(ids)
+            return
+        }
+    }
+    for q in quarts { if q != ids[0] {
+        s.biomes = quarts
+        return
+    } }
 }
 
 /// The one biome a section has, if it is one.
@@ -282,4 +308,13 @@ test "layers, columns and biomes" {
     assert c.height(5, 5, { b => !b.is_air() }) == 23
     c.sections[1].set_biome(5, 0, 0, mc.biome.DESERT)
     assert c.sections[1].biome_at(7, 3, 3) == mc.biome.DESERT && c.sections[1].biome_at(3, 3, 3) == mc.biome.PLAINS
+    // One for each block takes more room, and only when it has to.
+    let ids = c.sections[1].biome_ids()
+    c.sections[0].set_biomes(ids)
+    assert c.sections[0].biomes.len() == 64 && c.sections[0].biome_ids() == ids
+    ids[slot_of(9, 1, 0)] = mc.biome.TAIGA.id
+    c.sections[0].set_biomes(ids)
+    assert c.sections[0].biome_at(9, 1, 0) == mc.biome.TAIGA && c.sections[0].biome_ids() == ids
+    c.sections[0].set_biome(8, 0, 0, mc.biome.DESERT)
+    assert c.sections[0].biome_at(9, 1, 0) == mc.biome.DESERT && c.sections[0].biome_at(12, 1, 0) == mc.biome.PLAINS
 }

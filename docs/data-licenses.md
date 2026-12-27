@@ -24,3 +24,5 @@
 | `bedrock_level_event.go`, `bedrock_sound_event.go` | [Sandertv/gophertunnel](https://github.com/Sandertv/gophertunnel) `level_event.go`, `level_sound_event.go` | MIT | Bedrock's numbers and names for those |
 
 The projects license their own work. The game data in their files was read out of Minecraft and stays Mojang's.
+
+`test/anvil.sh` also downloads [Polar](https://github.com/hollow-cube/polar) (MIT) with [Minestom](https://github.com/Minestom/Minestom) (Apache-2.0) and what they need, pinned in [test/anvil/polar/run.sh](../test/anvil/polar/run.sh), and has vanilla's server make a world. It only runs them. Nothing of either is in this repository.

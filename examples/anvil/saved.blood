@@ -1,0 +1,100 @@
+/// A world of vanilla's, played by both editions and saved back. Its folder is the argument.
+namespace saved
+
+pub struct Game {
+    world: bloodyhell.WorldId
+    file: anvil.File
+    spawn: mc.Pos
+    /// What lives in the loaded chunks, as it was saved: this game doesn't bring it to life, but shouldn't lose it.
+    living: Map<mc.ChunkPos, Vec<mc.Nbt>> = Map.new()
+    /// When to look for changes, or try again after the disk refused.
+    next: u64 = 0
+    trouble: Vec<str> = []
+    over: bool = false
+}
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => {
+            s.set_mode(player, .Creative)
+            s.spawn(player, g.world, g.spawn)
+            s.set_slot(player, 0, bloodyhell.Stack { item: mc.item.OAK_STAIRS, count: 64 })
+        }
+        .NeedChunk { world, at } => if g.file.has(at) { g.file.want(at) } else { s.set_chunk(world, at, bloodyhell.Chunk.blank()) },
+        .Unload { at, .. } => if s.chunk(g.world, at) is .Some(c) && c.edited() { g.keep(s, at) },
+        .Command { line, .. } => if line == "stop" {
+            g.over = true
+            return .Deny
+        },
+        _ => (),
+    }
+    .Allow
+}
+
+/// Hands a chunk to the file.
+fn Game.keep(mut g: Game, s: bloodyhell.Server, at: mc.ChunkPos) {
+    let .Some(c) = s.chunk(g.world, at) else { return }
+    if (try g.file.put(at, anvil.Stored { chunk: c.to_owned(), entities: g.living.get_cloned(at) ?? [] })) is .Err(e) { g.trouble.push("$e") }
+}
+
+/// Brings what players wait for and saves a little, once a turn.
+fn Game.files(mut g: Game, mut s: bloodyhell.Server) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    for l in g.file.load(anvil.keep) {
+        match l.found {
+            .Ok(.Some(c)) => {
+                s.set_chunk(g.world, l.at, c.chunk.clone())
+                if !c.entities.is_empty() { g.living.insert(l.at, c.entities.clone()) }
+            }
+            // Vanilla has only begun to make it.
+            .Ok(.None) | .Err(.Unfinished) => s.set_chunk(g.world, l.at, bloodyhell.Chunk.blank()),
+            // It stays missing, or the next change would replace what may still be rescued.
+            .Err(e) => g.trouble.push("${l.at.x} ${l.at.z}: $e"),
+        }
+    }
+    if s.ticks >= g.next {
+        if s.ticks % 100 == 0 { for at in s.take_edited(g.world) { g.keep(s, at) } }
+        let _ = g.file.work() catch { e => {
+            g.trouble.push("$e")
+            g.next = s.ticks + 100
+            false
+        } }
+    }
+    for t in std.mem.take(mut g.trouble) { std.sys.Stdio.eprintln("saved: $t") }
+}
+
+pub fn main() fails { std.sys.IoError, anvil.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let folder = if args.is_empty() { "world" } else { args[0].clone() }
+        let level = anvil.read_level(folder)?
+        let server = bloodyhell.Server.new()
+        let world = server.add_world(bloodyhell.World { light: true, joins: true, keep_edited: false, time: level.time })
+        if level.raining { server.set_weather(world, 1.0) }
+        let file = anvil.open(anvil.folder(folder, "overworld")?, server, world)?
+        let game = Game { world, file, spawn: level.spawn }
+        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25676) })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25677), identity: [1; 48] })?
+        while !game.over {
+            java.receive(mut server, mut game)
+            bedrock.receive(mut server, mut game)
+            server.tick(mut game)
+            game.files(mut server)
+            java.flush(server, mut game)
+            bedrock.flush(server, mut game)
+            server.clear()
+            bedrock.rest(server.rest())
+        }
+        for at in server.take_edited(world) { game.keep(server, at) }
+        game.file.save()?
+        java.close()
+        bedrock.close()
+    }
+}
