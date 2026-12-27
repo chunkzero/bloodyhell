@@ -311,6 +311,10 @@ final class Bot extends Link {
                 var to = PositionMoveRotation.calculateAbsolute(entity.at, p.change(), p.relatives());
                 entities.move(p.id(), to.position(), to.yRot(), to.xRot(), p.onGround());
             }
+            case ClientboundSetEntityMotionPacket p -> {
+                if (entities.get(p.id()) == null && p.id() != entityId) return false;
+                Peer.emit("entity_velocity", "id", p.id(), "x", p.movement().x, "y", p.movement().y, "z", p.movement().z);
+            }
             case ClientboundSetEntityDataPacket p -> {
                 var entity = entities.get(p.id());
                 if (entity == null && p.id() != entityId) return false;

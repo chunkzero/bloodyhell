@@ -102,6 +102,7 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
             let pos = if s.players.contains(entity) { eyes(to.at) } else { to.at }
             add(mut o, bedrock.wire.packet.MoveActorAbsolute { runtime_id: entity.raw.to_u64(), flags: if on_ground { 1 } else { 0 }, pos, pitch: to.pitch, yaw: to.yaw, head_yaw: to.yaw })
         }
+        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { add(mut o, bedrock.wire.packet.SetActorMotion { runtime_id: entity.raw.to_u64(), velocity: e.velocity }) },
         .Look { entity } => add(mut o, bedrock.wire.packet.SetActorData { runtime_id: entity.raw.to_u64(), metadata: looks(s, entity) }),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64() }),
@@ -144,7 +145,7 @@ priv fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.Ent
         if bedrock.data.ACTOR[e.kind.id].is_empty() { return }
         return add(mut o, bedrock.wire.packet.AddActor {
             unique_id: id.raw.to_i64(), runtime_id, kind: bedrock.data.ACTOR[e.kind.id].clone(), pos: at.at, pitch: at.pitch, yaw: at.yaw, head_yaw: at.yaw,
-            body_yaw: at.yaw, metadata,
+            body_yaw: at.yaw, metadata, velocity: e.velocity,
         })
     }
     add(mut o, bedrock.wire.packet.AddPlayer {

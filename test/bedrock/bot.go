@@ -318,6 +318,12 @@ func (b *bot) handle(pk packet.Packet) error {
 			b.move(pk.EntityRuntimeID, mgl32.Vec3{or(pk.PositionX, e.x), or(pk.PositionY, e.y+eye), or(pk.PositionZ, e.z)},
 				or(pk.RotationY, e.yaw), or(pk.RotationX, e.pitch), or(pk.RotationYHead, e.hed), "teleported")
 		}
+	case *packet.SetActorMotion:
+		if b.entities[pk.EntityRuntimeID] == nil && pk.EntityRuntimeID != b.self {
+			warn("motion of unknown entity %d", pk.EntityRuntimeID)
+			return nil
+		}
+		emit("entity_velocity", fields{"id": pk.EntityRuntimeID, "x": pk.Velocity[0], "y": pk.Velocity[1], "z": pk.Velocity[2]})
 	case *packet.CorrectPlayerMovePrediction:
 		b.move(b.self, pk.Position, pk.Rotation[1], pk.Rotation[0], pk.Rotation[1], "corrected")
 

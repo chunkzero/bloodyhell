@@ -84,7 +84,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
 | Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle | 2 | same |
 | Pathfinding | Ground, precise ground, flying and water; pluggable node generators and followers | 2 | same |
-| Projectiles | Shooting with spread, flight, collision events | 2 | same |
+| ✅ Projectiles | Shooting with spread, flight, collision events | 2 | same |
 | Item entities, experience orbs | Merging, pickup, delays | 2 | same |
 | Display entities | Block, item and text displays with interpolation | 2 | none: needs a stand-in |
 | Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | partly none |
@@ -92,7 +92,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Attributes | All vanilla ones, with modifiers from code and items | 2 | few of them |
 | Potion effects | Add, remove, time out, particles | 2 | same |
 | Damage types | Custom types; entity, projectile and positional damage | 2 | same |
-| Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same |
+| ✅ Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same, custom boxes aren't shown |
 
 ## 6. Players
 

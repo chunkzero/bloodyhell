@@ -103,6 +103,7 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
         .Move { entity, from, to, on_ground } => put_move(mut o, entity.raw.to_i32(), from, to, on_ground),
+        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { put(mut o, java.wire.server.SetEntityMotion { id: entity.raw.to_i32(), velocity: vec3(e.velocity) }) },
         .Look { entity } => put_look(mut o, s, entity),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => put(mut o, java.wire.server.SwingAnimation { entity: entity.raw.to_i32() }),
@@ -142,6 +143,7 @@ priv fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.
     let .Some(e) = s.entities.get_view(id) else { return }
     put(mut o, java.wire.server.AddEntity {
         id: id.raw.to_i32(), uuid: e.uuid, kind: e.kind.id.to_i32(), x: at.at.x, y: at.at.y, z: at.at.z, yaw: at.yaw, pitch: at.pitch, head_yaw: at.yaw,
+        velocity: vec3(e.velocity),
     })
     put_look(mut o, s, id)
     put_worn(mut o, s, id)
