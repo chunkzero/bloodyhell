@@ -48,10 +48,15 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
     .Allow
 }
 
-fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
-    let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25570) })?
+/// Only this machine can join, unless `HOST` names an address of it that others reach.
+fn at(port: u16) -> std.sys.SocketAddr needs { std.sys.Env } {
+    (try std.sys.SocketAddr.parse_ip((try std.os.env("HOST")).ok() ?? "", port)).ok() ?? std.sys.SocketAddr.localhost(port)
+}
+
+fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: at(25570) })?
     // A server for others makes a random key once and keeps it.
-    let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25571), identity: [1; 48] })?
+    let bedrock = bedrock.open(bedrock.Options { at: at(25571), identity: [1; 48] })?
     let server = bloodyhell.Server.new()
     let spawn = server.add_world(bloodyhell.World {})
     App { server, game: Game { spawn }, java, bedrock }
