@@ -1,0 +1,264 @@
+/// `session.txt` is a session of the Go client in test/bedrock-net against a host with a fixed seed, so
+/// replaying it takes a host through every stage with real input.
+namespace bedrock.net
+
+priv fn hex(s: str) -> Vec<u8> { std.enc.hex_decode_vec(std.text.replace(s, " ", "")) catch { std.Malformed { .. } => [] } }
+
+struct Tape { offer: Vec<u8>, from: Vec<std.sys.SocketAddr>, packets: Vec<Vec<u8>> }
+
+priv fn Tape.read() -> Tape needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+    let t = Tape { offer: [], from: [], packets: [] }
+    for line in std.text.lines(std.sys.Fs.read_text("bedrock/net/session.txt")?) {
+        let pair = std.text.split_once(line, " ")?
+        if pair.before == "offer" { t.offer = hex(pair.after) } else {
+            t.from.push(std.sys.SocketAddr.parse(pair.before)?)
+            t.packets.push(hex(pair.after))
+        }
+    }
+    t
+}
+
+/// A host that has seen the offer and the first `count` datagrams.
+priv fn Tape.play(t: Tape, count: u64) -> Host fails { tls.CertWriteError } {
+    let h = Host.new(Options { identity: [7; 48], port: 19132 }, [1; 32], 1000, 1800000000000)?
+    let _ = h.request(t.offer, 1000)
+    for i in 0..count { h.receive(t.from[i], t.packets[i], 1000 + i) }
+    h
+}
+
+test "a recorded session of go-nethernet plays back" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    let h = t.play(t.packets.len())?
+    assert h.len() == 0
+    assert h.events.len() == 4
+    assert h.events[0] is .Opened(_, client) && client.key.len() == 97 && client.address == t.from[4]
+    assert h.events[1] is .Message(_, a) && a.len() == 10
+    assert h.events[2] is .Message(_, b) && b.len() == 3000
+    assert h.events[3] is .Closed(_, .Peer)
+}
+
+test "a host can be stored across a code reload" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    let raw = std.hot.box_new(t.play(8)?)
+    let h = std.hot.box_into_inner<Host>(raw)
+    for i in 8..t.packets.len() { h.receive(t.from[i], t.packets[i], 2000) }
+    assert h.events.len() == 4
+}
+
+/// Broken versions of `b`: cut short, a byte flipped, a byte at its maximum.
+priv fn broken(b: [u8]) -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = []
+    let step = 1 + b.len() / 200
+    for at in 0..b.len() {
+        if at > 80 && at % step != 0 { continue }
+        all.push(std.slice.to_vec(b[0..at]))
+        let flipped = std.slice.to_vec(b)
+        flipped[at] = flipped[at] ^ (1 << (at % 8)).to_u8()
+        all.push(flipped)
+        let high = std.slice.to_vec(b)
+        high[at] = 255
+        all.push(high)
+    }
+    all
+}
+
+test "broken datagrams at every stage do no harm" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    for i in 0..t.packets.len() {
+        let h = t.play(i)?
+        for b in broken(t.packets[i]) {
+            h.receive(t.from[i], b, 1100)
+            h.tick(1100)
+            if h.len() == 0 { h = t.play(i)? }
+        }
+    }
+}
+
+test "a client can't stay in the handshake for ever" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    let h = t.play(4)?
+    let hello = t.packets[4].clone()
+    for n in 0..40u8 {
+        // The handshake message's own number, which has to follow the last one.
+        hello[18] = n
+        h.receive(t.from[4], hello, 1100)
+    }
+    assert h.len() == 0 && h.events.is_empty()
+}
+
+test "sessions end when nobody is there, and make room for others" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    let h = t.play(t.packets.len() - 2)?
+    h.options.max_sessions = 2
+    let first = h.sessions.values_view()[0].id
+    for n in 0..5u64 { assert h.request(t.offer, 1100) is .Some(_) && h.len() == 2 }
+    assert h.send(first, "still here")
+    h.events.clear()
+    h.tick(16000)
+    assert h.len() == 2 && h.events.is_empty()
+    h.tick(16200)
+    assert h.len() == 0 && h.events.len() == 1 && h.events[0] is .Closed(_, .Timeout)
+    assert !h.send(first, "late")
+
+    h = t.play(t.packets.len() - 2)?
+    h.options.max_queue = 100000
+    let big = std.Vec.zeroed_u8(60000)
+    assert h.send(first, big) && !h.send(first, big)
+    assert h.len() == 0 && h.events[h.events.len() - 1] is .Closed(_, .Overflow)
+}
+
+test "broken offers are answered" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    let h = t.play(0)?
+    for b in broken(t.offer) { let _ = h.request(b, 1000) }
+    assert h.request(t.offer, 1000) is .Some(answer) && std.bytes.starts_with(answer, b"HTTP/1.1 200")
+    assert h.request("GET /v1/join?x=1 HTTP/1.1\r\n\r\n", 1000) is .Some(status) && std.bytes.ends_with(status, b"\"gameType\":0}")
+    assert h.request("\x16\x03\x01", 1000) is .Some(nothing) && nothing.is_empty()
+    assert h.request("POST /v1/join/1 HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n", 1000) is .Some(huge) && std.bytes.starts_with(huge, b"HTTP/1.1 413")
+}
+
+/// Hands a session an SCTP packet as if it had come through DTLS. False if that ended the session.
+priv fn Host.inject(mut h: Host, packet: [u8], now: u64) -> bool {
+    let all = h.sessions.values_mut()
+    let ok = (try all[0].on_packet(packet, now, 1 << 20, mut h.events)).is_ok()
+    let out: Vec<Vec<u8>> = []
+    all[0].flush(now, mut out)
+    ok
+}
+
+priv fn seal_packet(mut p: Vec<u8>) {
+    if p.len() < 12 { return }
+    let sum = sctp_checksum(p)
+    for i in 0..4u64 { p[8 + i] = ((sum >> (8 * i.to_u32())) & 0xff).to_u8() }
+}
+
+test "broken packets inside the encryption do no harm" {
+    let t = provide { std.sys.SystemFs } { Tape.read()? }
+    let reached: u64 = 0
+    for i in 0..t.packets.len() {
+        let record = t.packets[i]
+        if record[0] != APPLICATION { continue }
+        let h = t.play(i)?
+        let all = h.sessions.values_mut()
+        let plain = std.bytes.Bytes.new()
+        assert all[0].dtls.unseal(APPLICATION, std.bytes.load_u64_be(record, 3), record[13..], mut plain)
+        let used: u64 = 0
+        let all_broken = broken(plain)
+        for b in mut all_broken {
+            seal_packet(mut b)
+            used += 1
+            if !h.inject(b, 1100) || used % 16 == 0 { h = t.play(i)? }
+        }
+        reached += used
+    }
+    assert reached > 2000
+}
+
+/// A packet of one chunk for the association with tag 9. A DATA chunk is a whole message.
+priv fn packet(kind: u8, tsn: u32, body: str) -> Vec<u8> {
+    let o = std.bytes.Bytes.new()
+    o.push_bytes(hex(if kind == 1 { "1388 1388 00000000 00000000" } else { "1388 1388 00000009 00000000" }))
+    o.push_byte(kind)
+    o.push_byte(3)
+    let rest = hex(body)
+    o.push_u16_be((4 + rest.len() + (if kind == 0 { 4 } else { 0 })).to_u16())
+    if kind == 0 { o.push_u32_be(tsn) }
+    o.push_bytes(rest)
+    pad(mut o)
+    let v = o.into_vec()
+    seal_packet(mut v)
+    v
+}
+
+/// An association with tag 9 whose client announced a 64 KB window and the first sequence number 0xfffffffe,
+/// which wraps soon.
+priv fn associated() -> Sctp {
+    let s = Sctp.new(9, 0xfffffff0)
+    let got: Vec<Message> = []
+    let _ = try s.receive(packet(1, 0, "00000007 00010000 ffff ffff fffffffe"), 0, mut got)
+    let _ = try s.receive(packet(10, 0, "00000009 00000007"), 0, mut got)
+    s
+}
+
+test "segments are delivered once and in order, and gaps are reported" {
+    let s = associated()
+    let got: Vec<Message> = []
+    assert s.link == .Open
+    for step in [(0u32, "cc"), (0xfffffffeu32, "aa"), (0u32, "cc"), (0xfffffffeu32, "aa")] {
+        let _ = s.receive(packet(0, step.0, "0000 0000 00000035 ${step.1}"), 0, mut got)?
+    }
+    assert got.len() == 1 && got[0].data == [0xaa]
+    // Received up to 0xfffffffe, and one block two past that.
+    let sack = s.sack()
+    assert sack[4..8] == hex("fffffffe")
+    assert sack[12..] == hex("0001 0000 0002 0002")
+    let _ = s.receive(packet(0, 0xffffffff, "0000 0000 00000035 bb"), 0, mut got)?
+    assert got.len() == 3 && got[1].data == [0xbb] && got[2].data == [0xcc]
+}
+
+test "random chunks do no harm" {
+    let x: u64 = 88172645463325252
+    let kinds: [u8; 14] = [0, 0, 0, 1, 3, 3, 3, 4, 5, 10, 130, 192, 192, 200]
+    let s = associated()
+    let d = Dtls.new([0; 32], [0; 32], [0; 32])
+    let now: u64 = 0
+    let ended: u64 = 0
+    let messages: u64 = 0
+    for round in 0..100000u64 {
+        let p = std.bytes.Bytes.new()
+        p.push_bytes(hex("1388 1388 00000009 00000000"))
+        for _ in 0..1 + round % 3 {
+            x = x ^ (x << 13)
+            x = x ^ (x >> 7)
+            x = x ^ (x << 17)
+            let kind = kinds[x % 14]
+            // Sequence numbers near the ones in use get furthest.
+            let base = if kind == 3 { s.next } else { s.received }
+            let len = (x >> 16) % 30
+            p.push_byte(kind)
+            p.push_byte(((x >> 24) & 0xff).to_u8())
+            p.push_u16_be((8 + len).to_u16())
+            p.push_u32_be(base.wrapping_add(((x >> 8) % 40).to_u32()).wrapping_sub(20))
+            for n in 0..len { p.push_byte(if (x >> (n % 60)) & 3 == 0 { ((x >> (n % 50)) & 0xff).to_u8() } else { 0 }) }
+            pad(mut p)
+        }
+        let whole = p.into_vec()
+        seal_packet(mut whole)
+        now += x % 40
+        let got: Vec<Message> = []
+        let read = try s.receive(whole, now, mut got)
+        messages += got.len()
+        if s.queued < 100000 { s.send(1, BINARY, std.Vec.filled(x % 5000, 1)) }
+        let out: Vec<Vec<u8>> = []
+        s.flush(mut d, now, mut out)
+        let ticked = try s.tick(now)
+        if read.is_err() || ticked.is_err() {
+            ended += 1
+            s = associated()
+        }
+    }
+    assert ended > 0 && messages > 0
+}
+
+test "STUN matches the vectors of RFC 5769" {
+    let password = "VOkJxbRl1RmTxUk/WvJxBt"
+    let request = hex("000100582112a442b7e7a701bc34d686fa87dfae802200105354554e207465737420636c69656e74002400046e0001ff80290008932ff9b151263b36000600096576746a3a68367659202020000800149aeaa70cbfd8cb56781ef2b5b2d3f249c1b571a280280004e57a3bcf")
+    let .Some(b) = Binding.parse(request) else { assert false }
+    assert b.user == b"evtj:h6vY" && b.proven(request, password) && !b.proven(request, "VOkJxbRl1RmTxUk/WvJxBT")
+
+    let response = hex("0101003c2112a442b7e7a701bc34d686fa87dfae8022000b7465737420766563746f7220002000080001a147e112a643000800142b91f599fd9e90c38c7489f92af9ba53f06be7d780280004c07d4c96")
+    let o = std.bytes.Bytes.from_vec(std.slice.to_vec(response[0..48]))
+    stun_seal(mut o, password)
+    assert o == response
+    let txid = response[8..20]
+    assert stun_success(txid, std.sys.SocketAddr.parse("192.0.2.1:32853")?, password)[20..32] == response[36..48]
+    assert stun_success(txid, std.sys.SocketAddr.parse("[2001:db8:1234:5678:11:2233:4455:6677]:32853")?, password)[20..44] == hex("002000140002a1470113a9faa5d3f179bc25f4b5bed2b9d9")
+}
+
+test "the PRF and the checksum match known answers" {
+    // The TLS 1.2 SHA-256 vector published on the IETF TLS list, and the check value of CRC-32C.
+    let o = std.bytes.Bytes.new()
+    prf(hex("9bbe436ba940f017b17652849a71db35"), "test label", hex("a0ba9f936cda311827a6f796ffd5198c"), 100, mut o)
+    assert o == hex("e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a6b301791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab4fbc91666e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff70187347b66")
+    assert std.hash.crc32c("123456789") == 0xe3069283
+}

@@ -1,4 +1,4 @@
 Workspace {
-    members: ["mc", "data", "core", "java", "java/wire", "bedrock", "bedrock/wire"]
+    members: ["mc", "data", "core", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net"]
     toolchain: "0.0.25"
 }

@@ -1,0 +1,190 @@
+/// Session descriptions (RFC 8829) as NetherNet uses them, and the signed identities they carry. Each side
+/// signs its certificate fingerprint with its P-384 key, which ties that key to the DTLS connection.
+namespace bedrock.net
+
+/// What comes before the 97-byte point in a P-384 public key.
+const P384_KEY_HEAD: [u8; 23] = b"\x30\x76\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x22\x03\x62\x00"
+
+/// Who a client says it is. Its key signed this connection, but nobody checked who issued the token.
+pub struct Client {
+    pub address: std.sys.SocketAddr
+    /// The JWT from Minecraft's authorization service, or one the client signed itself. Empty if there was none.
+    pub token: str
+    /// The key in the token, as an uncompressed P-384 point. Empty if there was no token.
+    pub key: Vec<u8>
+}
+
+struct Offer { fingerprint: [u8; 32], max_message: u64, token: str, key: Vec<u8> }
+
+/// Reads an offer. `None` means it is malformed or its identity isn't signed as it should be.
+fn Offer.parse(text: str) -> Option<Offer> {
+    let digest = ""
+    let identity = ""
+    let max_message: u64 = 65536
+    let setup = false
+    for line in std.text.lines(text) {
+        let pair = std.text.split_once(line, ":") catch { std.NotFound { .. } => continue }
+        match pair.before {
+            "a=fingerprint" => {
+                let value = std.text.split_once(std.text.trim(pair.after), " ") catch { std.NotFound { .. } => return .None }
+                if value.before == "sha-256" { digest = value.after }
+            }
+            "a=identity" => identity = std.text.trim(pair.after)
+            "a=max-message-size" => {
+                max_message = std.num.parse_u64(std.text.trim(pair.after)) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+                if max_message == 0 { max_message = MAX_MESSAGE }
+            }
+            // The server only waits for handshakes, so a client that does the same can't connect.
+            "a=setup" => setup = std.text.trim(pair.after) != "passive"
+            _ => {}
+        }
+    }
+    let raw = std.enc.hex_decode_vec(std.text.replace(digest, ":", "")) catch { std.Malformed { .. } => return .None }
+    if raw.len() != 32 || digest.len() != 95 || !setup || max_message < 2 { return .None }
+    let fingerprint: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut fingerprint, raw)
+    let offer = Offer { fingerprint, max_message: std.num.min(max_message, MAX_MESSAGE), token: "", key: [] }
+    if identity != "" {
+        let claim = read_identity(identity, digest)?
+        offer.token = claim.0
+        offer.key = claim.1
+    }
+    .Some(offer)
+}
+
+/// The token and key of a signed identity, once the signature over the fingerprint holds.
+priv fn read_identity(encoded: str, digest: str) -> Option<(str, Vec<u8>)> {
+    let read = try {
+        let whole = std.enc.base64_decode_vec(encoded, .Standard)?
+        let assertion = std.json.Cursor.new(whole).field("assertion")?.as_str()?
+        let inner = std.json.Cursor.new(assertion)
+        (inner.field("token")?.as_str()?, inner.field("fingerprints")?.as_str()?)
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => return .None }
+    let token = std.text.split(read.0, ".")
+    let proof = std.text.split(read.1, ".")
+    if token.len() != 3 || proof.len() != 3 || proof[1] != "" { return .None }
+    let key = try {
+        let head = std.enc.base64_decode_vec(proof[0], .UrlNoPad)?
+        if std.json.Cursor.new(head).field("alg")?.as_str()? != "ES384" { return .None }
+        let claims = std.enc.base64_decode_vec(token[1], .UrlNoPad)?
+        let cpk = std.json.Cursor.new(claims).field("cpk")?
+        if cpk.kind()? == .Str {
+            let der = std.enc.base64_decode_vec(cpk.as_str()?, .Standard)?
+            if der.len() != 120 || !std.bytes.starts_with(der, P384_KEY_HEAD) { return .None }
+            std.slice.to_vec(der[23..])
+        } else {
+            let point: Vec<u8> = [4]
+            point.push_bytes(std.enc.base64_decode_vec(cpk.field("x")?.as_str()?, .UrlNoPad)?)
+            point.push_bytes(std.enc.base64_decode_vec(cpk.field("y")?.as_str()?, .UrlNoPad)?)
+            point
+        }
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => return .None }
+    let signature = std.enc.base64_decode_vec(proof[2], .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    if signature.len() != 96 { return .None }
+    let hash = std.crypto.sha384(signed_part(proof[0], signed_fingerprint(digest)))
+    if (try tls.ecdsa_verify(.P384, key, hash, der_signature(signature))).is_err() { return .None }
+    .Some((read.0, key))
+}
+
+priv fn signed_fingerprint(digest: str) -> str {
+    "{\"fingerprint\":[{\"algorithm\":\"sha-256\",\"digest\":\"${digest}\"}]}"
+}
+
+priv fn signed_part(head: str, payload: str) -> str { "${head}.${std.enc.base64_str(payload, .UrlNoPad)}" }
+
+/// The two halves of a JWS signature as DER, which is what the verifier reads.
+priv fn der_signature(raw: [u8]) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    for half in [raw[0..48], raw[48..96]] {
+        let zeros: u64 = 0
+        while zeros < 47 && half[zeros] == 0 { zeros += 1 }
+        let sign: u64 = if half[zeros] >= 0x80 { 1 } else { 0 }
+        body.push_byte(2)
+        body.push_byte((48 - zeros + sign).to_u8())
+        if sign == 1 { body.push_byte(0) }
+        body.push_bytes(half[zeros..])
+    }
+    let o: Vec<u8> = [0x30, body.len().to_u8()]
+    o.push_bytes(body)
+    o
+}
+
+/// Signs with ES384 and returns the whole compact form.
+priv fn sign_jws(key: [u8; 48], head: str, payload: str) -> str {
+    let text = signed_part(std.enc.base64_str(head, .UrlNoPad), payload)
+    let der = tls.ecdsa_p384_sign(key, std.crypto.sha384(text))
+    let raw: [u8; 96] = [0; 96]
+    // Each half is a DER integer: it may be shorter than 48 bytes, or carry a zero in front.
+    let at: u64 = 2
+    for half in 0..2u64 {
+        let len = der[at + 1].to_u64()
+        for i in 0..std.num.min(len, 48) { raw[48 * half + 47 - i] = der[at + 1 + len - i] }
+        at += 2 + len
+    }
+    "${text}.${std.enc.base64_str(raw, .UrlNoPad)}"
+}
+
+/// The server's `a=identity` value, whose token is good for a minute.
+fn sign_identity(key: [u8; 48], digest: str, seconds: u64) -> str {
+    let point: [u8; 97] = [0; 97]
+    tls.p384_public_into(key, mut point)
+    let der = std.bytes.Bytes.new()
+    der.push_bytes(P384_KEY_HEAD)
+    der.push_bytes(point)
+    let x = std.enc.base64_str(point[1..49], .UrlNoPad)
+    let y = std.enc.base64_str(point[49..97], .UrlNoPad)
+    let token = sign_jws(
+        key,
+        "{\"alg\":\"ES384\",\"x5u\":\"${std.enc.base64_str(der, .Standard)}\"}",
+        "{\"iat\":${seconds},\"exp\":${seconds + 60},\"cpk\":{\"kty\":\"EC\",\"crv\":\"P-384\",\"x\":\"${x}\",\"y\":\"${y}\"}}",
+    )
+    let proof = std.text.split(sign_jws(key, "{\"alg\":\"ES384\"}", signed_fingerprint(digest)), ".")
+    let assertion = "{\"fingerprints\":\"${proof[0]}..${proof[2]}\",\"token\":\"${token}\"}"
+    let whole = "{\"assertion\":${std.json.encode(assertion)},\"idp\":{\"domain\":\"self\",\"protocol\":\"default\"}}"
+    std.enc.base64_str(whole, .Standard)
+}
+
+struct Answer { ufrag: str, password: str, digest: str, identity: str, port: u16, addresses: Vec<std.sys.IpAddr>, origin: u64 }
+
+fn Answer.text(a: Answer) -> str {
+    let first = if a.addresses.is_empty() { "0.0.0.0" } else { a.addresses[0].text() }
+    let family = if first.contains(":") { "IP6" } else { "IP4" }
+    let lines: Vec<str> = [
+        "v=0"
+        "o=- ${a.origin} 2 IN IP4 127.0.0.1"
+        "s=-"
+        "t=0 0"
+        "a=group:BUNDLE 0"
+        "a=extmap-allow-mixed"
+        "a=msid-semantic: WMS"
+        "a=ice-lite"
+        "a=identity:${a.identity}"
+        "m=application ${a.port} UDP/DTLS/SCTP webrtc-datachannel"
+        "c=IN ${family} ${first}"
+    ]
+    for i in 0..a.addresses.len() {
+        let ip = a.addresses[i]
+        let priority = (126 << 24) + ((65535 - i) << 8) + 255
+        lines.push("a=candidate:${i + 1} 1 udp ${priority} ${ip.text()} ${a.port} typ host generation 0 ufrag ${a.ufrag} network-id ${i + 1} network-cost 0")
+    }
+    lines.push("a=ice-ufrag:${a.ufrag}")
+    lines.push("a=ice-pwd:${a.password}")
+    lines.push("a=ice-options:trickle")
+    lines.push("a=fingerprint:sha-256 ${a.digest}")
+    lines.push("a=setup:passive")
+    lines.push("a=mid:0")
+    lines.push("a=sctp-port:5000")
+    lines.push("a=max-message-size:${MAX_MESSAGE}")
+    lines.push("")
+    std.text.join(lines, "\r\n")
+}
+
+/// A certificate's SHA-256 the way descriptions write it.
+fn digest_text(der: [u8]) -> str {
+    let o = ""
+    for b in std.crypto.sha256(der) {
+        if o != "" { o.push(":") }
+        std.text.push_hex_u64_upper(mut o, b.to_u64(), 2)
+    }
+    o
+}

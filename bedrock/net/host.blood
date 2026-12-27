@@ -1,0 +1,498 @@
+/// The server side of NetherNet, the transport Bedrock clients use to join by address: an offer and an
+/// answer over HTTP, then WebRTC data channels over UDP. Everything here is plain state. The caller brings
+/// bytes and the time, and takes datagrams and events; `Server` does that with sockets.
+namespace bedrock.net
+
+/// Largest datagram sent, so that no usual path fragments it.
+const MAX_DATAGRAM: u64 = 1200
+const MAX_HEAD: u64 = 8192
+const MAX_REQUEST: u64 = 65536
+/// How long a client has to connect after its offer, and how long it may be silent after that.
+const PATIENCE: u64 = 15000
+const MAX_PATHS: u64 = 8
+const MAX_SEGMENTS: u64 = 256
+
+const DCEP: u32 = 50
+const TEXT: u32 = 51
+const BINARY: u32 = 53
+
+/// Why a session ended.
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// The client closed it.
+    Peer
+    /// `Host.close` did.
+    Local
+    Timeout
+    Protocol
+    Handshake
+    /// More was waiting to be sent than `Options.max_queue`.
+    Overflow
+}
+
+@derive(Copy, Eq, Show, Hash)
+pub struct SessionId { raw: u64 }
+
+pub enum Event {
+    /// The client can be sent to. Nothing about its token's issuer is checked.
+    Opened(SessionId, Client)
+    Message(SessionId, Vec<u8>)
+    /// Follows every `Opened` once, and is the last event of a session.
+    Closed(SessionId, Why)
+}
+
+pub struct Datagram { pub to: std.sys.SocketAddr, pub data: Vec<u8> }
+
+/// What the server list shows.
+@derive(std.Json)
+pub struct Status {
+    pub name: str = ""
+    pub protocol: u32 = 0
+    pub version: str = ""
+    pub level: str = ""
+    pub players: u32 = 0
+    @std.Json(rename: "maxPlayers")
+    pub max_players: u32 = 0
+    @std.Json(rename: "gameType")
+    pub game_type: u32 = 0
+}
+
+pub struct Options {
+    /// The P-384 private key that clients remember this server by. Keep it across restarts.
+    pub identity: [u8; 48]
+    /// The UDP port clients are told to use.
+    pub port: u16
+    /// Addresses clients are told to use, after the one they sent their offer to if they wrote it as an IP.
+    pub addresses: Vec<std.sys.IpAddr> = []
+    /// Accept clients that don't present an identity.
+    pub anonymous: bool = false
+    pub max_sessions: u64 = 1024
+    /// Largest message accepted from a client.
+    pub max_message: u64 = 4194304
+    /// How many bytes may wait to be sent to one client.
+    pub max_queue: u64 = 16777216
+}
+
+struct Session {
+    id: SessionId
+    since: u64
+    /// When the client last proved to be there.
+    heard: u64
+    password: str
+    token: str
+    key: Vec<u8>
+    peer_max: u64
+    /// Addresses the client proved to receive at. Datagrams go to `path`.
+    paths: Vec<std.sys.SocketAddr> = []
+    path: Option<std.sys.SocketAddr> = .None
+    dtls: Dtls
+    sctp: Sctp
+    reliable: Option<u16> = .None
+    unreliable: Option<u16> = .None
+    /// A message whose remaining segments are still to come.
+    partial: Vec<u8> = []
+    remaining: u8 = 0
+    /// Once closing: when to give up on delivering the rest, and since when all of it has been.
+    close_by: Option<u64> = .None
+    quiet: Option<u64> = .None
+}
+
+@derive(Copy, Eq)
+struct Address { at: std.sys.SocketAddr }
+
+impl std.SipHash for Address {
+    fn sip_hash(x: Self, key: std.crypto.SipKey) -> u64 {
+        let port = x.at.port().to_u64()
+        match x.at.ip() {
+            .V4(ip) => key.hash13_le(ip.bits().to_u64() << 16 | port, 8)
+            .V6(ip) => key.hash13(ip.octets()) ^ port
+        }
+    }
+}
+
+pub struct Host {
+    pub status: Status = Status {}
+    /// Datagrams to send. The caller takes them.
+    pub out: Vec<Datagram> = []
+    /// What happened, in order. The caller takes them.
+    pub events: Vec<Event> = []
+    options: Options
+    certificate: Certificate
+    digest: str
+    /// The signed identity, renewed well before its token expires.
+    identity: str = ""
+    identity_at: u64 = 0
+    seed: [u8; 32]
+    drawn: u64 = 0
+    now: u64
+    /// Unix milliseconds when `now` was zero.
+    epoch: u64
+    sessions: std.SlotMap<Session>
+    paths: std.SecureMap<Address, SessionId>
+}
+
+/// `seed` must be fresh random bytes: every secret comes from it. `now` is a clock in milliseconds that
+/// never goes back, the one that the other functions get as well, and `unix` is the time of day in milliseconds.
+pub fn Host.new(move options: Options, seed: [u8; 32], now: u64, unix: u64) -> Host fails { tls.CertWriteError } {
+    if !tls.p384_scalar_valid(options.identity) { fail tls.CertWriteError.BadKey }
+    let h = Host {
+        options,
+        certificate: Certificate { key: [0; 32], der: [] },
+        digest: "",
+        seed,
+        now,
+        epoch: unix.saturating_sub(now),
+        sessions: std.SlotMap.new(),
+        paths: std.SecureMap.with_key(std.crypto.SipKey.from_bytes([0; 16])),
+    }
+    h.paths = std.SecureMap.with_key(std.crypto.SipKey.from_bytes(half(h.draw())))
+    let key = h.draw()
+    while !tls.p256_scalar_valid(key) { key = h.draw() }
+    let serial = half(h.draw())
+    // A serial number is a positive integer.
+    serial[0] = serial[0] & 0x7f | 0x40
+    let day: i64 = 86400 * 1000000000
+    let at = unix.to_i64() * 1000000
+    let der = tls.cert_ca_p256(tls.CertAuthority {
+        common_name: "WebRTC",
+        key,
+        serial,
+        validity: tls.CertValidity { not_before: std.time.Timestamp { ns: at - day }, not_after: std.time.Timestamp { ns: at + 3650 * day } },
+    })?
+    h.digest = digest_text(der)
+    h.certificate = Certificate { key, der }
+    h
+}
+
+priv fn half(b: [u8; 32]) -> [u8; 16] {
+    let o: [u8; 16] = [0; 16]
+    let _ = std.slice.copy_bytes(mut o, b[0..16])
+    o
+}
+
+/// Unpredictable bytes: a keyed hash of a counter.
+priv fn Host.draw(mut h: Host) -> [u8; 32] {
+    h.drawn += 1
+    let n = std.bytes.Bytes.new()
+    n.push_u64_be(h.drawn)
+    std.crypto.hmac_sha256(h.seed, n)
+}
+
+/// How many clients are connected or connecting.
+pub fn Host.len(h: Host) -> u64 { h.sessions.len() }
+
+priv fn Host.index(h: Host, id: SessionId) -> Option<u64> { h.sessions.index_of(std.SlotMap.Key.from_raw<Session>(id.raw)?) }
+
+// Signaling
+
+/// Answers an HTTP request, given all bytes received so far. `None` asks for more of them. The connection
+/// is to be closed after the response, or right away if that is empty.
+pub fn Host.request(mut h: Host, bytes: [u8], now: u64) -> Option<Vec<u8>> {
+    h.now = std.num.max(h.now, now)
+    if bytes.is_empty() { return .None }
+    // Clients try HTTPS first and go on to HTTP once that fails.
+    if bytes[0] == 0x16 { return .Some([]) }
+    let limit = std.num.min(bytes.len(), MAX_HEAD)
+    let end = std.bytes.find(bytes, 0, limit, "\r\n\r\n")
+    if end == limit { return if bytes.len() < MAX_HEAD { .None } else { .Some(respond("431 Request Header Fields Too Large", "", "")) } }
+    let bad = respond("400 Bad Request", "", "")
+    let head = std.text.split(std.bytes.to_str_ascii(bytes[0..end]) catch { std.Malformed { .. } => return .Some(bad) }, "\r\n")
+    let first = std.text.split(head[0], " ")
+    if first.len() != 3 { return .Some(bad) }
+    let path = std.text.split(first[1], "?")[0]
+    if path == "/v1/join" {
+        if first[0] != "GET" { return .Some(respond("405 Method Not Allowed", "", "")) }
+        return .Some(respond("200 OK", "application/json", std.json.encode(h.status)))
+    }
+    let network = std.text.strip_prefix(path, "/v1/join/") catch { std.NotFound { .. } => return .Some(respond("404 Not Found", "", "")) }
+    if first[0] != "POST" { return .Some(respond("405 Method Not Allowed", "", "")) }
+    let _ = std.num.parse_u64(network) catch { std.Malformed { .. } | std.Overflow { .. } => return .Some(bad) }
+    let length: Option<u64> = .None
+    let host = ""
+    for line in head[1..] {
+        let pair = std.text.split_once(line, ":") catch { std.NotFound { .. } => return .Some(bad) }
+        match std.text.ascii_lower_str(pair.before) {
+            "content-length" => length = .Some(std.num.parse_u64(std.text.trim(pair.after)) catch { std.Malformed { .. } | std.Overflow { .. } => return .Some(bad) })
+            "host" => host = std.text.trim(pair.after)
+            _ => {}
+        }
+    }
+    let .Some(length) = length else { return .Some(respond("411 Length Required", "", "")) }
+    if length > MAX_REQUEST { return .Some(respond("413 Content Too Large", "", "")) }
+    let body = bytes[end + 4..]
+    if body.len() < length { return .None }
+    let text = std.bytes.to_str_ascii(body[0..length]) catch { std.Malformed { .. } => return .Some(bad) }
+    let .Some(offer) = Offer.parse(text) else { return .Some(bad) }
+    if offer.token == "" && !h.options.anonymous { return .Some(respond("403 Forbidden", "", "")) }
+    .Some(match h.admit(move offer, host) {
+        .Some(answer) => respond("200 OK", "application/sdp", answer)
+        .None => respond("503 Service Unavailable", "", "")
+    })
+}
+
+priv fn respond(status: str, kind: str, body: str) -> Vec<u8> {
+    let head = "HTTP/1.1 ${status}\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n"
+    if kind != "" { head.push("Content-Type: ${kind}\r\n") }
+    std.slice.to_vec("${head}\r\n${body}")
+}
+
+/// Starts a session and describes it.
+priv fn Host.admit(mut h: Host, move offer: Offer, host: str) -> Option<str> {
+    if h.sessions.len() >= h.options.max_sessions {
+        // Offers cost a stranger little, so one that led to nothing yet gives way.
+        let oldest: Option<(SessionId, u64)> = .None
+        for s in h.sessions.values_view() {
+            if s.path is .None && (oldest is .None || s.since < (oldest ?? (s.id, s.since)).1) { oldest = .Some((s.id, s.since)) }
+        }
+        h.forget(oldest?.0)
+    }
+    if h.identity == "" || h.now - h.identity_at > 30000 {
+        h.identity = sign_identity(h.options.identity, h.digest, (h.epoch + h.now) / 1000)
+        h.identity_at = h.now
+    }
+    let draw = h.draw()
+    let tag = std.bytes.load_u32_be(draw, 16)
+    let tsn = std.bytes.load_u32_be(draw, 20)
+    let origin = std.bytes.load_u64_be(draw, 24) >> 1
+    let password = std.enc.hex_str(half(draw))
+    let dtls = Dtls.new(offer.fingerprint, h.draw(), h.draw())
+    let key = h.sessions.insert(Session {
+        id: SessionId { raw: 0 },
+        since: h.now,
+        heard: h.now,
+        password: password.clone(),
+        token: offer.token,
+        key: offer.key,
+        peer_max: offer.max_message,
+        dtls,
+        sctp: Sctp.new(tag, tsn),
+    })
+    let at = h.sessions.index_of(key)?
+    let all = h.sessions.values_mut()
+    all[at].id = SessionId { raw: key.raw() }
+
+    let addresses: Vec<std.sys.IpAddr> = []
+    if literal_ip(host) is .Some(ip) { addresses.push(ip) }
+    for ip in h.options.addresses { if !addresses.contains(ip) { addresses.push(ip) } }
+    let answer = Answer {
+        ufrag: std.text.fmt_hex_u64(key.raw(), 16),
+        password,
+        digest: h.digest.clone(),
+        identity: h.identity.clone(),
+        port: h.options.port,
+        addresses,
+        origin,
+    }
+    .Some(answer.text())
+}
+
+/// The address in a Host header, if it is one rather than a name.
+priv fn literal_ip(host: str) -> Option<std.sys.IpAddr> {
+    if (try std.sys.SocketAddr.parse(host)) is .Ok(a) { return .Some(a.ip()) }
+    (try std.sys.IpAddr.parse(std.text.trim_matches(host, "[]"))).ok()
+}
+
+// Datagrams
+
+/// Takes a datagram from the UDP socket.
+pub fn Host.receive(mut h: Host, from: std.sys.SocketAddr, datagram: [u8], now: u64) {
+    h.now = std.num.max(h.now, now)
+    if datagram.is_empty() { return }
+    // The first byte tells the protocols on this port apart (RFC 7983).
+    if datagram[0] < 4 {
+        let _ = h.on_stun(from, datagram)
+        return
+    }
+    if datagram[0] < 20 || datagram[0] > 63 { return }
+    let .Some(id) = h.paths.get_cloned(Address { at: from }) else { return }
+    let .Some(i) = h.index(id) else { return }
+    let cookie = std.crypto.hmac_sha256(h.seed, from.text())
+    let out: Vec<Vec<u8>> = []
+    let all = h.sessions.values_mut()
+    let ended = try all[i].receive(h.certificate, cookie, datagram, h.now, h.options.max_message, mut out, mut h.events)
+    h.post(i, move out)
+    if ended is .Err(why) { h.end(id, why) }
+}
+
+priv fn Host.on_stun(mut h: Host, from: std.sys.SocketAddr, datagram: [u8]) -> Option<()> {
+    let binding = Binding.parse(datagram)?
+    // The user name is this side's fragment, a colon and the client's.
+    if binding.user.len() < 17 || binding.user[16] != 58 { return .None }
+    let user = std.bytes.to_str_ascii(binding.user[0..16]) catch { std.Malformed { .. } => return .None }
+    let id = SessionId { raw: std.num.parse_u64_radix(user, 16) catch { std.Malformed { .. } | std.Overflow { .. } => return .None } }
+    let i = h.index(id)?
+    let s = h.sessions.values_view()[i]
+    if !binding.proven(datagram, s.password) { return .None }
+    let known = s.paths.contains(from)
+    let reply = stun_success(binding.txid, from, s.password)
+    if !known {
+        // A source address can be forged, so nobody takes one from a client that is connected.
+        if h.paths.get_cloned(Address { at: from }) is .Some(other) && h.index(other) is .Some(o) {
+            if h.sessions.values_view()[o].dtls.open() { return .None }
+            let all = h.sessions.values_mut()
+            all[o].paths.retain({ p => p != from })
+        }
+        h.paths.insert(Address { at: from }, id)
+    }
+    let all = h.sessions.values_mut()
+    if !known {
+        if all[i].paths.len() == MAX_PATHS {
+            let oldest = all[i].paths[0]
+            all[i].paths.drop_front(1)
+            let _ = h.paths.remove(Address { at: oldest })
+        }
+        all[i].paths.push(from)
+    }
+    if binding.nominated || all[i].path is .None { all[i].path = .Some(from) }
+    all[i].heard = h.now
+    h.out.push(Datagram { to: from, data: reply })
+    .Some(())
+}
+
+/// Addresses what a session wants sent.
+priv fn Host.post(mut h: Host, i: u64, move out: Vec<Vec<u8>>) {
+    let .Some(to) = h.sessions.values_view()[i].path else { return }
+    for data in move out { h.out.push(Datagram { to, data }) }
+}
+
+priv fn Host.forget(mut h: Host, id: SessionId) {
+    let .Some(key) = std.SlotMap.Key.from_raw<Session>(id.raw) else { return }
+    let .Some(s) = h.sessions.remove(key) else { return }
+    for at in s.paths { let _ = h.paths.remove(Address { at }) }
+}
+
+/// Tells the client, if it is there to hear it, and drops the session.
+priv fn Host.end(mut h: Host, id: SessionId, why: Why) {
+    let .Some(i) = h.index(id) else { return }
+    let all = h.sessions.values_mut()
+    if why != .Peer && why != .Local { all[i].sctp.abort() }
+    let out: Vec<Vec<u8>> = []
+    all[i].flush(h.now, mut out)
+    all[i].dtls.close(mut out)
+    if all[i].reliable is .Some(_) { h.events.push(.Closed(id, why)) }
+    h.post(i, move out)
+    h.forget(id)
+}
+
+// Sessions
+
+/// Queues a message on the reliable channel. The next `tick` or answer from the client sends it. False if
+/// the session is gone or closing, or the message is too long for its client.
+pub fn Host.send(mut h: Host, id: SessionId, message: [u8]) -> bool {
+    let .Some(i) = h.index(id) else { return false }
+    let all = h.sessions.values_mut()
+    let .Some(stream) = all[i].reliable else { return false }
+    let size = all[i].peer_max - 1
+    let count = (message.len() + size - 1) / size
+    if all[i].close_by is .Some(_) || count > MAX_SEGMENTS { return false }
+    if all[i].sctp.queued + message.len() > h.options.max_queue {
+        h.end(id, .Overflow)
+        return false
+    }
+    for n in 0..count {
+        let part = message[n * size..std.num.min((n + 1) * size, message.len())]
+        let o = std.bytes.Bytes.with_capacity(1 + part.len())
+        o.push_byte((count - 1 - n).to_u8())
+        o.push_bytes(part)
+        all[i].sctp.send(stream, BINARY, o.into_vec())
+    }
+    true
+}
+
+/// Ends a session after everything queued is delivered. `Closed` follows.
+pub fn Host.close(mut h: Host, id: SessionId) {
+    let .Some(i) = h.index(id) else { return }
+    let all = h.sessions.values_mut()
+    if all[i].close_by is .None { all[i].close_by = .Some(h.now + 3000) }
+}
+
+/// Sends what is due and drops sessions that went silent. Call it at least every 50 ms.
+pub fn Host.tick(mut h: Host, now: u64) {
+    h.now = std.num.max(h.now, now)
+    let ended: Vec<(SessionId, Why)> = []
+    for i in 0..h.sessions.len() {
+        let all = h.sessions.values_mut()
+        let out: Vec<Vec<u8>> = []
+        if (try all[i].tick(h.now, mut out)) is .Err(why) { ended.push((all[i].id, why)) }
+        h.post(i, move out)
+    }
+    for e in ended { h.end(e.0, e.1) }
+}
+
+priv fn Session.tick(mut s: Session, now: u64, mut out: Vec<Vec<u8>>) fails { Why } {
+    if now - s.heard > PATIENCE || (s.reliable is .None && now - s.since > PATIENCE) { fail Why.Timeout }
+    s.dtls.tick(now, mut out)
+    s.sctp.tick(now)?
+    if s.close_by is .Some(by) {
+        if now >= by { fail Why.Local }
+        // The client may still be reading the last messages, and a shutdown would cut that short.
+        if !s.sctp.drained() { s.quiet = .None } else if s.quiet is .Some(since) {
+            if now >= since + 100 { s.sctp.shutdown(now) }
+        } else {
+            s.quiet = .Some(now)
+        }
+    }
+    s.flush(now, mut out)
+}
+
+fn Session.flush(mut s: Session, now: u64, mut out: Vec<Vec<u8>>) { if s.dtls.open() { s.sctp.flush(mut s.dtls, now, mut out) } }
+
+priv fn Session.receive(mut s: Session, cert: Certificate, cookie: [u8], datagram: [u8], now: u64, limit: u64, mut out: Vec<Vec<u8>>, mut events: Vec<Event>) fails { Why } {
+    let packets: Vec<Vec<u8>> = []
+    let done = try s.dtls.receive(cert, cookie, datagram, now, mut out, mut packets)
+    for p in packets { s.on_packet(p, now, limit, mut events)? }
+    if done is .Err(why) { fail why }
+    s.flush(now, mut out)
+}
+
+fn Session.on_packet(mut s: Session, packet: [u8], now: u64, limit: u64, mut events: Vec<Event>) fails { Why } {
+    s.heard = now
+    let got: Vec<Message> = []
+    let read = try s.sctp.receive(packet, now, mut got)
+    // What came before the end still counts.
+    for m in move got { s.on_message(move m, limit, mut events)? }
+    if read is .Err(why) { fail why }
+}
+
+/// Takes one message of a data channel (RFC 8831).
+priv fn Session.on_message(mut s: Session, move m: Message, limit: u64, mut events: Vec<Event>) fails { Why } {
+    if m.protocol == DCEP {
+        if !m.data.is_empty() && m.data[0] == 3 { s.on_channel(m.stream, m.data, mut events) ?? { fail Why.Protocol } }
+        return
+    }
+    if (m.protocol != BINARY && m.protocol != TEXT) || m.data.len() < 2 { fail Why.Protocol }
+    // NetherNet starts every message with how many more parts follow.
+    let more = m.data[0]
+    if s.unreliable == .Some(m.stream) {
+        if more != 0 { fail Why.Protocol }
+        if s.reliable is .Some(_) && s.close_by is .None { events.push(.Message(s.id, std.slice.to_vec(m.data[1..]))) }
+        return
+    }
+    if s.reliable != .Some(m.stream) || (s.remaining != 0 && more != s.remaining - 1) { fail Why.Protocol }
+    if s.partial.len() + m.data.len() - 1 > limit { fail Why.Protocol }
+    s.remaining = more
+    s.partial.push_bytes(m.data.view_of()[1..])
+    if more == 0 {
+        let whole = std.mem.take(mut s.partial)
+        if s.close_by is .None { events.push(.Message(s.id, whole)) }
+    }
+}
+
+/// Opens a data channel (RFC 8832).
+priv fn Session.on_channel(mut s: Session, stream: u16, data: [u8], mut events: Vec<Event>) -> Option<()> {
+    let r = std.bytes.Reader.new(data)
+    r.skip(8)?
+    let len = r.u16_be()?.to_u64()
+    r.skip(2)?
+    let label = std.bytes.to_str_ascii(r.take(len)?) catch { std.Malformed { .. } => return .None }
+    if s.reliable == .Some(stream) || s.unreliable == .Some(stream) { return .None }
+    s.sctp.send(stream, DCEP, [2])
+    if label == "ReliableDataChannel" && s.reliable is .None {
+        s.reliable = .Some(stream)
+        events.push(.Opened(s.id, Client { address: s.path?, token: std.mem.take(mut s.token), key: std.mem.take(mut s.key) }))
+        return .Some(())
+    }
+    if label != "UnreliableDataChannel" || s.unreliable is .Some(_) { return .None }
+    s.unreliable = .Some(stream)
+    .Some(())
+}

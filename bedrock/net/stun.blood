@@ -1,0 +1,88 @@
+/// The part of STUN (RFC 8489) that an ICE-lite server needs: it answers binding requests.
+namespace bedrock.net
+
+const STUN_MAGIC: u32 = 0x2112a442
+const FINGERPRINT_XOR: u32 = 0x5354554e
+
+/// A binding request whose sender isn't proven yet.
+@derive(Copy)
+struct Binding {
+    user: [u8]
+    txid: [u8]
+    nominated: bool
+    /// Where the MESSAGE-INTEGRITY attribute starts.
+    mac_at: u64
+}
+
+fn Binding.parse(d: [u8]) -> Option<Binding> {
+    let r = std.bytes.Reader.new(d)
+    if r.u16_be()? != 1 || r.u16_be()?.to_u64() + 20 != d.len() || r.u32_be()? != STUN_MAGIC { return .None }
+    r.skip(12)?
+    let user: [u8] = d[0..0]
+    let nominated = false
+    while r.remaining() > 0 {
+        let at = r.pos()
+        let kind = r.u16_be()?
+        let len = r.u16_be()?.to_u64()
+        let value = r.pos()
+        r.skip(len)?
+        r.skip((4 - len % 4) % 4)?
+        if kind == 0x0006 { user = d[value..value + len] }
+        if kind == 0x0025 { nominated = true }
+        if kind == 0x0008 {
+            // Only what comes before the integrity attribute is covered by it.
+            return if len == 20 { .Some(Binding { user, txid: d[8..20], nominated, mac_at: at }) } else { .None }
+        }
+    }
+    .None
+}
+
+fn Binding.proven(b: Binding, d: [u8], password: str) -> bool {
+    if d.len() < b.mac_at + 24 { return false }
+    let m = std.bytes.Bytes.new()
+    m.push_bytes(d[0..b.mac_at])
+    m.put_u16_be(2, (b.mac_at + 4).to_u16())
+    std.crypto.hmac_sha1_verify(password, m, d[b.mac_at + 4..b.mac_at + 24])
+}
+
+fn stun_success(txid: [u8], from: std.sys.SocketAddr, password: str) -> Vec<u8> {
+    let o = std.bytes.Bytes.with_capacity(96)
+    o.push_u16_be(0x0101)
+    o.push_u16_be(0)
+    o.push_u32_be(STUN_MAGIC)
+    o.push_bytes(txid)
+    let port = from.port() ^ (STUN_MAGIC >> 16).to_u16()
+    o.push_u16_be(0x0020)
+    match from.ip() {
+        .V4(ip) => {
+            o.push_u16_be(8)
+            o.push_u16_be(1)
+            o.push_u16_be(port)
+            o.push_u32_be(ip.bits() ^ STUN_MAGIC)
+        }
+        .V6(ip) => {
+            o.push_u16_be(20)
+            o.push_u16_be(2)
+            o.push_u16_be(port)
+            let octets = ip.octets()
+            // The mask is the magic cookie and transaction ID, which sit together in the header.
+            for i in 0..16u64 { o.push_byte(octets[i] ^ o.byte(4 + i)) }
+        }
+    }
+    stun_seal(mut o, password)
+    o.into_vec()
+}
+
+/// Appends MESSAGE-INTEGRITY and FINGERPRINT. Each covers a header length that already includes it.
+fn stun_seal(mut o: std.bytes.Bytes, password: str) {
+    o.put_u16_be(2, (o.len() + 4).to_u16())
+    let mac = std.crypto.hmac_sha1(password, o)
+    o.push_u16_be(0x0008)
+    o.push_u16_be(20)
+    o.push_bytes(mac)
+    o.put_u16_be(2, (o.len() - 12).to_u16())
+    let crc = std.hash.crc32(o) ^ FINGERPRINT_XOR
+    o.push_u16_be(0x8028)
+    o.push_u16_be(4)
+    o.push_u32_be(crc)
+}

@@ -1,0 +1,485 @@
+/// A DTLS 1.2 server (RFC 6347) for one client whose certificate fingerprint came with the offer.
+/// It speaks what every WebRTC client must (RFC 8827): ECDHE-ECDSA with AES-128-GCM, here over X25519,
+/// with P-256 certificates on both sides and the extended master secret.
+namespace bedrock.net
+
+const DTLS12: u16 = 0xfefd
+const SUITE: u16 = 0xc02b
+const ECDSA_P256_SHA256: u16 = 0x0403
+const X25519_GROUP: u16 = 0x001d
+const RECORD_HEADER: u64 = 13
+/// What a record adds to its plaintext: header, explicit nonce and tag.
+const RECORD_OVERHEAD: u64 = 37
+const MAX_HANDSHAKE: u64 = 8192
+const MAX_FRAGMENTS: u64 = 64
+
+const CCS: u8 = 20
+const ALERT: u8 = 21
+const HANDSHAKE: u8 = 22
+const APPLICATION: u8 = 23
+
+@derive(Copy, Eq)
+enum Expect { Hello, Certificate, KeyExchange, Verify, Finished, Nothing }
+
+struct Fragment { seq: u16, kind: u8, total: u64, at: u64, data: Vec<u8> }
+
+/// One record of the last flight, kept to send again.
+struct Flight { kind: u8, epoch: u64, body: Vec<u8> }
+
+struct Keys {
+    read: std.crypto.AesGcmKey
+    write: std.crypto.AesGcmKey
+    read_salt: [u8; 4]
+    write_salt: [u8; 4]
+}
+
+struct Dtls {
+    expect: Expect = .Hello
+    /// SHA-256 of the certificate the client promised in its offer.
+    fingerprint: [u8; 32]
+    random: [u8; 32]
+    secret: [u8; 32]
+    client_random: [u8; 32] = [0; 32]
+    client_key: Vec<u8> = []
+    master: [u8; 48] = [0; 48]
+    transcript: std.crypto.Sha256
+    fragments: Vec<Fragment> = []
+    next_in: u16 = 0
+    next_out: u16 = 0
+    sent: [u64; 2] = [0; 2]
+    flight: Vec<Flight> = []
+    flight_at: u64 = 0
+    /// When to repeat the flight unasked, and the wait after that.
+    resend_at: Option<u64> = .None
+    resend_wait: u64 = 400
+    keys: Option<Keys> = .None
+    /// The highest record number received, and a bit for each of the 64 up to it.
+    seen_top: u64 = 0
+    seen: u64 = 0
+}
+
+/// The server's own certificate, the same for every session.
+struct Certificate { key: [u8; 32], der: Vec<u8> }
+
+fn Dtls.new(fingerprint: [u8; 32], random: [u8; 32], secret: [u8; 32]) -> Dtls {
+    Dtls { fingerprint, random, secret, transcript: std.crypto.Sha256.new() }
+}
+
+fn Dtls.open(d: Dtls) -> bool { d.expect == .Nothing }
+
+/// Takes one datagram. Replies go to `out` and decrypted application data to `app`.
+fn Dtls.receive(mut d: Dtls, cert: Certificate, cookie: [u8], datagram: [u8], now: u64, mut out: Vec<Vec<u8>>, mut app: Vec<Vec<u8>>) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(datagram)
+    while r.remaining() > 0 {
+        let start = r.pos()
+        let kind = r.u8()?
+        r.skip(2)?
+        let number = r.u64_be()?
+        let len = r.u16_be()?.to_u64()
+        r.skip(len)?
+        let body = datagram[start + RECORD_HEADER..start + RECORD_HEADER + len]
+        if number >> 48 == 0 {
+            if kind == HANDSHAKE && d.expect != .Nothing { let _ = d.handshake(cert, cookie, body, now, mut out)? }
+            continue
+        }
+        let plain = std.bytes.Bytes.new()
+        if number >> 48 != 1 || !d.unseal(kind, number, body, mut plain) { continue }
+        if kind == HANDSHAKE { let _ = d.handshake(cert, cookie, plain, now, mut out)? }
+        if kind == APPLICATION && d.expect == .Nothing { app.push(plain.into_vec()) }
+        // Any level: a fatal alert and close_notify both end the connection, and there are no other alerts to expect.
+        if kind == ALERT { fail Why.Peer }
+    }
+    .Some(())
+}
+
+fn Dtls.tick(mut d: Dtls, now: u64, mut out: Vec<Vec<u8>>) {
+    if d.resend_at is .Some(at) && now >= at {
+        d.resend_wait = std.num.min(d.resend_wait * 2, 3000)
+        d.send_flight(now, mut out)
+        d.resend_at = .Some(now + d.resend_wait)
+    }
+}
+
+/// Encrypts one record of application data.
+fn Dtls.seal(mut d: Dtls, plain: [u8], mut out: Vec<Vec<u8>>) {
+    let o = std.bytes.Bytes.with_capacity(plain.len() + RECORD_OVERHEAD)
+    d.record(APPLICATION, 1, plain, mut o)
+    out.push(o.into_vec())
+}
+
+fn Dtls.close(mut d: Dtls, mut out: Vec<Vec<u8>>) {
+    if d.keys is .None { return }
+    let o = std.bytes.Bytes.new()
+    d.record(ALERT, 1, [1, 0], mut o)
+    out.push(o.into_vec())
+}
+
+priv fn nonce(salt: [u8; 4], explicit: u64) -> [u8; 12] {
+    let n: [u8; 12] = [salt[0], salt[1], salt[2], salt[3], 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..8u64 { n[4 + i] = (explicit >> (56 - 8 * i)).to_u8() }
+    n
+}
+
+priv fn record_aad(number: u64, kind: u8, len: u64) -> std.bytes.Bytes {
+    let a = std.bytes.Bytes.with_capacity(13)
+    a.push_u64_be(number)
+    a.push_byte(kind)
+    a.push_u16_be(DTLS12)
+    a.push_u16_be(len.to_u16())
+    a
+}
+
+fn Dtls.record(mut d: Dtls, kind: u8, epoch: u64, plain: [u8], mut o: std.bytes.Bytes) {
+    let number = epoch << 48 | d.sent[epoch]
+    d.sent[epoch] += 1
+    o.push_byte(kind)
+    o.push_u16_be(DTLS12)
+    o.push_u64_be(number)
+    if epoch == 0 {
+        o.push_u16_be(plain.len().to_u16())
+        o.push_bytes(plain)
+        return
+    }
+    let .Some(keys) = d.keys else { return }
+    o.push_u16_be((plain.len() + 24).to_u16())
+    o.push_u64_be(number)
+    // Sealing fails only for sizes no record can have.
+    let sealed = try keys.write.seal(nonce(keys.write_salt, number), record_aad(number, kind, plain.len()), plain, mut o)
+    if sealed.is_err() { o.clear() }
+}
+
+fn Dtls.unseal(mut d: Dtls, kind: u8, number: u64, body: [u8], mut plain: std.bytes.Bytes) -> bool {
+    let .Some(keys) = d.keys else { return false }
+    if body.len() < 24 || d.replayed(number) { return false }
+    let explicit = std.bytes.load_u64_be(body, 0)
+    let opened = try keys.read.open(nonce(keys.read_salt, explicit), record_aad(number, kind, body.len() - 24), body[8..], mut plain)
+    if opened.is_err() { return false }
+    if number > d.seen_top {
+        let by = number - d.seen_top
+        d.seen = if by < 64 { d.seen << by } else { 0 }
+        d.seen_top = number
+    }
+    d.seen |= 1 << (d.seen_top - number)
+    true
+}
+
+priv fn Dtls.replayed(d: Dtls, number: u64) -> bool {
+    number <= d.seen_top && (d.seen_top - number >= 64 || (d.seen >> (d.seen_top - number)) & 1 == 1)
+}
+
+/// Collects the fragments in one record, then handles every message that is complete and next in line.
+priv fn Dtls.handshake(mut d: Dtls, cert: Certificate, cookie: [u8], body: [u8], now: u64, mut out: Vec<Vec<u8>>) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(body)
+    while r.remaining() > 0 {
+        let head = r.u32_be()?
+        let kind = (head >> 24).to_u8()
+        let total = (head & 0xffffff).to_u64()
+        let seq = r.u16_be()?
+        let at = (r.u16_be()?.to_u64() << 8) | r.u8()?.to_u64()
+        let len = (r.u16_be()?.to_u64() << 8) | r.u8()?.to_u64()
+        let from = r.pos()
+        r.skip(len)?
+        if seq < d.next_in {
+            // The client repeats its last flight, so it missed ours.
+            if seq + 1 == d.next_in && at == 0 && now >= d.flight_at + 50 { d.send_flight(now, mut out) }
+            continue
+        }
+        if total > MAX_HANDSHAKE || at + len > total || (len == 0 && total > 0) || seq - d.next_in > 8 { continue }
+        if d.fragments.find_index({ f => f.seq == seq && f.at == at && f.data.len() == len }) is .Some(_) { continue }
+        // Only a client that never completes a message gets here. It has to start over.
+        if d.fragments.len() == MAX_FRAGMENTS { d.fragments.clear() }
+        d.fragments.push(Fragment { seq, kind, total, at, data: std.slice.to_vec(body[from..from + len]) })
+    }
+    while d.assemble() is .Some(message) {
+        // A handshake takes 6 messages, plus a hello for each time the cookie was missing.
+        if d.next_in == 32 { fail Why.Handshake }
+        d.next_in += 1
+        d.message(cert, cookie, message, now, mut out)? ?? { fail Why.Handshake }
+    }
+    .Some(())
+}
+
+/// The next message, if all of it is there, with the header it has when sent in one piece.
+priv fn Dtls.assemble(mut d: Dtls) -> Option<Vec<u8>> {
+    let seq = d.next_in
+    let first = d.fragments[d.fragments.find_index({ f => f.seq == seq && f.at == 0 })?]
+    let kind = first.kind
+    let total = first.total
+    let o = std.bytes.Bytes.with_capacity(12 + total)
+    handshake_header(mut o, kind, total, seq)
+    while o.len() - 12 < total {
+        let have = o.len() - 12
+        let next = d.fragments.find_index({ f => f.seq == seq && f.kind == kind && f.total == total && f.at <= have && have < f.at + f.data.len() })?
+        let f = d.fragments[next]
+        o.push_bytes(f.data.view_of()[have - f.at..])
+    }
+    d.fragments.retain({ f => f.seq != seq })
+    .Some(o.into_vec())
+}
+
+priv fn handshake_header(mut o: std.bytes.Bytes, kind: u8, len: u64, seq: u16) {
+    o.push_byte(kind)
+    o.push_u24_be(len.to_u32())
+    o.push_u16_be(seq)
+    o.push_u24_be(0)
+    o.push_u24_be(len.to_u32())
+}
+
+/// Handles one whole handshake message. `None` means it was malformed.
+priv fn Dtls.message(mut d: Dtls, cert: Certificate, cookie: [u8], m: [u8], now: u64, mut out: Vec<Vec<u8>>) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(m[12..])
+    let expect = d.expect
+    match (m[0], expect) {
+        (1, .Hello) => {
+            let hello = Hello.parse(m[12..])?
+            d.next_out = d.next_in - 1
+            d.flight = []
+            if !std.crypto.ct_eq(hello.cookie, cookie) {
+                let o = std.bytes.Bytes.new()
+                o.push_u16_be(DTLS12)
+                o.push_byte(cookie.len().to_u8())
+                o.push_bytes(cookie)
+                d.queue(3, o)
+                d.send_flight(now, mut out)
+                return .Some(())
+            }
+            if !hello.usable { fail Why.Handshake }
+            d.client_random = hello.random
+            d.transcript.update(m)
+            d.answer_hello(cert, hello)
+            d.send_flight(now, mut out)
+            d.resend_at = .Some(now + d.resend_wait)
+            d.expect = .Certificate
+        }
+        (11, .Certificate) => {
+            r.skip(3)?
+            let len = (r.u16_be()?.to_u64() << 8) | r.u8()?.to_u64()
+            let der = r.take(len)?
+            if !std.crypto.ct_eq(std.crypto.sha256(der), d.fingerprint) { fail Why.Handshake }
+            d.client_key = certificate_key(der)?
+            d.transcript.update(m)
+            d.expect = .KeyExchange
+        }
+        (16, .KeyExchange) => {
+            if r.u8()? != 32 { return .None }
+            let share: [u8; 32] = [0; 32]
+            let _ = std.slice.copy_bytes(mut share, r.take(32)?)
+            let shared = try { std.crypto.x25519_shared(d.secret, share)? } catch { _ => fail Why.Handshake }
+            d.secret = [0; 32]
+            d.transcript.update(m)
+            d.derive(shared)
+            d.expect = .Verify
+        }
+        (15, .Verify) => {
+            if r.u16_be()? != ECDSA_P256_SHA256 { return .None }
+            let len = r.u16_be()?.to_u64()
+            let signed = try tls.ecdsa_verify(.P256, d.client_key, d.hash(), r.take(len)?)
+            if signed.is_err() { fail Why.Handshake }
+            d.transcript.update(m)
+            d.expect = .Finished
+        }
+        (20, .Finished) => {
+            let want = std.bytes.Bytes.new()
+            prf(d.master, "client finished", d.hash(), 12, mut want)
+            if !std.crypto.ct_eq(want, m[12..]) { fail Why.Handshake }
+            d.transcript.update(m)
+            let mine = std.bytes.Bytes.new()
+            prf(d.master, "server finished", d.hash(), 12, mut mine)
+            d.flight = [Flight { kind: CCS, epoch: 0, body: [1] }]
+            d.queue(20, mine)
+            d.flight[1].epoch = 1
+            d.send_flight(now, mut out)
+            d.resend_at = .None
+            d.master = [0; 48]
+            d.expect = .Nothing
+        }
+        _ => fail Why.Handshake
+    }
+    .Some(())
+}
+
+priv fn Dtls.hash(d: Dtls) -> [u8; 32] {
+    let h: [u8; 32] = [0; 32]
+    d.transcript.finish_into(mut h)
+    h
+}
+
+/// Adds a handshake message to the flight and to the transcript, which leaves out the cookie exchange.
+priv fn Dtls.queue(mut d: Dtls, kind: u8, body: [u8]) {
+    let o = std.bytes.Bytes.with_capacity(12 + body.len())
+    handshake_header(mut o, kind, body.len(), d.next_out)
+    o.push_bytes(body)
+    d.next_out += 1
+    if kind != 3 { d.transcript.update(o) }
+    d.flight.push(Flight { kind: HANDSHAKE, epoch: 0, body: o.into_vec() })
+}
+
+priv fn Dtls.send_flight(mut d: Dtls, now: u64, mut out: Vec<Vec<u8>>) {
+    d.flight_at = now
+    let flight = std.mem.take(mut d.flight)
+    let o = std.bytes.Bytes.new()
+    for f in flight {
+        if o.len() > 0 && o.len() + f.body.len() + RECORD_OVERHEAD > MAX_DATAGRAM {
+            out.push(o.into_vec())
+            o = std.bytes.Bytes.new()
+        }
+        d.record(f.kind, f.epoch, f.body, mut o)
+    }
+    if o.len() > 0 { out.push(o.into_vec()) }
+    d.flight = flight
+}
+
+priv fn Dtls.answer_hello(mut d: Dtls, cert: Certificate, hello: Hello) {
+    let o = std.bytes.Bytes.new()
+    o.push_u16_be(DTLS12)
+    o.push_bytes(d.random)
+    o.push_byte(0)
+    o.push_u16_be(SUITE)
+    o.push_byte(0)
+    let extensions: Vec<u8> = b"\x00\x17\x00\x00"
+    if hello.renegotiation { extensions.push_bytes(b"\xff\x01\x00\x01\x00") }
+    // No media follows, but WebRTC clients offer SRTP and some give up unless a profile is picked.
+    if hello.srtp is .Some(profile) {
+        extensions.push_bytes(b"\x00\x0e\x00\x05\x00\x02")
+        extensions.push_bytes([(profile >> 8).to_u8(), (profile & 0xff).to_u8(), 0])
+    }
+    o.push_u16_be(extensions.len().to_u16())
+    o.push_bytes(extensions)
+    d.queue(2, o)
+
+    o.clear()
+    o.push_u24_be((cert.der.len() + 3).to_u32())
+    o.push_u24_be(cert.der.len().to_u32())
+    o.push_bytes(cert.der)
+    d.queue(11, o)
+
+    o.clear()
+    o.push_byte(3)
+    o.push_u16_be(X25519_GROUP)
+    o.push_byte(32)
+    o.push_bytes(std.crypto.x25519_public(d.secret))
+    let signed = std.crypto.Sha256.new()
+    signed.update(d.client_random)
+    signed.update(d.random)
+    signed.update(o)
+    let signature = tls.ecdsa_p256_sign(cert.key, signed.finish())
+    o.push_u16_be(ECDSA_P256_SHA256)
+    o.push_u16_be(signature.len().to_u16())
+    o.push_bytes(signature)
+    d.queue(12, o)
+
+    // Asks for an ECDSA certificate, signed with P-256 and SHA-256, from any authority.
+    d.queue(13, b"\x01\x40\x00\x02\x04\x03\x00\x00")
+    d.queue(14, b"")
+}
+
+/// Derives the record keys (RFC 5246 section 6.3) from the extended master secret (RFC 7627).
+priv fn Dtls.derive(mut d: Dtls, shared: [u8; 32]) {
+    let o = std.bytes.Bytes.new()
+    prf(shared, "extended master secret", d.hash(), 48, mut o)
+    let _ = std.slice.copy_bytes(mut d.master, o)
+    let seed = std.bytes.Bytes.new()
+    seed.push_bytes(d.random)
+    seed.push_bytes(d.client_random)
+    o.clear()
+    prf(d.master, "key expansion", seed, 40, mut o)
+    let k: [u8] = o
+    let read = try std.crypto.AesGcmKey.new(k[0..16])
+    let write = try std.crypto.AesGcmKey.new(k[16..32])
+    if move read is .Ok(read) && move write is .Ok(write) {
+        d.keys = .Some(Keys { read, write, read_salt: [k[32], k[33], k[34], k[35]], write_salt: [k[36], k[37], k[38], k[39]] })
+    }
+}
+
+/// The TLS 1.2 PRF with SHA-256 (RFC 5246 section 5).
+fn prf(secret: [u8], label: str, seed: [u8], len: u64, mut out: std.bytes.Bytes) {
+    let labeled = std.bytes.of_str(label)
+    labeled.push_bytes(seed)
+    let a = std.crypto.hmac_sha256(secret, labeled)
+    let end = out.len() + len
+    while out.len() < end {
+        let m = std.crypto.HmacSha256.new(secret)
+        m.update(a)
+        m.update(labeled)
+        out.push_bytes(m.finish())
+        a = std.crypto.hmac_sha256(secret, a)
+    }
+    out.truncate(end)
+}
+
+/// What matters in a ClientHello.
+struct Hello { random: [u8; 32], cookie: Vec<u8>, usable: bool, renegotiation: bool, srtp: Option<u16> }
+
+fn Hello.parse(m: [u8]) -> Option<Hello> {
+    let r = std.bytes.Reader.new(m)
+    r.skip(2)?
+    let random: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut random, r.take(32)?)
+    let session = r.u8()?.to_u64()
+    r.skip(session)?
+    let len = r.u8()?.to_u64()
+    let cookie = std.slice.to_vec(r.take(len)?)
+    let suites = u16_list(mut r)?
+    let compression = r.u8()?.to_u64()
+    r.skip(compression)?
+    r.skip(2)?
+    let version = true
+    let ems = false
+    let group = false
+    let scheme = false
+    let srtp: Option<u16> = .None
+    let renegotiation = suites.contains(0x00ff)
+    while r.remaining() > 0 {
+        let kind = r.u16_be()?
+        let len = r.u16_be()?.to_u64()
+        let from = r.pos()
+        r.skip(len)?
+        let e = std.bytes.Reader.new(m[from..from + len])
+        match kind {
+            10 => group = u16_list(mut e)?.contains(X25519_GROUP)
+            13 => scheme = u16_list(mut e)?.contains(ECDSA_P256_SHA256)
+            14 => {
+                let profiles = u16_list(mut e)?
+                if !profiles.is_empty() { srtp = .Some(profiles[0]) }
+            }
+            23 => ems = true
+            // supported_versions: a client that also speaks DTLS 1.3 has to list 1.2 to get it.
+            43 => {
+                version = false
+                for _ in 0..e.u8()? / 2 { if e.u16_be()? == DTLS12 { version = true } }
+            }
+            0xff01 => renegotiation = true
+            _ => {}
+        }
+    }
+    .Some(Hello { random, cookie, renegotiation, srtp, usable: version && ems && group && scheme && suites.contains(SUITE) })
+}
+
+priv fn u16_list(mut r: std.bytes.Reader) -> Option<Vec<u16>> {
+    let n = r.u16_be()? / 2
+    if n.to_u64() * 2 > r.remaining() { return .None }
+    let v: Vec<u16> = []
+    for _ in 0..n { v.push(r.u16_be()?) }
+    .Some(v)
+}
+
+/// The P-256 public key in a certificate. The offer pins the certificate's hash, so nothing else in it counts.
+fn certificate_key(der: [u8]) -> Option<Vec<u8>> {
+    let point = try {
+        let r = tls.DerReader.new(der)
+        let whole = r.expect(der, 0x30)?
+        r = r.enter(whole)?
+        let body = r.expect(der, 0x30)?
+        r = r.enter(body)?
+        // An explicit version, then serial, signature algorithm, issuer, validity and subject.
+        if r.peek(der) == .Some(0xa0) { let _ = r.next(der)? }
+        for _ in 0..5 { let _ = r.next(der)? }
+        let key = r.expect(der, 0x30)?
+        r = r.enter(key)?
+        let _ = r.next(der)?
+        tls.der_bits(der, r.expect(der, 0x03)?)?.bytes
+    } catch { tls.BadDer { .. } => return .None }
+    let at = point.off.to_u64()
+    let key = std.slice.to_vec(der[at..at + point.len.to_u64()])
+    if tls.ec_point_valid(.P256, key) { .Some(key) } else { .None }
+}
