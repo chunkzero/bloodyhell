@@ -155,7 +155,12 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .ListAdd { player } => put_listed(mut o, s, player),
         .Mode { player, .. } => if s.players.get_view(player) is .Some(p) { put_info(mut o, java.wire.PlayerParts { game_mode: true }, p.uuid, p.name, p.mode, p.skin, p.listing) },
         .ListRemove { uuid, .. } => put(mut o, java.wire.server.PlayerInfoRemove { players: [uuid] }),
-        .Show { entity, at } => put_entity(mut o, s, entity, at),
+        // Clients handle what is between two of these in one frame, so that nothing appears without its armor.
+        .Show { entity, at } => {
+            put(mut o, java.wire.server.BundleDelimiter {})
+            put_entity(mut o, s, entity, at)
+            put(mut o, java.wire.server.BundleDelimiter {})
+        }
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
         .Move { entity, from, to, on_ground } => put_move(mut o, s, entity, from, to, on_ground),
         .Look { entity } => put_look(mut o, s, entity),

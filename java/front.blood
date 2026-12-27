@@ -32,7 +32,15 @@ pub struct Options {
     /// Packets at least this long are compressed. None turns compression off, which suits a proxy on the same machine.
     pub compress_from: Option<u32> = .Some(256)
     pub limits: Limits = Limits {}
+    /// `LAN` puts the server in the list of clients on the same network.
+    pub announce: Option<std.sys.SocketAddr> = .None
 }
+
+/// Where Java clients listen for games that are open to their network.
+pub const LAN: std.sys.SocketAddr = .V4 { ip: std.sys.Ipv4Addr.from_octets([224, 0, 2, 60]), port: 4445 }
+
+/// Turns between two announcements.
+const ANNOUNCE: u64 = 30
 
 /// What one client, or many at once, may cost.
 pub struct Limits {
@@ -52,6 +60,9 @@ pub struct Front {
     pub options: Options
     pub timing: bloodyhell.Timing = bloodyhell.Timing {}
     listener: i32
+    /// The socket for `Options.announce`.
+    beacon: Option<i32> = .None
+    turns: u64 = 0
     links: Vec<Link>
     /// Every connection's secret comes from this and its number.
     seed: Vec<u8>
@@ -149,13 +160,35 @@ pub fn open(options: Options) -> Front needs { std.sys.Net, std.sys.Random } fai
             fail e
         }
     }
-    Front { options: options.clone(), listener: std.os.into_raw(fd), links: [], seed }
+    let f = Front { options: options.clone(), listener: std.os.into_raw(fd), links: [], seed }
+    if options.announce is .Some(to) {
+        let socket = std.sys.Net.socket(to.family(), .Datagram) catch {
+            e => {
+                f.close()
+                fail e
+            }
+        }
+        f.beacon = .Some(std.os.into_raw(socket))
+    }
+    f
+}
+
+/// Not being heard is no reason to stop, so nothing comes of a failure.
+priv fn Front.announce(mut f: Front) needs { std.sys.Net } {
+    f.turns += 1
+    if f.turns % ANNOUNCE != 1 { return }
+    let .Some(to) = f.options.announce else { return }
+    let .Some(raw) = f.beacon else { return }
+    let fd = std.os.from_raw(raw)
+    let _ = try std.sys.Net.send_to(fd, to, std.bytes.of_str("[MOTD]${f.options.motd.to_legacy()}[/MOTD][AD]${f.options.at.port()}[/AD]"))
+    let _ = std.os.into_raw(fd)
 }
 
 pub fn Front.close(mut f: Front) needs { std.sys.Net } {
     for l in f.links { std.sys.Net.close_quiet(std.os.from_raw(l.fd)) }
     f.links.clear()
     std.sys.Net.close_quiet(std.os.from_raw(f.listener))
+    if f.beacon is .Some(fd) { std.sys.Net.close_quiet(std.os.from_raw(fd)) }
 }
 
 /// Takes in what clients did since the last turn.
@@ -235,6 +268,7 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
         f.timing.bytes_out += f.links[i].write()
         if f.links[i].output.len() > f.options.limits.waiting { f.links[i].closing = true }
     }
+    f.announce()
     f.timing.flush = std.perf.now_ns() - from
 }
 
