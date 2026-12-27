@@ -111,9 +111,11 @@ fn Server.insert_entity(mut s: Server, move e: Entity) {
 }
 
 pub fn Server.remove_entity(mut s: Server, id: EntityId) {
+    s.stop_digging(id)
     s.dismount(id)
     let riders = if s.entities.get_view(id) is .Some(e) { e.passengers.clone() } else { [] }
     for r in riders { s.dismount(r) }
+    if !s.players.contains(id) { s.leave_teams(id) }
     let to = s.viewers(id)
     let .Some(e) = s.entities.remove(id) else { return }
     s.file(id, e.world, e.seen.at.block().chunk(), false)
@@ -127,8 +129,15 @@ pub fn Server.edit_entity(mut s: Server, id: EntityId, f: (mut Entity) -> ()) ->
     found
 }
 
-/// Moves anything, players included, within its world.
+/// Moves anything, players included, within its world. Takes it off what it rides.
 pub fn Server.teleport(mut s: Server, id: EntityId, to: mc.Pos) {
+    s.dismount(id)
+    s.put_back(id, to)
+    if s.entities.get_view(id) is .Some(e) && !e.passengers.is_empty() { s.post([e.passengers[0]], .Correct { vehicle: id }) }
+}
+
+/// Tells a player that they are somewhere else than they think.
+fn Server.put_back(mut s: Server, id: EntityId, to: mc.Pos) {
     let _ = s.entities.modify(id) { e => e.pos = to }
     let _ = s.players.modify(id) { p => p.sent = true }
     s.post([id], .Teleport { at: to })
@@ -210,7 +219,7 @@ pub fn Server.set_gear(mut s: Server, id: EntityId, gear: Gear) {
 
 pub fn Server.gear(s: Server, id: EntityId) -> Gear {
     if s.players.get_view(id) is .Some(p) {
-        return Gear { main: p.holding(), off: p.slots[40].clone(), head: p.slots[39].clone(), chest: p.slots[38].clone(), legs: p.slots[37].clone(), feet: p.slots[36].clone() }
+        return Gear { main: p.holding(), off: p.slots[OFF_HAND].clone(), head: p.slots[39].clone(), chest: p.slots[38].clone(), legs: p.slots[37].clone(), feet: p.slots[36].clone() }
     }
     if s.entities.get_view(id) is .Some(e) { e.worn.clone() } else { Gear {} }
 }
@@ -218,10 +227,16 @@ pub fn Server.gear(s: Server, id: EntityId) -> Gear {
 /// Shows an entity, and who rides or leads it.
 fn Server.appear(mut s: Server, to: [EntityId], id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
-    let (at, leashed) = (e.seen, e.leash.is_some())
-    let riding: Option<EntityId> = if e.passengers.is_empty() { e.vehicle } else { .Some(id) }
-    s.post(to, .Show { entity: id, at })
-    if riding is .Some(v) { s.post(to, .Ride { vehicle: v }) }
+    s.post(to, .Show { entity: id, at: e.seen })
+    s.tie(to, id)
+}
+
+/// Shows what an entity rides, who rides it and who leads it.
+fn Server.tie(mut s: Server, to: [EntityId], id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (under, carries, leashed) = (e.vehicle, !e.passengers.is_empty(), e.leash.is_some())
+    if under is .Some(vehicle) { s.post(to, .Ride { vehicle }) }
+    if carries { s.post(to, .Ride { vehicle: id }) }
     if leashed { s.post(to, .Leash { entity: id }) }
 }
 
@@ -250,8 +265,11 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
         let .Some(e) = s.entities.get_view(id) else { continue }
         if e.epoch != epoch { continue }
         let (now, on_ground) = (e.pos, e.on_ground)
-        if denied { s.teleport(id, seen) }
-        if denied || now == seen { continue }
+        if denied && now == pos {
+            s.put_back(id, seen)
+            continue
+        }
+        if now == seen { continue }
         let (from, to) = (seen.at.block().chunk(), now.at.block().chunk())
         let before = s.viewers(id)
         let _ = s.entities.modify(id) { x => x.seen = now }

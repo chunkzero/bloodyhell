@@ -61,7 +61,7 @@ priv fn turned(b: mc.Block) -> f32 {
 }
 
 /// `brewing_stand` as `BrewingStand`.
-priv fn camel(name: str) -> str {
+fn camel(name: str) -> str {
     let o = ""
     for part in name.split("_") { o.push("${part[..1].upper()}${part[1..]}") }
     o

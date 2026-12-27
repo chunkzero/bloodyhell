@@ -28,7 +28,7 @@ pub fn Server.dismount(mut s: Server, rider: EntityId) {
     let _ = s.entities.modify(rider) { e => e.vehicle = .None }
     let _ = s.entities.modify(vehicle) { e => e.passengers.retain { p => p != rider } }
     s.post(to, .Unride { vehicle, rider })
-    if s.players.contains(rider) { s.teleport(rider, pos) }
+    if s.players.contains(rider) { s.put_back(rider, pos) }
 }
 
 /// Who has to know that something gets on or off.
@@ -46,8 +46,10 @@ pub fn Server.leash(mut s: Server, id: EntityId, holder: Option<EntityId>) {
 /// Where a rider's feet are above those of what it sits on.
 pub fn seat(vehicle: mc.EntityKind, rider: mc.EntityKind) -> f64 { (mc.data.SEATS[vehicle.id].0 - mc.data.SEATS[rider.id].1).to_f64() }
 
-/// Takes passengers along.
+/// Takes passengers along, and lets go of ropes whose holder is gone or in another world.
 fn Server.carry(mut s: Server) {
+    let loose = [e.id for e in s.entities.values_view() if e.leash is .Some(h) && !(s.entities.get_view(h) is .Some(x) && x.world == e.world)]
+    for id in loose { s.leash(id, .None) }
     let riders = [(e.id, v) for e in s.entities.values_view() if e.vehicle is .Some(v)]
     // Those on top of others follow what is below them.
     for _ in 0..4u64 {

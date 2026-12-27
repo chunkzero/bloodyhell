@@ -65,6 +65,30 @@ pub fn bench_crowd_10000_lying_items(mut b: std.perf.Bencher) -> u64 { run(mut b
 
 pub fn bench_crowd_1000_walking_mobs(mut b: std.perf.Bencher) -> u64 { run(mut b, crowd(mc.entity.ZOMBIE, 1000, 0.5, true)) }
 
+/// A hundred players and 2000 mobs, all on the move and most of them in each other's sight.
+pub fn bench_crowd_100_players_2000_mobs(mut b: std.perf.Bencher) -> u64 {
+    let (s, g) = crowd(mc.entity.ZOMBIE, 2000, 0.5, true)
+    let r = std.rand.seeded(2)
+    for i in 0..100u64 {
+        let id = s.join(mut g, if i % 2 == 0 { .Java } else { .Bedrock }, "p$i", mc.name_uuid("p$i")) catch { _ => continue }
+        s.teleport(id, mc.Pos.new(r.range_f64(-60.0, 60.0), 0.0, r.range_f64(-60.0, 60.0)))
+    }
+    for _ in 0..60u64 {
+        s.tick(mut g)
+        s.clear()
+    }
+    let ids = s.everyone()
+    while b.step() {
+        for id in ids {
+            let .Some(e) = s.entities.get_view(id) else { continue }
+            s.moved(id, mc.Pos { at: e.pos.at.add(mc.Vec3.new(if s.ticks % 128 < 64 { 0.2 } else { -0.2 }, 0.0, 0.0)), ..e.pos }, true)
+        }
+        s.tick(mut g)
+        s.clear()
+    }
+    s.ticks
+}
+
 /// A thousand zombies that go around walls to places 24 blocks away, and somewhere else once they are there.
 pub fn bench_crowd_1000_following_paths(mut b: std.perf.Bencher) -> u64 {
     let (s, g) = crowd(mc.entity.ZOMBIE, 1000, 0.5, false)

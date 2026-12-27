@@ -87,6 +87,7 @@ test "breaking and placing reach both, and a refusal only the one who tried" {
     load(mut s, mut g)
     let floor = mc.BlockPos.new(2, 0, 2)
     s.set_mode(a, .Creative)
+    s.clear()
     s.dig(mut g, a, floor)
     assert s.block(g.world, floor).is_air()
     assert seen(s, b) == ["air"]

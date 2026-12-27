@@ -40,14 +40,6 @@ priv fn Window.place(w: Window, at: bloodyhell.Slot) -> (i32, i32) {
     }
 }
 
-priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Slot) -> bloodyhell.Stack {
-    let .Some(p) = s.players.get_view(id) else { return bloodyhell.Stack {} }
-    match at {
-        .Own(i) => p.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {},
-        .Window(i) => if p.open is .Some(open) && s.inventories.get_view(open) is .Some(w) { w.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {} } else { bloodyhell.Stack {} },
-    }
-}
-
 /// Another window opens, or none. What is still to be sent of the player's own slots stays.
 fn Window.turn(mut w: Window, id: i32 = 0, size: u32 = 0) {
     w.dirty.retain { at => at is .Own(_) }
@@ -56,11 +48,11 @@ fn Window.turn(mut w: Window, id: i32 = 0, size: u32 = 0) {
 
 fn Link.show_window(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     let items: Vec<java.wire.Slot> = []
-    while l.window.spot(items.len().to_i32()) is .Some(at) { items.push(slot(look(s, id, at))) }
+    while l.window.spot(items.len().to_i32()) is .Some(at) { items.push(slot(s.stack_at(id, at))) }
     // The client's lectern has a book and nothing else, and it can't take more.
     if l.window.size == 1 && s.players.get_view(id) is .Some(p) && p.open is .Some(i) && s.inventories.get_view(i) is .Some(i) && i.kind == mc.menu.LECTERN { items.truncate(1) }
     l.window.state += 1
-    l.send(java.wire.server.ContainerSetContent { container: l.window.id, state: l.window.state, items, carried: slot(look(s, id, HAND)) })
+    l.send(java.wire.server.ContainerSetContent { container: l.window.id, state: l.window.state, items, carried: slot(s.stack_at(id, HAND)) })
 }
 
 fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, inventory: bloodyhell.InventoryId) {
@@ -83,7 +75,7 @@ fn Link.close(mut l: Link) {
 fn Link.show_slots(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     let agreed = std.mem.replace(mut l.window.agreed, Map.new())
     for at in std.mem.take(mut l.window.dirty) {
-        let now = look(s, id, at)
+        let now = s.stack_at(id, at)
         if agreed.get_view(at) is .Some(a) && a == now { continue }
         // Once is enough.
         agreed.insert(at, now.clone())
@@ -140,8 +132,8 @@ fn Link.click<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: 
     let current = c.state == l.window.state
     if l.read_click(c) is .Some(click) { let _ = s.click(mut g, id, click) }
     // The game may have opened or closed something, or the player is gone.
-    for n in c.changed { if l.window.spot(n.slot.to_i32()) is .Some(at) { l.compare(at, look(s, id, at), n.item, current) } }
-    l.compare(HAND, look(s, id, HAND), c.carried, current)
+    for n in c.changed { if l.window.spot(n.slot.to_i32()) is .Some(at) { l.compare(at, s.stack_at(id, at), n.item, current) } }
+    l.compare(HAND, s.stack_at(id, HAND), c.carried, current)
 }
 
 priv fn Link.read_click(mut l: Link, c: java.wire.client.ContainerClick) -> Option<bloodyhell.Click> {
@@ -195,7 +187,7 @@ fn Link.create<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g:
     }
     let .Some(at) = (Window {}).spot(c.slot.to_i32()) else { return }
     let _ = s.click(mut g, id, .Create { at, stack: stack.clone() })
-    if look(s, id, at) == stack { l.window.agreed.insert(at, stack) } else { l.window.dirty.push(at) }
+    if s.stack_at(id, at) == stack { l.window.agreed.insert(at, stack) } else { l.window.dirty.push(at) }
 }
 
 /// The keys that work without a window.

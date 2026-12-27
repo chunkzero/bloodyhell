@@ -148,18 +148,15 @@ priv fn Line.point(mut r: Line, s: Server) -> mc.Vec3 fails { BadCommand } {
     }
     let at = mc.Vec3.new(v[0], v[1], v[2])
     if local {
-        let (sin_yaw, cos_yaw) = std.f64.sin_cos(me.yaw.to_f64() * RADIAN)
-        let (sin_pitch, cos_pitch) = std.f64.sin_cos(me.pitch.to_f64() * RADIAN)
+        let (sin_yaw, cos_yaw) = std.f64.sin_cos(radians(me.yaw))
+        let (sin_pitch, cos_pitch) = std.f64.sin_cos(radians(me.pitch))
         let left = mc.Vec3.new(cos_yaw, 0.0, sin_yaw).scale(v[0])
         let up = mc.Vec3.new(-sin_yaw * sin_pitch, cos_pitch, cos_yaw * sin_pitch).scale(v[1])
-        let ahead = mc.Vec3.new(-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch).scale(v[2])
-        at = me.at.add(left).add(up).add(ahead)
+        at = me.at.add(left).add(up).add(me.direction().scale(v[2]))
     }
     if !(mc.Pos { at }).is_sane() { fail r.bad("This is outside of the world") }
     at
 }
-
-const RADIAN: f64 = 0.017453292519943295
 
 impl Arg for mc.Vec3 {
     fn shape(_o: Limits) -> Shape { .Value(.Point) }

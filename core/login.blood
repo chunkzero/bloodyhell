@@ -72,8 +72,10 @@ pub fn Server.resume(mut s: Server, id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
     let (world, at) = (e.world, e.pos)
     s.forget_view(id)
+    s.put_away(id)
     let _ = s.players.modify(id) { p =>
         p.suspended = false
+        p.camera = .None
         p.listed = false
     }
     s.post([id], .Enter { world, at })

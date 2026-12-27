@@ -78,7 +78,11 @@ pub fn Server.block_nbt(s: Server, w: WorldId, p: mc.BlockPos) -> mc.Nbt {
 pub fn Server.set_block_nbt(mut s: Server, w: WorldId, p: mc.BlockPos, nbt: mc.Nbt) -> bool {
     let block = s.block(w, p)
     if block.entity().is_none() { return false }
-    let _ = s.worlds.modify(s.source(w)) { world => let _ = world.put(p, block, nbt, false) }
+    let _ = s.worlds.modify(s.source(w)) { world =>
+        let _ = world.put(p, block, nbt, false)
+        let key = Chunk.place(p.x, p.y - world.min_y, p.z)
+        if nbt == .End { let _ = world.chunks.modify(p.chunk()) { c => let _ = c.nbt.remove(key) } }
+    }
     s.post(s.onlookers(w, p.chunk()), .BlockData { world: w, at: p })
     true
 }

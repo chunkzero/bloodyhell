@@ -11,7 +11,7 @@ pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
     if !to.is_sane() || (s.players.get_view(id) is .Some(p) && p.sent) { return }
     let .Some(e) = s.entities.get_view(id) else { return }
     let (world, from) = (e.world, e.pos)
-    if s.is_leaving(world, from.at, to.at) { return s.teleport(id, from) }
+    if s.is_leaving(world, from.at, to.at) { return s.put_back(id, from) }
     let _ = s.entities.modify(id) { e =>
         // What they ride decides where they are, a bed or death that they stay.
         let stays = e.vehicle.is_some() || e.bed.is_some() || e.life.dead
@@ -114,14 +114,15 @@ priv fn Server.place<G: Game>(mut s: Server, mut g: G, id: EntityId, w: WorldId,
     let (at, block) = parts[0]
     if g.on(mut s, .Place { player: id, at, block }) is .Deny { return }
     for (at, block) in parts { if !s.set_block(w, at, block) { return } }
-    if mode is .Survival { s.set_slot(id, slot, stack.counted(stack.count - 1)) }
+    // The game may have put something else there.
+    if !(mode is .Creative) && s.players.get_view(id) is .Some(p) && p.slots[slot] == stack { s.set_slot(id, slot, stack.counted(stack.count - 1)) }
 }
 
 /// Whether someone stands where a block would go.
 priv fn Server.is_occupied(s: Server, w: WorldId, at: mc.BlockPos, block: mc.Block) -> bool {
     let boxes = shape(block, at)
-    for id in s.players.keys_view() {
-        if s.entities.get_view(id) is .Some(e) && e.world == w && boxes.any({ b => b.overlaps(e.bounds()) }) { return true }
+    for p in s.players.values_view() {
+        if !(p.mode is .Spectator) && s.entities.get_view(p.id) is .Some(e) && e.world == w && boxes.any({ b => b.overlaps(e.bounds()) }) { return true }
     }
     false
 }

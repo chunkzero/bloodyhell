@@ -118,7 +118,7 @@ pub enum Update {
     /// A slot of the inventory they have open.
     Item { inventory: InventoryId, index: u32 }
     Status { inventory: InventoryId }
-    Mode { mode: GameMode }
+    Mode { player: EntityId, mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
     Display(Display)
@@ -140,7 +140,7 @@ pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
     if to.len() == 0 { return }
     let at = s.updates.len().to_u32()
     s.updates.push(u)
-    for id in to { let _ = s.players.modify(id) { p => if p.entered && !p.suspended { p.mail.push(at) } } }
+    for id in to { let _ = s.players.modify(id) { p => if p.hears() { p.mail.push(at) } } }
 }
 
 /// Forgets what was sent. Call it once the front ends have.

@@ -58,7 +58,7 @@ priv fn use_time(seconds: f32) -> u32 { if seconds > 0.0 && seconds < 800.0 { (s
 pub fn Server.use_item<G: Game>(mut s: Server, mut g: G, id: EntityId, hand: Hand) {
     let .Some(p) = s.players.get_view(id) else { return }
     let .Some(e) = s.entities.get_view(id) else { return }
-    let (item, slot) = (p.in_hand(hand), if hand is .Main { p.held } else { 40 })
+    let (item, slot) = (p.in_hand(hand), if hand is .Main { p.held } else { OFF_HAND })
     if e.life.dead || item.is_empty() || p.mode is .Spectator || p.using.is_some() { return }
     let now = s.ticks
     let waits = p.cooldowns.any({ c => c.0 == item.item && c.1 > now })
@@ -101,7 +101,7 @@ fn Server.busy<G: Game>(mut s: Server, mut g: G) {
         if p.camera is .Some(at) { s.watch_from(id, at) }
         let .Some(p) = s.players.get_view(id) else { continue }
         let .Some(u) = p.using else { continue }
-        let (item, slot, mode) = (p.in_hand(u.hand), if u.hand is .Main { p.held } else { 40 }, p.mode)
+        let (item, slot, mode) = (p.in_hand(u.hand), if u.hand is .Main { p.held } else { OFF_HAND }, p.mode)
         if item.item != u.item || item.is_empty() {
             let _ = s.stop_using(id)
             continue
@@ -169,7 +169,7 @@ priv fn Server.watch_from(mut s: Server, id: EntityId, target: EntityId) {
     if t.world != e.world { return s.spectate(id, .None) }
     if e.pos == t.pos { return }
     let to = t.pos
-    if edition is .Bedrock { s.teleport(id, to) } else { let _ = s.entities.modify(id) { e => e.pos = to } }
+    if edition is .Bedrock { s.put_back(id, to) } else { let _ = s.entities.modify(id) { e => e.pos = to } }
 }
 
 /// The keys a player holds. Sneaking also gets them off what they ride and out of what they spectate.
