@@ -19,6 +19,8 @@ struct Link {
     spawned: bool = false
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
+    /// Of their last command, whose answers have to name it.
+    origin: Option<bedrock.wire.CommandOrigin> = .None
     /// Packets to send this turn.
     out: Vec<Vec<u8>> = []
     /// To be ended once it got what is in `out`.

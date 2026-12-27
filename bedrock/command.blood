@@ -1,0 +1,134 @@
+/// Commands as lists of parameters, one for each way to write a command. The client completes them alone,
+/// so what the game suggests is sent along.
+namespace bedrock
+
+struct Enums {
+    values: Vec<str> = []
+    places: Map<str, u32> = Map.new()
+    fixed: Vec<bedrock.wire.CommandEnum> = []
+    /// Lists that other values may be written for, too.
+    open: Vec<bedrock.wire.DynamicEnum> = []
+}
+
+/// More ways than this to write one command are left out. They still work.
+const MAX_OVERLOADS: u64 = 200
+
+const VALID: u32 = 0x100000
+
+fn available_commands(words: Vec<bloodyhell.Word>) -> bedrock.wire.packet.AvailableCommands {
+    let e = Enums {}
+    let commands: Vec<bedrock.wire.Command> = []
+    for w in words {
+        let name = w.names[0]
+        let aliases = if w.names.len() > 1 { e.add("${name}Aliases", w.names) } else { 0xffffffff }
+        let overloads = [bedrock.wire.CommandOverload { parameters: p.clone() } for p in e.fields(w.then)]
+        commands.push(bedrock.wire.Command { name: name.clone(), description: w.about.clone(), aliases, overloads })
+    }
+    bedrock.wire.packet.AvailableCommands { enum_values: e.values, enums: e.fixed, commands, dynamic_enums: e.open }
+}
+
+/// The place of a list of values. Lists of one name with other values get a number.
+priv fn Enums.add(mut e: Enums, title: str, names: Vec<str>) -> u32 {
+    let values: Vec<u32> = []
+    for n in names {
+        let at = e.places.get_cloned(n) ?? e.values.len().to_u32()
+        if at.to_u64() == e.values.len() {
+            e.values.push(n.clone())
+            e.places.insert(n.clone(), at)
+        }
+        values.push(at)
+    }
+    let name = title.clone()
+    let i: u64 = 0
+    while i < e.fixed.len() {
+        if e.fixed[i].name == name {
+            if e.fixed[i].values == values { return i.to_u32() }
+            name = "$title${e.fixed.len()}"
+        }
+        i += 1
+    }
+    e.fixed.push(bedrock.wire.CommandEnum { name, values })
+    i.to_u32()
+}
+
+/// Every way to write these fields.
+priv fn Enums.fields(mut e: Enums, fields: Vec<bloodyhell.Field>) -> Vec<Vec<bedrock.wire.CommandParameter>> {
+    let out: Vec<Vec<bedrock.wire.CommandParameter>> = [[]]
+    for f in fields {
+        let ways = e.field(f)
+        let longer: Vec<Vec<bedrock.wire.CommandParameter>> = []
+        for head in out { for way in ways {
+            if longer.len() == MAX_OVERLOADS { break }
+            let whole = head.clone()
+            for p in way { whole.push(bedrock.wire.CommandParameter { optional: p.optional || f.optional, ..p.clone() }) }
+            longer.push(whole)
+        } }
+        out = longer
+    }
+    out
+}
+
+priv fn Enums.field(mut e: Enums, f: bloodyhell.Field) -> Vec<Vec<bedrock.wire.CommandParameter>> {
+    match f.shape {
+        .Value(kind) => {
+            if kind is .Rotation { return [[parameter("yaw", VALID | 4), parameter("pitch", VALID | 4)]] }
+            let to = if f.ask {
+                e.open.push(bedrock.wire.DynamicEnum { name: "${f.name}${e.open.len()}", values: f.options.clone() })
+                0x4100000 | e.open.len().to_u32() - 1
+            } else { e.kind(kind) }
+            [[parameter(f.name, to)]]
+        }
+        .Choice { title, words } => {
+            let plain = true
+            let names: Vec<str> = []
+            for w in words {
+                plain = plain && w.then.is_empty()
+                for n in w.names { names.push(n.clone()) }
+            }
+            if plain { return [[parameter(f.name, 0x300000 | e.add(title, names))]] }
+            let out: Vec<Vec<bedrock.wire.CommandParameter>> = []
+            for w in words {
+                let word = bedrock.wire.CommandParameter { options: if w.names.len() == 1 { 1 } else { 0 }, ..parameter(w.names[0], 0x300000 | e.add("$title${w.names[0]}", w.names)) }
+                for rest in e.fields(w.then) {
+                    let way = [word.clone()].to_vec()
+                    for p in rest { way.push(p.clone()) }
+                    out.push(way)
+                }
+            }
+            out
+        }
+        .Group(fields) => e.fields(fields),
+        // Nothing here repeats, so all of it is one text.
+        .Many(_) => [[parameter(f.name, VALID | 70)]],
+    }
+}
+
+priv fn parameter(name: str, kind: u32) -> bedrock.wire.CommandParameter { bedrock.wire.CommandParameter { name: name.clone(), kind } }
+
+/// The number of the client's parser, or of a list of names.
+priv fn Enums.kind(mut e: Enums, k: bloodyhell.Kind) -> u32 {
+    let title = match k {
+        .Int { .. } => return VALID | 1,
+        .Float { .. } => return VALID | 3,
+        .Entities { .. } => return VALID | 8,
+        .IntRange => return VALID | 23,
+        .Text | .Ticks | .Uuid | .Color | .FloatRange | .Rotation => return VALID | 56,
+        .BlockPos => return VALID | 64,
+        .Point => return VALID | 65,
+        .Rest => return VALID | 70,
+        .Styled | .Nbt => return VALID | 74,
+        .Bool => return 0x300000 | e.add("Boolean", ["true", "false"]),
+        .Block => "Block",
+        .Item => "Item",
+        .Entry(registry) => registry.clone(),
+    }
+    0x300000 | e.add(title, bloodyhell.names(k))
+}
+
+/// The answer to a command, or a plain message to someone who never sent one.
+fn Link.answer(mut l: Link, text: mc.Text, ok: bool) {
+    let .Some(origin) = l.origin.clone() else { return l.send(bedrock.wire.packet.Text { body: .Message { message: text.to_legacy() } }) }
+    l.send(bedrock.wire.packet.CommandOutput {
+        origin, successes: if ok { 1 } else { 0 }, messages: [bedrock.wire.OutputMessage { message: text.to_legacy(), success: ok }],
+    })
+}

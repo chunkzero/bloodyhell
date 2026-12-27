@@ -1,0 +1,81 @@
+/// Forms as dialogs.
+namespace java
+
+const ANSWER: str = "bloodyhell:form"
+
+fn dialog(number: u32, f: bloodyhell.Form) -> mc.Nbt {
+    let all: Vec<(str, mc.Nbt)> = [
+        ("type", .Str(if f.buttons.is_empty() { "minecraft:notice" } else { "minecraft:multi_action" })),
+        ("title", f.title.to_nbt()),
+        // The game goes on behind it.
+        ("pause", .Byte(0)),
+        ("body", .List([.Compound([("type", .Str("minecraft:plain_message")), ("contents", t.to_nbt())]) for t in f.body])),
+        ("inputs", .List([input(i, f.inputs[i]) for i in 0..f.inputs.len()])),
+    ]
+    if !f.buttons.is_empty() {
+        all.push(("actions", .List([button(number, i, f.buttons[i]) for i in 0..f.buttons.len()])))
+        all.push(("columns", .Int(1)))
+    }
+    if f.leave is .Some(b) { all.push((if f.buttons.is_empty() { "action" } else { "exit_action" }, button(number, f.buttons.len(), b))) }
+    .Compound(all)
+}
+
+priv fn button(number: u32, i: u64, b: bloodyhell.Button) -> mc.Nbt {
+    let what: Vec<(str, mc.Nbt)> = [("form", .Int(number.to_i32())), ("button", .Int(i.to_i32()))]
+    .Compound([
+        ("label", b.label.to_nbt()),
+        ("action", .Compound([("type", .Str("minecraft:dynamic/custom")), ("id", .Str(ANSWER)), ("additions", .Compound(what))])),
+    ])
+}
+
+/// The client refuses the whole packet, and leaves, if a value it starts with isn't allowed.
+priv fn input(i: u64, n: bloodyhell.Input) -> mc.Nbt {
+    let all: Vec<(str, mc.Nbt)> = [("key", .Str("i$i")), ("label", n.label.to_nbt())]
+    let kind = match n.kind {
+        .Toggle { on } => {
+            all.push(("initial", .Byte(if on { 1 } else { 0 })))
+            "boolean"
+        }
+        .Slider { min, max, step, value } => {
+            all.push(("start", .Float(min.to_f32())))
+            all.push(("end", .Float(max.to_f32())))
+            all.push(("initial", .Float(std.num.clamp(value ?? min, min, max).to_f32())))
+            if step > 0.0 { all.push(("step", .Float(step.to_f32()))) }
+            "number_range"
+        }
+        .Choice { options, chosen } => {
+            all.push(("options", .List([.Compound([
+                ("id", .Str("$o")), ("display", options[o].label.to_nbt()), ("initial", .Byte(if o == chosen { 1 } else { 0 })),
+            ]) for o in 0..options.len()])))
+            "single_option"
+        }
+        .Text { value, limit } => {
+            all.push(("initial", .Str(value.clone())))
+            all.push(("max_length", .Int(std.num.max(std.num.max(limit.to_i32(), units16(value)), 1))))
+            "text"
+        }
+    }
+    all.push(("type", .Str("minecraft:$kind")))
+    .Compound(all)
+}
+
+fn answer_form<G: bloodyhell.Game>(mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: java.wire.client.CustomClickAction) {
+    if a.id != ANSWER { return }
+    let (.Some(number), .Some(button)) = (whole(a.payload, "form"), whole(a.payload, "button")) else { return }
+    let values: Vec<str> = []
+    while a.payload.get_view("i${values.len()}") is .Some(v) {
+        values.push(match v {
+            .Byte(b) => if b != 0 { "true" } else { "false" },
+            .Float(n) => "$n",
+            .Str(t) => t.clone(),
+            _ => "",
+        })
+    }
+    s.fill_form(mut g, id, number.to_u32(), button.to_u64(), values)
+}
+
+priv fn whole(n: mc.Nbt, key: str) -> Option<i32> {
+    let .Some(v) = n.get_view(key) else { return .None }
+    if v is .Int(i) { if i >= 0 { return .Some(i) } }
+    .None
+}

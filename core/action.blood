@@ -9,8 +9,6 @@ const EYES: f64 = 1.62
 /// The most characters a chat message has, as on Java.
 const LONGEST_CHAT: u64 = 256
 
-const LONGEST_COMMAND: u64 = 32767
-
 pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
     if !to.is_sane() || (s.players.get_view(id) is .Some(p) && p.sent) { return }
     let _ = s.entities.modify(id) { e =>
@@ -43,11 +41,6 @@ pub fn Server.chat<G: Game>(mut s: Server, mut g: G, id: EntityId, text: str) {
     if text.char_count() > LONGEST_CHAT { return }
     let line = mc.Text.of("<${p.name}> $text")
     if g.on(mut s, .Chat { player: id, text: text.clone() }) is .Allow { s.say(s.everyone(), line) }
-}
-
-pub fn Server.command<G: Game>(mut s: Server, mut g: G, id: EntityId, line: str) {
-    if line.len() > LONGEST_COMMAND { return }
-    if g.on(mut s, .Command { player: id, line: line.clone() }) is .Allow { s.say([id], mc.Text.of("Unknown command: $line").colored(0xff5555)) }
 }
 
 /// Whether a player can reach a block of a loaded chunk, and in which world.
