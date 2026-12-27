@@ -1,0 +1,232 @@
+/// Worlds, light, digging and placing, as a game and its players use them.
+namespace bloodyhell.tests.worlds
+
+/// Gives chunks of stone up to y 63 and counts what it hears.
+struct Land { world: bloodyhell.WorldId, asked: u64 = 0, unloaded: u64 = 0, heard: Vec<mc.BlockPos> = [], keep: bool = false }
+
+impl bloodyhell.Game for Land {
+    fn on(mut g: Land, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => {
+                s.spawn(player, g.world, mc.Pos.new(0.5, 64.0, 0.5))
+                s.moved(player, mc.Pos.new(0.5, 64.0, 0.5), true)
+            }
+            .NeedChunk { world, at } => {
+                g.asked += 1
+                s.set_chunk(world, at, land(at))
+            }
+            .Unload { .. } => {
+                if g.keep { return .Deny }
+                g.unloaded += 1
+            }
+            .Neighbor { at, .. } => g.heard.push(at),
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+priv fn land(at: mc.ChunkPos) -> bloodyhell.Chunk {
+    let c = bloodyhell.Chunk.blank()
+    c.fill(0, 128, mc.block.STONE)
+    c
+}
+
+priv fn start(mut s: bloodyhell.Server, move w: bloodyhell.World) -> Land { Land { world: s.add_world(w) } }
+
+const NOBODY: bloodyhell.EntityId = bloodyhell.EntityId { raw: 0 }
+
+priv fn join(mut s: bloodyhell.Server, mut g: Land, name: str) -> bloodyhell.EntityId { s.join(mut g, .Java, name, mc.name_uuid(name)) ?? NOBODY }
+
+priv fn run(mut s: bloodyhell.Server, mut g: Land, ticks: u64) {
+    for _ in 0..ticks {
+        s.tick(mut g)
+        s.clear()
+    }
+}
+
+/// Where the light in two worlds differs, over a square of chunks.
+priv fn differs(s: bloodyhell.Server, a: bloodyhell.WorldId, b: bloodyhell.WorldId, size: i32) -> Option<mc.BlockPos> {
+    for x in 0..size * 16 { for z in 0..size * 16 { for y in 40..90i32 {
+        let p = mc.BlockPos.new(x, y, z)
+        if s.light(a, p) != s.light(b, p) { return .Some(p) }
+    } } }
+    .None
+}
+
+test "light after many changes is what it would be from scratch" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World { light: true })
+    for x in 0..2i32 { for z in 0..2i32 { s.set_chunk(g.world, mc.ChunkPos { x, z }, land(mc.ChunkPos { x, z })) } }
+    run(mut s, mut g, 5)
+    assert s.light(g.world, mc.BlockPos.new(3, 64, 3)) == (15, 0) && s.light(g.world, mc.BlockPos.new(3, 63, 3)) == (0, 0)
+    let stairs = mc.block.OAK_STAIRS.with("half", "top") ?? mc.block.AIR
+    let kinds: Vec<mc.Block> = [mc.block.AIR, mc.block.GLOWSTONE, mc.block.STONE, mc.block.TORCH, mc.block.OAK_LEAVES, mc.block.WATER, mc.block.OAK_SLAB, mc.block.GLASS]
+    kinds.push(stairs)
+    let seed: u64 = 12345
+    for round in 0..12u64 {
+        for _ in 0..120u64 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let p = mc.BlockPos.new((seed >> 33 & 31).to_i32(), 54 + (seed >> 40 & 15).to_i32(), (seed >> 48 & 31).to_i32())
+            assert s.set_block(g.world, p, kinds[(seed >> 56) % kinds.len()])
+        }
+        run(mut s, mut g, 1)
+        if round % 4 != 3 { continue }
+        let .Some(fresh) = s.copy_world(g.world) else { assert false }
+        for x in 0..2i32 { for z in 0..2i32 {
+            let at = mc.ChunkPos { x, z }
+            let .Some(c) = s.chunk(g.world, at) else { assert false }
+            let same = c.to_owned()
+            s.set_chunk(fresh, at, same)
+        } }
+        run(mut s, mut g, 5)
+        assert differs(s, g.world, fresh, 2) == .None
+    }
+}
+
+test "a chunk nobody sees goes, unless it was built on or the game keeps it" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World { unload_after: 40 })
+    let a = join(mut s, mut g, "a")
+    run(mut s, mut g, 40)
+    assert g.asked == 17 * 17
+    assert s.set_block(g.world, mc.BlockPos.new(1, 70, 1), mc.block.STONE)
+    s.teleport(a, mc.Pos.new(5000.0, 64.0, 0.0))
+    g.keep = true
+    run(mut s, mut g, 100)
+    assert g.unloaded == 0
+    g.keep = false
+    run(mut s, mut g, 30)
+    assert g.unloaded == 17 * 17 - 1 && s.block(g.world, mc.BlockPos.new(1, 70, 1)) == mc.block.STONE
+    // Someone who jumps on and on doesn't fill the memory.
+    for i in 0..400i32 {
+        s.teleport(a, mc.Pos.new(5000.0 + i.to_f64() * 400.0, 64.0, 0.0))
+        run(mut s, mut g, 1)
+    }
+    let .Some(w) = s.worlds.get_view(g.world) else { assert false }
+    assert w.loaded().len() < 1200
+}
+
+test "worlds that share chunks and worlds that copy them" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World {})
+    let at = mc.ChunkPos { x: 0, z: 0 }
+    s.set_chunk(g.world, at, land(at))
+    let .Some(shared) = s.share_world(g.world) else { assert false }
+    let .Some(copy) = s.copy_world(g.world) else { assert false }
+    let p = mc.BlockPos.new(1, 63, 1)
+    g.world = shared
+    let a = join(mut s, mut g, "a")
+    run(mut s, mut g, 40)
+    assert s.set_block(s.source(shared), p, mc.block.GLASS)
+    assert s.updates.len() == 1 && s.onlookers(shared, at) == [a]
+    assert s.block(shared, p) == mc.block.GLASS && s.block(copy, p) == mc.block.STONE
+    assert !s.remove_world(s.source(shared)) && !s.remove_world(shared) && s.remove_world(copy)
+    s.leave(mut g, a)
+    let source = s.source(shared)
+    assert s.remove_world(shared) && s.remove_world(source) && s.worlds.is_empty()
+}
+
+test "a batch can be undone, and waits for chunks that aren't there" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World {})
+    let at = mc.ChunkPos { x: 0, z: 0 }
+    s.set_chunk(g.world, at, land(at))
+    let sign = mc.BlockPos.new(2, 64, 2)
+    assert s.set_block(g.world, sign, mc.block.OAK_SIGN, .Compound([("is_waxed", .Byte(1))]))
+    let far = mc.BlockPos.new(17, 64, 2)
+    let changes = [bloodyhell.BlockChange { at: sign, block: mc.block.STONE }, bloodyhell.BlockChange { at: sign, block: mc.block.GLASS }, bloodyhell.BlockChange { at: far, block: mc.block.OAK_LOG }]
+    let undo = s.set_blocks(g.world, changes, true)
+    assert undo.len() == 2 && s.block(g.world, sign) == mc.block.GLASS && s.block_nbt(g.world, sign) == .End
+    let _ = s.set_blocks(g.world, undo)
+    assert s.block(g.world, sign) == mc.block.OAK_SIGN && s.block_nbt(g.world, sign) != .End
+    s.set_chunk(g.world, far.chunk(), land(far.chunk()))
+    assert s.block(g.world, far) == mc.block.OAK_LOG
+}
+
+test "a world is as high as its dimension" {
+    let s = bloodyhell.Server.new()
+    let nether = s.add_world(bloodyhell.World { dimension: .Nether })
+    let tall = s.add_dimension(bloodyhell.DimensionType { name: "test:tall", min_y: -128, sections: 40 })
+    let w = s.add_world(bloodyhell.World { dimension: tall })
+    let at = mc.ChunkPos { x: 0, z: 0 }
+    s.set_chunk(nether, at, bloodyhell.Chunk.blank(24))
+    s.set_chunk(w, at, bloodyhell.Chunk.blank(1))
+    assert !s.set_block(nether, mc.BlockPos.new(0, -1, 0), mc.block.STONE) && s.set_block(nether, mc.BlockPos.new(0, 255, 0), mc.block.STONE)
+    assert !s.set_block(nether, mc.BlockPos.new(0, 256, 0), mc.block.STONE)
+    assert s.set_block(w, mc.BlockPos.new(0, -128, 0), mc.block.STONE) && s.set_block(w, mc.BlockPos.new(0, 511, 0), mc.block.STONE)
+}
+
+test "neighbors hear of a change, and fences and stairs follow it" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World { neighbors: true, joins: true })
+    let at = mc.ChunkPos { x: 0, z: 0 }
+    s.set_chunk(g.world, at, land(at))
+    let p = mc.BlockPos.new(5, 64, 5)
+    assert s.set_block(g.world, p, mc.block.OAK_FENCE) && s.set_block(g.world, p.next(.East), mc.block.OAK_FENCE)
+    run(mut s, mut g, 1)
+    assert g.heard.contains(p) && g.heard.contains(p.next(.Down))
+    assert s.block(g.world, p).get("east") == .Some("true") && s.block(g.world, p).get("west") == .Some("false")
+    assert s.block(g.world, p.next(.East)).get("west") == .Some("true")
+}
+
+priv fn ground(x: i32, z: i32) -> mc.BlockPos { mc.BlockPos.new(x, 63, z) }
+
+/// What a player who looks this way gets when they click on top of the ground at 3 3 beside them.
+priv fn placed(mut s: bloodyhell.Server, mut g: Land, a: bloodyhell.EntityId, item: mc.Item, yaw: f32, on: mc.BlockPos, face: mc.Face = .Up, cursor: mc.Vec3 = mc.Vec3 { x: 0.5, y: 1.0, z: 0.5 }) -> mc.Block {
+    s.moved(a, mc.Pos.new(0.5, 64.0, 0.5, yaw), true)
+    s.set_slot(a, 0, bloodyhell.Stack { item, count: 64 })
+    s.use_block(mut g, a, on, face, cursor)
+    s.block(g.world, on.next(face))
+}
+
+test "what players place turns to them" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World { joins: true })
+    let a = join(mut s, mut g, "a")
+    run(mut s, mut g, 40)
+    assert placed(mut s, mut g, a, mc.item.OAK_STAIRS, 180.0, ground(3, 0)).facing() == .Some(.North)
+    assert placed(mut s, mut g, a, mc.item.FURNACE, 180.0, ground(3, 1)).facing() == .Some(.South)
+    assert placed(mut s, mut g, a, mc.item.OAK_LOG, 0.0, ground(3, 2)).get("axis") == .Some("y")
+    let wall = mc.BlockPos.new(3, 64, 2)
+    assert placed(mut s, mut g, a, mc.item.TORCH, 0.0, wall, .West) == (mc.block.WALL_TORCH.with("facing", "west") ?? mc.block.AIR)
+    assert placed(mut s, mut g, a, mc.item.OAK_SLAB, 0.0, wall, .South, mc.Vec3 { x: 0.5, y: 0.8, z: 1.0 }).get("type") == .Some("top")
+    let door = placed(mut s, mut g, a, mc.item.OAK_DOOR, 90.0, ground(-2, 0))
+    assert door.get("half") == .Some("lower") && s.block(g.world, mc.BlockPos.new(-2, 65, 0)).get("half") == .Some("upper")
+    let foot = placed(mut s, mut g, a, mc.item.RED_BED, 0.0, ground(-2, 2))
+    assert foot.get("part") == .Some("foot") && s.block(g.world, mc.BlockPos.new(-2, 64, 3)).get("part") == .Some("head")
+    assert s.set_block(g.world, mc.BlockPos.new(-2, 64, 3), mc.block.AIR)
+    run(mut s, mut g, 1)
+    assert s.block(g.world, mc.BlockPos.new(-2, 64, 2)).is_air()
+    let chest = placed(mut s, mut g, a, mc.item.CHEST, 180.0, ground(0, 3))
+    let _ = placed(mut s, mut g, a, mc.item.CHEST, 180.0, ground(1, 3))
+    run(mut s, mut g, 1)
+    assert chest.get("type") == .Some("single")
+    assert (s.block(g.world, mc.BlockPos.new(0, 64, 3)).get("type"), s.block(g.world, mc.BlockPos.new(1, 64, 3)).get("type")) == (.Some("right"), .Some("left"))
+    assert placed(mut s, mut g, a, mc.item.WHEAT, 0.0, ground(-3, -1)).is_air()
+    assert placed(mut s, mut g, a, mc.item.WHEAT_SEEDS, 0.0, ground(-3, -1)) == mc.block.WHEAT
+}
+
+test "digging takes its time" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World {})
+    let a = join(mut s, mut g, "a")
+    run(mut s, mut g, 40)
+    s.moved(a, mc.Pos.new(0.5, 64.0, 0.5), true)
+    let p = mc.BlockPos.new(1, 63, 1)
+    s.set_slot(a, 0, bloodyhell.Stack { item: mc.item.WOODEN_PICKAXE, count: 1 })
+    assert !s.touch(mut g, a, p, .Up)
+    run(mut s, mut g, 5)
+    s.dig(mut g, a, p)
+    assert s.block(g.world, p) == mc.block.STONE
+    assert !s.touch(mut g, a, p, .Up)
+    run(mut s, mut g, 22)
+    s.dig(mut g, a, p)
+    assert s.block(g.world, p).is_air()
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_PICKAXE).with { x => x.enchantments = [(mc.enchantment.EFFICIENCY, 3)] })
+    assert s.break_ticks(a, mc.block.STONE) == .Some(3)
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.STICK).with { x => x.tool = .Some(bloodyhell.Tool { rules: [bloodyhell.ToolRule { blocks: [mc.block.STONE], speed: 9.0 }] }) })
+    assert s.break_ticks(a, mc.block.STONE) == .Some(5) && s.break_ticks(a, mc.block.DIRT) == .Some(15)
+    s.set_mode(a, .Creative)
+    assert s.touch(mut g, a, p.next(.Down), .Up) && s.block(g.world, p.next(.Down)).is_air()
+}

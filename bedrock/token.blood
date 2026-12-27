@@ -3,7 +3,7 @@
 namespace bedrock
 
 /// `token` says who it is and `data` how it looks, as they came.
-struct Who { token: str, data: str, name: str, uuid: std.Uuid, skin: bedrock.wire.Skin }
+struct Who { token: str, data: str, name: str, language: str, uuid: std.Uuid, skin: bedrock.wire.Skin }
 
 /// A login's chain of tokens, then the token with the client's own data, each after its length.
 fn read_login(request: [u8]) -> Option<Who> {
@@ -15,13 +15,22 @@ fn read_login(request: [u8]) -> Option<Who> {
     if !token.is_empty() {
         let c = claims(token)?
         let id = text(c, "leguuid")
-        return .Some(Who { token, data, name: text(c, "xname"), uuid: if id.is_empty() { mc.name_uuid("pocket-auth-1-xuid:${text(c, "xid")}") } else { uuid(id) }, skin: skin(client) })
+        return .Some(Who {
+            token, data, name: text(c, "xname"), language: language(client), skin: skin(client),
+            uuid: if id.is_empty() { mc.name_uuid("pocket-auth-1-xuid:${text(c, "xid")}") } else { uuid(id) },
+        })
     }
     let chain = json(std.bytes.of_str(text(head, "Certificate")))?
     let links = chain.get_view("chain")?
     let last = claims(links.at_view(links.len().saturating_sub(1))?.as_str()?)?
     let who = last.get_view("extraData")?
-    .Some(Who { token: "", data, name: text(who, "displayName"), uuid: uuid(text(who, "identity")), skin: skin(client) })
+    .Some(Who { token: "", data, name: text(who, "displayName"), language: language(client), uuid: uuid(text(who, "identity")), skin: skin(client) })
+}
+
+/// As Java clients write it, `en_us`.
+priv fn language(client: std.json.Value) -> str {
+    let code = std.text.ascii_lower_str(text(client, "LanguageCode"))
+    if code.is_empty() || code.len() > 16 { "en_us" } else { code }
 }
 
 priv fn sized(mut r: std.bytes.Reader) -> Option<Vec<u8>> {
@@ -50,9 +59,12 @@ priv fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x
 
 priv fn blob(v: std.json.Value, key: str) -> Vec<u8> { (try std.enc.base64_decode_vec(std.bytes.of_str(text(v, key)), .Standard)).ok() ?? [] }
 
+/// Wrong sizes crash the clients of others.
+fn is_image(i: bedrock.wire.Image) -> bool { i.width <= 512 && i.height <= 512 && i.pixels.len() == i.width.to_u64() * i.height.to_u64() * 4 }
+
 priv fn picture(v: std.json.Value, width: str, height: str, data: str) -> bedrock.wire.Image {
     let i = bedrock.wire.Image { width: number(v, width), height: number(v, height), pixels: blob(v, data) }
-    if i.width <= 512 && i.height <= 512 && i.pixels.len() == (i.width * i.height * 4).to_u64() { i } else { bedrock.wire.Image {} }
+    if is_image(i) { i } else { bedrock.wire.Image {} }
 }
 
 /// Other clients draw this, so a picture whose size is a lie would hurt them.

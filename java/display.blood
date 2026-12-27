@@ -1,0 +1,199 @@
+/// Titles, sounds, boards and the rest of `bloodyhell.Display` as Java packets.
+namespace java
+
+fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Display) {
+    match d {
+        .Title { title: t } => {
+            put(mut o, java.wire.server.SetTitlesAnimation { fade_in: t.fade_in.to_i32(), stay: t.stay.to_i32(), fade_out: t.fade_out.to_i32() })
+            put(mut o, java.wire.server.SetSubtitleText { text: t.subtitle.clone() })
+            put(mut o, java.wire.server.SetTitleText { text: t.text.clone() })
+        }
+        .ClearTitle => put(mut o, java.wire.server.ClearTitles { reset_times: true }),
+        .Sound { sound: x, at } => put(mut o, java.wire.server.Sound {
+            sound: .Inline(java.wire.Sound { name: x.name.clone() }), source: source(x.source), x8: eighths(at.x), y8: eighths(at.y), z8: eighths(at.z),
+            volume: x.volume, pitch: x.pitch, seed: s.ticks.to_i64(),
+        }),
+        .SoundOn { sound: x, entity } => put(mut o, java.wire.server.SoundEntity {
+            sound: .Inline(java.wire.Sound { name: x.name.clone() }), source: source(x.source), entity: entity.raw.to_i32(), volume: x.volume, pitch: x.pitch, seed: s.ticks.to_i64(),
+        }),
+        .StopSound { name, source: from } => put(mut o, java.wire.server.StopSound { only: java.wire.SoundFilter {
+            source: if from is .Some(x) { .Some(source(x)) } else { .None }, name: if name.is_empty() { .None } else { .Some(name.clone()) },
+        } }),
+        .Particles { particles: p, at } => put(mut o, java.wire.server.LevelParticles {
+            particle: particle(p), override_limiter: p.far, always_show: p.far, x: at.x, y: at.y, z: at.z, count: p.count.to_i32(),
+            spread_x: p.spread.x.to_f32(), spread_y: p.spread.y.to_f32(), spread_z: p.spread.z.to_f32(), speed_x: p.speed, speed_y: p.speed, speed_z: p.speed,
+        }),
+        .WorldEvent { event, at, data } => {
+            // Heard everywhere, from the direction it is in.
+            let global = event == mc.world_event.SOUND_WITHER_BOSS_SPAWN || event == mc.world_event.SOUND_DRAGON_DEATH || event == mc.world_event.SOUND_END_PORTAL_SPAWN
+            put(mut o, java.wire.server.LevelEvent { event: event.id.to_i32(), pos: wire_pos(at), data, global })
+        }
+        .Bar { bar, part } => put(mut o, java.wire.server.BossEvent { id: bar_id(bar), action: match part {
+            .Show(b) => .Add { title: b.title.clone(), health: b.health, color: bar_color(b.color), overlay: notches(b.notches), flags: bar_flags(b) },
+            .Hide => .Remove,
+            .Title(t) => .Title(t.clone()),
+            .Health(h) => .Health(h),
+            .Style(b) => {
+                put(mut o, java.wire.server.BossEvent { id: bar_id(bar), action: .Flags(bar_flags(b)) })
+                .Style { color: bar_color(b.color), overlay: notches(b.notches) }
+            }
+        } }),
+        .Board { board, part } => put_board(mut o, "board${board.raw}", part),
+        .Team { team, part, names, .. } => put(mut o, java.wire.server.SetPlayerTeam { name: "team${team.raw}", action: match part {
+            .Show(t) => .Create { team: wire_team(t), members: names.clone() },
+            .Hide => .Remove,
+            .Look(t) => .Update(wire_team(t)),
+            .Join => .AddMembers(names.clone()),
+            .Leave => .RemoveMembers(names.clone()),
+        } }),
+        .ListText { header, footer } => put(mut o, java.wire.server.TabList { header: header.clone(), footer: footer.clone() }),
+        .Listing { player } => if s.players.get_view(player) is .Some(p) {
+            put_info(mut o, java.wire.PlayerParts { listed: true, latency: true, display_name: true, list_order: true }, p.uuid, p.name, p.mode, p.skin, p.listing)
+        },
+        .AddFake { fake: f } => {
+            put(mut o, java.wire.server.PlayerInfoRemove { players: [f.uuid] })
+            put_info(mut o, NEW, f.uuid, f.name, .Survival, f.skin, f.listing)
+        }
+        .DropFake { uuid } => put(mut o, java.wire.server.PlayerInfoRemove { players: [uuid] }),
+        .Skin { player, near } => {
+            let .Some(p) = s.players.get_view(player) else { return }
+            if near.is_some() { put(mut o, java.wire.server.RemoveEntities { ids: [player.raw.to_i32()] }) }
+            put(mut o, java.wire.server.PlayerInfoRemove { players: [p.uuid] })
+            put_listed(mut o, s, player)
+            if near is .Some(at) { put_entity(mut o, s, player, at) }
+        }
+        .Time { time, rate, .. } => put(mut o, java.wire.server.SetTime {
+            game_time: s.ticks.to_i64(), clocks: [java.wire.ClockUpdate { clock: synced_id("world_clock", c), ticks: time, rate } for c in ["overworld", "the_end"]],
+        }),
+        .Weather { rain, thunder } => {
+            put(mut o, java.wire.server.GameEvent { event: if rain > 0.0 { .StartRaining } else { .StopRaining } })
+            put(mut o, java.wire.server.GameEvent { event: .RainLevel, value: rain })
+            put(mut o, java.wire.server.GameEvent { event: .ThunderLevel, value: thunder })
+        }
+        .Border { border: b } => put(mut o, java.wire.server.InitializeBorder {
+            x: b.x, z: b.z, old_size: b.size, new_size: if b.left > 0 { b.to } else { b.size }, lerp_ticks: b.left.to_i64(),
+            warning_blocks: b.warn_blocks.to_i32(), warning_time: b.warn_seconds.to_i32(),
+        }),
+        .Pack { pack: p } => put(mut o, java.wire.server.ResourcePackPush { id: p.id, url: p.url.clone(), sha1: p.sha1.clone(), required: p.required, prompt: p.prompt.clone() }),
+        .DropPack { id } => put(mut o, java.wire.server.ResourcePackPop { id }),
+        .StoreCookie { key, value } => put(mut o, java.wire.server.StoreCookie { key: key.clone(), value: value.clone() }),
+        .AskCookie { key } => put(mut o, java.wire.server.CookieRequest { key: key.clone() }),
+        .Transfer { host, port } => put(mut o, java.wire.server.Transfer { host: host.clone(), port: port.to_i32() }),
+    }
+}
+
+const NEW: java.wire.PlayerParts = java.wire.PlayerParts { added: true, game_mode: true, listed: true, latency: true, display_name: true, list_order: true }
+
+fn put_info(mut o: std.bytes.Bytes, parts: java.wire.PlayerParts, id: std.Uuid, name: str, m: bloodyhell.GameMode, skin: bloodyhell.Skin, l: bloodyhell.Listing) {
+    put(mut o, java.wire.server.PlayerInfoUpdate { info: java.wire.PlayerInfo { parts, players: [java.wire.Player {
+        id, name: name.clone(), properties: textures(skin), game_mode: mode(m), listed: l.shown, latency: l.latency.to_i32(), display_name: l.name.clone(), list_order: l.order,
+    }] } })
+}
+
+priv fn put_board(mut o: std.bytes.Bytes, name: str, part: bloodyhell.BoardPart) {
+    match part {
+        .Show { place, board: b } => {
+            put(mut o, java.wire.server.SetObjective { name: name.clone(), action: .Create(objective(b)) })
+            for owner in b.lines.keys() { if b.lines.get_cloned(owner) is .Some(line) { put_line(mut o, name, owner, line) } }
+            put(mut o, java.wire.server.SetDisplayObjective { slot: match place { .Sidebar => .Sidebar, .List => .List, .BelowName => .BelowName }, objective: name.clone() })
+        }
+        .Hide => put(mut o, java.wire.server.SetObjective { name: name.clone(), action: .Remove }),
+        .Look { board: b, .. } => put(mut o, java.wire.server.SetObjective { name: name.clone(), action: .Update(objective(b)) }),
+        .Line { owner, line } => put_line(mut o, name, owner, line),
+        .DropLine { owner } => put(mut o, java.wire.server.ResetScore { owner: owner.clone(), objective: .Some(name.clone()) }),
+    }
+}
+
+priv fn objective(b: bloodyhell.Board) -> java.wire.Objective {
+    java.wire.Objective { name: b.title.clone(), kind: if b.hearts { .Hearts } else { .Integer }, format: number_format(b.format) }
+}
+
+priv fn put_line(mut o: std.bytes.Bytes, name: str, owner: str, l: bloodyhell.Row) {
+    let format: Option<java.wire.NumberFormat> = if l.format is .Some(f) { number_format(f) } else { .None }
+    put(mut o, java.wire.server.SetScore { owner: owner.clone(), objective: name.clone(), score: l.score, name: l.text.clone(), format })
+}
+
+priv fn number_format(f: bloodyhell.NumberFormat) -> Option<java.wire.NumberFormat> {
+    match f {
+        .Plain => .None,
+        .Blank => .Some(.Blank),
+        // Only a compound can be a style, and the client skips the words in it.
+        .Styled(t) => { let n = t.to_nbt(); .Some(.Styled(if n is .Compound(_) { n } else { .Compound([]) })) }
+        .Fixed(t) => .Some(.Fixed(t.clone())),
+    }
+}
+
+priv fn wire_team(t: bloodyhell.Team) -> java.wire.Team {
+    let color: Option<java.wire.TeamColor> = .None
+    if t.color is .Some(c) {
+        let r = std.bytes.Reader.new([mc.nearest_color(c).to_u8()])
+        color = java.wire.TeamColor.get(mut r)
+    }
+    java.wire.Team {
+        name: mc.Text {}, prefix: t.prefix.clone(), suffix: t.suffix.clone(), color,
+        name_tags: match t.name_tags { .Always => .Always, .Never => .Never, .HideForOtherTeams => .HideForOtherTeams, .HideForOwnTeam => .HideForOwnTeam },
+        collision: match t.collision { .Always => .Always, .Never => .Never, .PushOtherTeams => .PushOtherTeams, .PushOwnTeam => .PushOwnTeam },
+        flags: java.wire.TeamFlags { friendly_fire: t.friendly_fire, see_invisible_friends: t.see_invisible },
+    }
+}
+
+/// A particle with the data that its kind needs.
+priv fn particle(p: bloodyhell.Particles) -> java.wire.Particle {
+    let (color, block, scale) = (p.color.to_i32(), p.block.id.to_i32(), p.scale)
+    // Of the effects and leaves, alpha counts too.
+    let opaque = (p.color | 0xff00_0000).to_i32()
+    match p.kind.name() {
+        "block" => .Block(block),
+        "block_marker" => .BlockMarker(block),
+        "falling_dust" => .FallingDust(block),
+        "dust_pillar" => .DustPillar(block),
+        "block_crumble" => .BlockCrumble(block),
+        "geyser" => .Geyser { water_blocks: 1 },
+        "geyser_base" => .GeyserBase { water_blocks: 1, burst_impulse: scale },
+        "geyser_poof" => .GeyserPoof { water_blocks: 1, burst_impulse: scale },
+        "geyser_plume" => .GeyserPlume { water_blocks: 1 },
+        "dragon_breath" => .DragonBreath { power: scale },
+        "dust" => .Dust { color, scale },
+        "dust_color_transition" => .DustColorTransition { from: color, to: p.fade.to_i32(), scale },
+        "effect" => .Effect { color: opaque, power: scale },
+        "instant_effect" => .InstantEffect { color: opaque, power: scale },
+        "entity_effect" => .EntityEffect { color: opaque },
+        "tinted_leaves" => .TintedLeaves { color: opaque },
+        "flash" => .Flash { color: opaque },
+        "sculk_charge" => .SculkCharge { roll: scale },
+        "item" => .Item(java.wire.Stack { item: p.item.id.to_i32(), count: 1 }),
+        "vibration" => .Vibration(.Block { pos: wire_pos(p.target.block()), ticks: p.ticks.to_i32() }),
+        "trail" => .Trail { target: vec3(p.target), color, ticks: p.ticks.to_i32() },
+        "current_down" => .CurrentDown { radius: scale },
+        "bubble_column_up" => .BubbleColumnUp { pop_chance: scale },
+        "shriek" => .Shriek { delay: p.ticks.to_i32() },
+        _ => {
+            // The others are nothing but their number.
+            let raw = std.bytes.Bytes.new()
+            mc.put_varint(mut raw, p.kind.id.to_i32())
+            let r = std.bytes.Reader.new(raw)
+            java.wire.Particle.get(mut r) ?? .Poof
+        }
+    }
+}
+
+priv fn eighths(v: f64) -> i32 { (v * 8.0).floor().to_i32() }
+
+priv fn source(x: bloodyhell.SoundSource) -> java.wire.SoundSource {
+    match x {
+        .Master => .Master, .Music => .Music, .Records => .Records, .Weather => .Weather, .Blocks => .Blocks, .Hostile => .Hostile,
+        .Neutral => .Neutral, .Players => .Players, .Ambient => .Ambient, .Voice => .Voice, .Ui => .Ui,
+    }
+}
+
+priv fn bar_color(c: bloodyhell.BarColor) -> java.wire.BossColor {
+    match c { .Pink => .Pink, .Blue => .Blue, .Red => .Red, .Green => .Green, .Yellow => .Yellow, .Purple => .Purple, .White => .White }
+}
+
+priv fn notches(n: bloodyhell.Notches) -> java.wire.BossOverlay {
+    match n { .None => .Progress, .Six => .Notched6, .Ten => .Notched10, .Twelve => .Notched12, .Twenty => .Notched20 }
+}
+
+priv fn bar_flags(b: bloodyhell.BossBar) -> java.wire.BossFlags { java.wire.BossFlags { darken_sky: b.dark_sky, music: b.boss_music, fog: b.fog } }
+
+priv fn bar_id(b: bloodyhell.BarId) -> std.Uuid { std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 | b.raw.to_u64() } }

@@ -1,0 +1,268 @@
+/// Titles, sounds, boards and the rest of `bloodyhell.Display` as Bedrock packets.
+namespace bedrock
+
+fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, s: bloodyhell.Server, d: bloodyhell.Display) {
+    match d {
+        .Title { title: t } => {
+            add(mut o, bedrock.wire.packet.SetTitle { action: .Durations, fade_in: t.fade_in.to_i32(), stay: t.stay.to_i32(), fade_out: t.fade_out.to_i32() })
+            add(mut o, bedrock.wire.packet.SetTitle { action: .Subtitle, text: t.subtitle.to_legacy() })
+            // A subtitle needs a title that isn't empty.
+            let text = t.text.to_legacy()
+            add(mut o, bedrock.wire.packet.SetTitle { action: .Title, text: if text.is_empty() { " " } else { text } })
+        }
+        .ClearTitle => add(mut o, bedrock.wire.packet.SetTitle { action: .Clear }),
+        .Sound { sound, at } => if heard(sound, at) is .Some(sound) { add(mut o, bedrock.wire.packet.PlaySound { sound }) },
+        .SoundOn { sound, entity } => if s.entities.get_view(entity) is .Some(e) && heard(sound, e.pos.at) is .Some(sound) {
+            add(mut o, bedrock.wire.packet.PlaySound { sound: bedrock.wire.Sound { attach_to: .Some(bedrock.wire.SoundTarget { runtime_id: entity.raw.to_u64() }), ..sound } })
+        },
+        .StopSound { name, .. } => {
+            let own = sound_name(name)
+            if name.is_empty() || !own.is_empty() { add(mut o, bedrock.wire.packet.StopSound { name: own, all: name.is_empty(), music: name.is_empty() }) }
+        }
+        .WorldEvent { event, at, data } => put_world_event(mut o, event, at, data),
+        .Board { board, part } => put_board(mut o, s, "board${board.raw}", part),
+        .AddFake { fake: f } => {
+            let skin = if f.skin.pixels.is_empty() { plain_skin() } else { painted(f.skin) }
+            add(mut o, bedrock.wire.packet.PlayerList { entries: [.Add { uuid: f.uuid, unique_id: f.uuid.lo.to_i64(), name: f.name.clone(), skin }] })
+        }
+        .DropFake { uuid } => add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid }] }),
+        .Skin { player, .. } => if s.players.get_view(player) is .Some(p) { add(mut o, bedrock.wire.packet.PlayerSkin { uuid: p.uuid, skin: skin_of(skins, p) }) },
+        .Time { time, rate, new } => {
+            if new { add(mut o, bedrock.wire.packet.GameRulesChanged { rules: [bedrock.wire.GameRule { name: "dodaylightcycle", value: .Bool(rate == 1.0) }] }) }
+            // Eight days, after which the moon starts over.
+            add(mut o, bedrock.wire.packet.SetTime { time: ((time % 192000 + 192000) % 192000).to_i32() })
+        }
+        .Weather { rain, thunder } => for (level, start, stop) in [(rain, 3001i32, 3003i32), (thunder, 3002, 3004)] {
+            add(mut o, bedrock.wire.packet.LevelEvent { event: if level > 0.0 { start } else { stop }, data: (level * 65535.0).to_i32() })
+        },
+        .Transfer { host, port } => add(mut o, bedrock.wire.packet.Transfer { address: host.clone(), port }),
+        // Those in `own_display` and `tag`, and what Bedrock doesn't have.
+        .Bar { .. } | .Particles { .. } | .Team { .. } | .AskCookie { .. } => (),
+        .ListText { .. } | .Listing { .. } | .Border { .. } | .Pack { .. } | .DropPack { .. } | .StoreCookie { .. } => (),
+    }
+}
+
+/// What depends on where the player is, or changes the connection.
+fn own_display(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, d: bloodyhell.Display) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    match d {
+        .Bar { bar, part } => {
+            let unique_id = bar.raw.to_i64()
+            match part {
+                .Show(b) => {
+                    // A bar belongs to an entity, so each gets one that nobody can see.
+                    l.send(bedrock.wire.packet.AddActor {
+                        unique_id, runtime_id: bar.raw.to_u64(), kind: "minecraft:creeper", pos: e.pos.at.sub(mc.Vec3.new(0.0, 10.0, 0.0)),
+                        metadata: [bedrock.wire.Meta { key: .Scale, value: .Float(0.0) }, bedrock.wire.Meta { key: .Width, value: .Float(0.0) }, bedrock.wire.Meta { key: .Height, value: .Float(0.0) }],
+                    })
+                    l.send(bedrock.wire.packet.BossEvent { unique_id, action: .Show, title: b.title.to_legacy(), health: b.health, color: bar_color(b.color), overlay: notches(b.notches) })
+                }
+                .Hide => {
+                    l.send(bedrock.wire.packet.BossEvent { unique_id, action: .Hide })
+                    l.send(bedrock.wire.packet.RemoveActor { unique_id })
+                }
+                .Title(t) => l.send(bedrock.wire.packet.BossEvent { unique_id, action: .Title, title: t.to_legacy() }),
+                .Health(health) => l.send(bedrock.wire.packet.BossEvent { unique_id, action: .Health, health }),
+                .Style(b) => l.send(bedrock.wire.packet.BossEvent { unique_id, action: .Appearance, color: bar_color(b.color), overlay: notches(b.notches) }),
+            }
+        }
+        .Particles { particles, at } => if s.worlds.get_view(e.world) is .Some(w) { l.draw(s, particles, at, dimension(w.dimension).to_u8()) },
+        .AskCookie { key } => l.asked.push(key.clone()),
+        _ => (),
+    }
+}
+
+/// Names look different to each player with teams, so whoever is in one gets their name tag again after anything that sets it.
+fn Link.tag(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: bloodyhell.Update) {
+    let (who, any): (Vec<bloodyhell.EntityId>, bool) = match u {
+        .Show { entity, .. } | .Look { entity } | .Leash { entity } | .Effect { entity, .. } | .Attribute { entity, .. } => ([entity], false),
+        .Unride { rider, .. } => ([rider], false),
+        .Ride { vehicle } => (if s.entities.get_view(vehicle) is .Some(v) { v.passengers.clone() } else { return }, false),
+        .Display(.Team { members, .. }) => (members.clone(), true),
+        _ => return,
+    }
+    for m in who {
+        let team = s.team_of(m, id)
+        let .Some(e) = s.entities.get_view(m) else { continue }
+        if m == id || (team.is_none() && !any) { continue }
+        let name = if e.name is .Some(n) { n.to_legacy() } else if s.players.get_view(m) is .Some(p) { p.name.clone() } else { continue }
+        if team is .Some(t) {
+            let ours = t.members.contains(id)
+            let hidden = match t.name_tags { .Always => false, .Never => true, .HideForOtherTeams => !ours, .HideForOwnTeam => ours }
+            let color = if t.color is .Some(c) { mc.Text { text: name, color: .Some(c) }.to_legacy() } else { name }
+            name = if hidden { "" } else { std.text.join([x.clone() for x in [t.prefix.to_legacy(), color, t.suffix.to_legacy()] if !x.is_empty()], "\u{a7}r") }
+        }
+        l.send(bedrock.wire.packet.SetActorData { runtime_id: m.raw.to_u64(), metadata: [bedrock.wire.Meta { key: .Name, value: .Str(name) }] })
+    }
+}
+
+/// Bedrock's name for a sound: from the table for Java's, and as it is for those of a resource pack. Empty if it has none.
+priv fn sound_name(name: str) -> str { if mc.Sound.find(name) is .Some(x) { bedrock.data.SOUND[x.id].clone() } else { name.clone() } }
+
+priv fn heard(x: bloodyhell.Sound, at: mc.Vec3) -> Option<bedrock.wire.Sound> {
+    let sound = bedrock.wire.Sound { name: sound_name(x.name), pos: at, volume: x.volume, pitch: x.pitch }
+    if sound.name.is_empty() { return .None }
+    let .Some(known) = mc.Sound.find(x.name) else { return .Some(sound) }
+    for t in bedrock.data.TUNED {
+        if t.sound == known.id {
+            sound.volume *= t.volume
+            sound.pitch *= t.pitch
+        }
+    }
+    .Some(sound)
+}
+
+/// World events that are particles, with the level event that comes closest.
+const DRAWN: [(mc.WorldEvent, i32); 28] = [
+    (mc.world_event.PARTICLES_AND_SOUND_DESTROY_BLOCK, 2001), (mc.world_event.PARTICLES_DESTROY_BLOCK, 2021),
+    (mc.world_event.PARTICLES_SHOOT_SMOKE, 2000), (mc.world_event.PARTICLES_SHOOT_WHITE_SMOKE, 3609),
+    (mc.world_event.PARTICLES_SPELL_POTION_SPLASH, 2002), (mc.world_event.PARTICLES_INSTANT_POTION_SPLASH, 2002),
+    (mc.world_event.PARTICLES_EYE_OF_ENDER_DEATH, 2003), (mc.world_event.PARTICLES_MOBBLOCK_SPAWN, 2004),
+    (mc.world_event.PARTICLES_AND_SOUND_PLANT_GROWTH, 2005), (mc.world_event.COMPOSTER_FILL, 2005),
+    (mc.world_event.LAVA_FIZZ, 2016), (mc.world_event.REDSTONE_TORCH_BURNOUT, 2016), (mc.world_event.END_PORTAL_FRAME_FILL, 2016),
+    (mc.world_event.PARTICLES_WATER_EVAPORATING, 2020), (mc.world_event.ANIMATION_END_GATEWAY_SPAWN, 2025), (mc.world_event.DRIPSTONE_DRIP, 2028),
+    (mc.world_event.PARTICLES_WAX_ON, 2030), (mc.world_event.PARTICLES_WAX_OFF, 2031), (mc.world_event.PARTICLES_SCRAPE, 2032),
+    (mc.world_event.PARTICLES_ELECTRIC_SPARK, 2033), (mc.world_event.PARTICLES_TRIAL_SPAWNER_DETECT_PLAYER, 3611),
+    (mc.world_event.PARTICLES_TRIAL_SPAWNER_SPAWN, 3612), (mc.world_event.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM, 3613),
+    (mc.world_event.PARTICLES_TRIAL_SPAWNER_DETECT_PLAYER_OMINOUS, 3615), (mc.world_event.ANIMATION_VAULT_ACTIVATE, 9811),
+    (mc.world_event.ANIMATION_VAULT_DEACTIVATE, 9812), (mc.world_event.ANIMATION_VAULT_EJECT_ITEM, 9813), (mc.world_event.ANIMATION_SPAWN_COBWEB, 9814),
+]
+
+/// Where smoke flies, from Java's down, up, north, south, west and east.
+const SMOKE: [i32; 6] = [4, 4, 1, 7, 3, 5]
+
+priv fn put_world_event(mut o: Vec<Vec<u8>>, event: mc.WorldEvent, at: mc.BlockPos, data: i32) {
+    let pos = at.center()
+    for p in bedrock.data.PLAYED {
+        if p.world_event != event.id { continue }
+        if p.level != 0 { add(mut o, bedrock.wire.packet.LevelEvent { event: p.level, pos }) } else if !p.event.is_empty() {
+            add(mut o, bedrock.wire.packet.LevelSoundEvent { sound: p.event.clone(), pos, actor_type: p.actor.clone() })
+        } else { add(mut o, bedrock.wire.packet.PlaySound { sound: bedrock.wire.Sound { name: p.sound.clone(), pos, volume: p.volume, pitch: p.pitch } }) }
+    }
+    for (known, level) in DRAWN {
+        if known != event { continue }
+        let data = match level {
+            2001 | 2021 => if mc.Block.from_id(data.to_i64()) is .Some(b) { block_id(b) } else { return },
+            2000 | 3609 => if data >= 0 && data < 6 { SMOKE[data.to_u64()] } else { 4 },
+            _ => data,
+        }
+        add(mut o, bedrock.wire.packet.LevelEvent { event: level, pos, data })
+        if level == 2016 { add(mut o, bedrock.wire.packet.LevelSoundEvent { sound: "extinguish.fire", pos }) }
+    }
+}
+
+const MOST_PARTICLES: u32 = 32
+
+/// Level events that draw one of the older particles start here.
+const OLD_PARTICLE: i32 = 0x4000
+
+/// Bedrock draws one at a time, so spreading them out is left to us.
+priv fn Link.draw(mut l: Link, s: bloodyhell.Server, p: bloodyhell.Particles, at: mc.Vec3, dimension: u8) {
+    let old: Option<(i32, i32)> = match p.kind.name() {
+        "block" | "block_marker" => .Some((2014, block_id(p.block))),
+        "falling_dust" => .Some((OLD_PARTICLE | 33, block_id(p.block))),
+        "dust" | "dust_color_transition" => .Some((OLD_PARTICLE | 33, (p.color | 0xff00_0000).to_i32())),
+        "item" => .Some((OLD_PARTICLE | 14, bedrock.data.ITEM[p.item.id].to_i32() << 16 | bedrock.data.ITEM_DATA[p.item.id].to_i32())),
+        "elder_guardian" => .Some((2006, 0)),
+        "item_cobweb" => .Some((9814, 0)),
+        _ => .None,
+    }
+    let name = match p.kind.name() {
+        "effect" | "instant_effect" | "entity_effect" => "minecraft:mobspell_emitter",
+        "tinted_leaves" => "minecraft:biome_tinted_leaves_particle",
+        _ => bedrock.data.PARTICLE[p.kind.id].clone(),
+    }
+    if old.is_none() && name.is_empty() { return }
+    let fixed = bedrock.data.PARTICLE_COLOR[p.kind.id]
+    let colored = fixed >= 0 || name == "minecraft:mobspell_emitter" || name == "minecraft:biome_tinted_leaves_particle"
+    let molang: Option<Vec<u8>> = if colored { .Some(color_variable(if fixed >= 0 { fixed.to_u32() } else { p.color })) } else { .None }
+    let dice = s.ticks.to_u32()
+    for i in 0..std.num.max(std.num.min(p.count, MOST_PARTICLES), 1) {
+        let off = [0.0f64; 3]
+        if p.count > 1 { for k in 0..3u64 {
+            dice = dice.wrapping_mul(1664525).wrapping_add(1013904223)
+            off[k] = (dice >> 16).to_f64() / 32768.0 - 1.0
+        } }
+        let pos = at.add(mc.Vec3.new(p.spread.x * off[0], p.spread.y * off[1], p.spread.z * off[2]))
+        if old is .Some((event, data)) { l.send(bedrock.wire.packet.LevelEvent { event, pos, data }) } else {
+            l.send(bedrock.wire.packet.SpawnParticleEffect { dimension, pos, name: name.clone(), molang: molang.clone() })
+        }
+    }
+}
+
+priv fn color_variable(rgb: u32) -> Vec<u8> {
+    let parts: Vec<str> = []
+    for (name, shift) in [("r", 16u32), ("g", 8), ("b", 0)] {
+        parts.push("{\"name\":\".$name\",\"value\":{\"type\":\"float\",\"value\":${(rgb >> shift & 0xff).to_f32() / 255.0}}}")
+    }
+    let json = "[{\"name\":\"variable.color\",\"value\":{\"type\":\"member_array\",\"value\":[${std.text.join(parts, ",")},{\"name\":\".a\",\"value\":{\"type\":\"float\",\"value\":1.0}}]}}]"
+    std.slice.to_vec(std.bytes.of_str(json))
+}
+
+priv fn put_board(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, name: str, part: bloodyhell.BoardPart) {
+    let remove = bedrock.wire.packet.RemoveObjective { objective: name.clone() }
+    match part {
+        .Show { place, board } => show_board(mut o, s, name, place, board),
+        .Look { place, board } => {
+            add(mut o, remove)
+            show_board(mut o, s, name, place, board)
+        }
+        .Hide => add(mut o, remove),
+        // A line can't be replaced, only removed and added.
+        .Line { owner, line } => {
+            add(mut o, bedrock.wire.packet.SetScore { entries: [.Remove { id: line_id(name, owner), objective: .Some(name.clone()) }] })
+            add(mut o, bedrock.wire.packet.SetScore { entries: [score(s, name, owner, line)] })
+        }
+        .DropLine { owner } => add(mut o, bedrock.wire.packet.SetScore { entries: [.Remove { id: line_id(name, owner), objective: .Some(name.clone()) }] }),
+    }
+}
+
+priv fn show_board(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, name: str, place: bloodyhell.BoardPlace, b: bloodyhell.Board) {
+    let slot = match place { .Sidebar => "sidebar", .List => "list", .BelowName => "belowname" }
+    add(mut o, bedrock.wire.packet.SetDisplayObjective { slot, objective: name.clone(), title: b.title.to_legacy() })
+    let entries: Vec<bedrock.wire.ScoreEntry> = []
+    for owner in b.lines.keys() { if b.lines.get_cloned(owner) is .Some(line) { entries.push(score(s, name, owner, line)) } }
+    if !entries.is_empty() { add(mut o, bedrock.wire.packet.SetScore { entries }) }
+}
+
+/// Only a score that belongs to a player shows in the list and below names.
+priv fn score(s: bloodyhell.Server, name: str, owner: str, l: bloodyhell.Row) -> bedrock.wire.ScoreEntry {
+    let id = line_id(name, owner)
+    if l.text.is_none() { for p in s.players.values_view() { if p.name == owner { return .Player { id, objective: name.clone(), score: l.score, unique_id: p.id.raw.to_i64() } } } }
+    let words = if l.text is .Some(t) { t.to_legacy() } else { owner.clone() }
+    if l.format is .Some(.Fixed(t)) { words = "$words\u{a7}r ${t.to_legacy()}" }
+    // Lines that look the same become one, and empty ones are the usual case.
+    if words.is_empty() {
+        let digit = (l.score & 15).to_u64()
+        words = "\u{a7}${"0123456789abcdef"[digit..digit + 1]}"
+    }
+    .Name { id, objective: name.clone(), score: l.score, name: words }
+}
+
+priv fn line_id(name: str, owner: str) -> i64 { (mc.name_uuid("$name/$owner").lo >> 2).to_i64() }
+
+/// The skin the game gave a player, or the one they brought along.
+fn skin_of(skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, p: bloodyhell.Player) -> bedrock.wire.Skin {
+    if !p.skin.pixels.is_empty() { painted(p.skin) } else { skins.get_cloned(p.id) ?? plain_skin() }
+}
+
+priv fn painted(x: bloodyhell.Skin) -> bedrock.wire.Skin {
+    if x.pixels.len() != 64 * 64 * 4 { return plain_skin() }
+    let h = std.crypto.Sha256.new()
+    h.update(x.pixels)
+    // Clients keep skins by their id.
+    let id = std.enc.hex_32(h.finish())
+    let form = if x.slim { "geometry.humanoid.customSlim" } else { "geometry.humanoid.custom" }
+    bedrock.wire.Skin {
+        id: id.clone(), full_id: id, image: bedrock.wire.Image { width: 64, height: 64, pixels: x.pixels.clone() }, arm_size: if x.slim { .Slim } else { .Wide },
+        resource_patch: std.slice.to_vec(std.bytes.of_str("{\"geometry\":{\"default\":\"$form\"}}")), trusted: .Some(true),
+    }
+}
+
+priv fn bar_color(c: bloodyhell.BarColor) -> bedrock.wire.BossColor {
+    match c { .Pink => .Pink, .Blue => .Blue, .Red => .Red, .Green => .Green, .Yellow => .Yellow, .Purple => .Purple, .White => .White }
+}
+
+priv fn notches(n: bloodyhell.Notches) -> bedrock.wire.BossOverlay {
+    match n { .None => .Progress, .Six => .Notched6, .Ten => .Notched10, .Twelve => .Notched12, .Twenty => .Notched20 }
+}

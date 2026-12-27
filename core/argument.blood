@@ -239,27 +239,54 @@ impl Arg for mc.Block {
     }
 }
 
-/// An item with data: `diamond_sword[damage=5,custom_name="Fang"]`. What the data means is up to the game.
-@derive(Eq)
-pub struct ItemData { pub item: mc.Item, pub data: Vec<(str, mc.Nbt)> = [] }
-
-impl Arg for ItemData {
+/// One item with components under vanilla's names, which Java clients complete and check:
+/// `diamond_sword[damage=5,custom_name="Fang",enchantments={sharpness:3}]`.
+impl Arg for Stack {
     fn shape(_o: Limits) -> Shape { .Value(.Item) }
-    fn read(mut r: Line, _s: Server, _o: Limits) -> ItemData fails { BadCommand } {
+    fn read(mut r: Line, _s: Server, _o: Limits) -> Stack fails { BadCommand } {
         let word = r.some_token()?
         let .Some((name, options)) = with_options(word) else { fail r.bad("This item's data isn't complete") }
         let item = mc.Item.find(name) ?? fail r.bad("There is no item called $name")
-        let data: Vec<(str, mc.Nbt)> = []
-        for (key, value) in options { data.push((key.clone(), mc.parse_snbt(value) ?? fail r.bad("The value of $key can't be read"))) }
-        ItemData { item, data }
+        let x = Extra {}
+        for (key, value) in options {
+            let v = mc.parse_snbt(value) ?? fail r.bad("The value of $key can't be read")
+            if !x.put(key.strip_prefix("minecraft:") ?? key, v) { fail r.bad("$name can't have $key=$value") }
+        }
+        Stack.of(item).wearing(x)
     }
+}
+
+/// Whether the component is known and the value fits.
+priv fn Extra.put(mut x: Extra, key: str, v: mc.Nbt) -> bool {
+    match v {
+        .Int(n) => match key {
+            "damage" if n >= 0 && n <= 65535 => x.damage = n.to_u16(),
+            "max_stack_size" if n >= 1 && n <= 99 => x.limit = .Some(n.to_u8()),
+            "dyed_color" if n >= 0 && n <= 0xffffff => x.color = .Some(n.to_u32()),
+            _ => return false,
+        },
+        .Byte(b) if key == "enchantment_glint_override" => x.glint = .Some(b != 0),
+        .Str(name) if key == "item_model" => x.model = .Some(name.clone()),
+        .Str(_) | .Compound(_) if key == "custom_name" => x.name = .Some(mc.Text.from_nbt(v)),
+        .List(lines) if key == "lore" => x.lore = [mc.Text.from_nbt(l) for l in lines],
+        .Compound(_) if key == "unbreakable" => x.unbreakable = true,
+        .Compound(_) if key == "custom_data" => x.data = .Some(v.clone()),
+        .Compound(parts) if key == "enchantments" => for part in parts {
+            let .Some(e) = mc.Enchantment.find(part.0) else { return false }
+            let .Int(level) = part.1 else { return false }
+            if level < 1 || level > 255 { return false }
+            x.enchantments.push((e, level.to_u8()))
+        },
+        _ => return false,
+    }
+    true
 }
 
 impl Arg for mc.Item {
     fn shape(_o: Limits) -> Shape { .Value(.Item) }
     fn read(mut r: Line, s: Server, o: Limits) -> mc.Item fails { BadCommand } {
-        let i = Arg.read<ItemData>(mut r, s, o)?
-        if !i.data.is_empty() { fail r.bad("The item can't have data here") }
+        let i = Arg.read<Stack>(mut r, s, o)?
+        if i.extra is .Some(_) { fail r.bad("The item can't have data here") }
         i.item
     }
 }

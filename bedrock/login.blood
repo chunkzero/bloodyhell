@@ -24,13 +24,35 @@ struct Link {
     /// Turns spent waiting for the issuer's keys.
     patience: u32 = 0
     player: Option<bloodyhell.EntityId> = .None
+    window: Window = Window {}
     /// It got the packets that start the game.
     entered: bool = false
     spawned: bool = false
     /// How far it asked to see this turn.
     radius: Option<i32> = .None
+    /// A block that broke at a touch, whose end the client will announce as well.
+    broken: Option<mc.BlockPos> = .None
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
+    /// The world and dimension it was last sent to.
+    world: Option<bloodyhell.WorldId> = .None
+    dimension: i32 = 0
+    /// Changes of dimension it hasn't confirmed, and whether `later` waits for them.
+    changes: Vec<bool> = []
+    /// Packets for after each of those that it waits for.
+    later: Vec<Vec<Vec<u8>>> = []
+    /// Loading screens so far, which are told apart by number.
+    screens: u32 = 0
+    dead: bool = false
+    /// When it was asked for an answer, in nanoseconds, or 0 once it has given one.
+    pinged: u64 = 0
+    /// Packs it has yet to get, as places in the options, and the pieces it asked for of the first.
+    packs: Vec<u64> = []
+    pieces: Vec<u64> = []
+    /// Cookies the game asked for. Bedrock has none, and the game hears so in the next turn.
+    asked: Vec<str> = []
+    /// When it may change its skin again.
+    skin_at: u64 = 0
     /// Of their last command, whose answers have to name it.
     origin: Option<bedrock.wire.CommandOrigin> = .None
     /// Packets to send this turn.
@@ -39,12 +61,21 @@ struct Link {
     closing: bool = false
 }
 
-fn Link.new() -> Link { Link { who: Who { token: "", data: "", name: "", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
+fn Link.new() -> Link { Link { who: Who { token: "", data: "", name: "", language: "en_us", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
 
-fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.out.push(bedrock.wire.put_packet(p)) }
+fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.push(bedrock.wire.put_packet(p)) }
+
+/// How many packets wait for a client that doesn't say it has changed dimension.
+const LATEST: u64 = 8192
+
+fn Link.push(mut l: Link, move packet: Vec<u8>) {
+    let n = l.later.len()
+    if n == 0 { l.out.push(packet) } else if l.later[n - 1].len() < LATEST { l.later[n - 1].push(packet) } else { l.refuse(mc.Text.of("Took too long to change worlds")) }
+}
 
 /// Tells the client why it can't stay.
 fn Link.refuse(mut l: Link, why: mc.Text) {
+    l.later.clear()
     l.send(bedrock.wire.packet.Disconnect { reason: .Kicked, message: .Message { message: why.to_legacy() } })
     l.closing = true
 }
@@ -59,13 +90,13 @@ fn Link.work<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, accounts: 
         done += 1
         l.waiting -= raw.len()
         l.effort += raw.len()
-        if !handle(mut l, mut skins, mut s, mut g, raw) { l.closing = true }
+        if !handle(mut l, options, mut skins, mut s, mut g, raw) { l.closing = true }
     }
     l.inbox.drop_front(done)
     if l.closing { return }
     l.resize(mut s)
     if l.stage is .Account { l.check(options, accounts, unix, mut s, mut g) }
-    if l.stage is .Game { l.settle(s) }
+    if l.stage is .Game { l.settle(options, s) }
     if l.player is .None && l.age > options.limits.login { l.closing = true }
 }
 
@@ -92,7 +123,7 @@ priv fn Link.knock<G: bloodyhell.Game>(mut l: Link, options: Options, mut s: blo
     }))
 }
 
-priv fn Link.settle(mut l: Link, s: bloodyhell.Server) {
+priv fn Link.settle(mut l: Link, options: Options, s: bloodyhell.Server) {
     let .Some(id) = l.login else { return }
     let .Some(who) = s.logins.get_view(id) else { return }
     match who.answer {
@@ -101,13 +132,13 @@ priv fn Link.settle(mut l: Link, s: bloodyhell.Server) {
         .Allowed => {
             l.stage = .Packs
             l.send(bedrock.wire.packet.PlayStatus { status: .LoginSuccess })
-            l.send(bedrock.wire.packet.ResourcePacksInfo {})
+            l.send(packs_info(options.packs, options.require_packs))
         }
     }
 }
 
 /// Takes one message. False ends the connection at once.
-fn handle<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
+fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
     let .Some(packets) = bedrock.wire.unbatch(raw, l.settled) else { return false }
     for bytes in packets {
         // One that can't be read is of no use to the server, but newer clients may send some.
@@ -116,13 +147,14 @@ fn handle<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.Entit
         if l.closing { return true }
         if l.stage is .Play {
             let .Some(id) = l.player else { return false }
-            if g.incoming(mut s, Player { id }, mut p) is .Allow { play(mut l, mut s, mut g, id, p) }
-        } else if !greet(mut l, mut skins, mut s, mut g, p) { return false }
+            if g.incoming(mut s, Player { id }, mut p) is .Deny { continue }
+            if p is .PlayerSkin(p) { l.dress(mut skins, mut s, id, p.skin) } else { play(mut l, mut s, mut g, id, p) }
+        } else if !greet(mut l, options, mut skins, mut s, mut g, p) { return false }
     }
     true
 }
 
-priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, p: bedrock.wire.packet.Any) -> bool {
+priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, p: bedrock.wire.packet.Any) -> bool {
     match p {
         .RequestNetworkSettings(r) => {
             if l.settled { return false }
@@ -143,7 +175,7 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
         .ResourcePackClientResponse(r) => match r.response {
             _ if l.stage != .Packs => return false,
             .Refused => return false,
-            .AllDownloaded => l.send(bedrock.wire.packet.ResourcePackStack { game_version: VERSION }),
+            .AllDownloaded => l.send(pack_stack(options.packs, options.require_packs)),
             .Completed => {
                 l.stage = .Play
                 let .Some(id) = l.login else { return false }
@@ -156,12 +188,23 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
                 }
                 l.player = .Some(id)
                 skins.insert(id, l.who.skin.clone())
+                s.prefer(mut g, id, bloodyhell.Settings { language: l.who.language.clone() })
+                for p in options.packs { s.pack_answered(mut g, id, p.id, .Loaded) }
             }
-            _ => (),
+            .Send(names) => l.queue_packs(options.packs, names),
         },
+        .ResourcePackChunkRequest(r) => return l.stage is .Packs && l.ask_piece(options.packs, r.uuid, r.index),
         _ => (),
     }
     true
+}
+
+/// A player changed their skin in the menu. Everyone gets it, so not too often.
+priv fn Link.dress(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, id: bloodyhell.EntityId, x: bedrock.wire.Skin) {
+    if s.ticks < l.skin_at || x.image.pixels.is_empty() || !is_image(x.image) || !is_image(x.cape) || x.geometry.len() > 1 << 18 { return }
+    l.skin_at = s.ticks + 100
+    skins.insert(id, bedrock.wire.Skin { animations: [], pieces: [], tints: [], trusted: .Some(true), ..x.clone() })
+    s.show_skin(id)
 }
 
 /// Bedrock names may have spaces. The limit is the one Java clients can show.

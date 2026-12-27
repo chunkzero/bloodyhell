@@ -95,7 +95,7 @@ pub fn Path.ahead(p: Path) -> [mc.Vec3] { p.route }
 pub fn Server.follow(mut s: Server, id: EntityId, mut p: Path, speed: f64) -> Progress {
     let .Some(e) = s.entities.get_view(id) else { return .Stuck }
     let .Some(m) = e.motion else { return .Stuck }
-    let .Some(w) = s.worlds.get_view(e.world) else { return .Stuck }
+    let .Some(w) = blocks_of(s.worlds, e.world) else { return .Stuck }
     let (at, form, on_ground) = (e.pos.at, e.form(), e.on_ground)
     if w.chunk(at.block().chunk()).is_none() { return .Searching }
     if p.searching {

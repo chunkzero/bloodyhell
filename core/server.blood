@@ -23,8 +23,17 @@ pub struct Server {
     pub parted: Map<EntityId, mc.Text> = Map.new()
     /// How long the last tick took, in nanoseconds. A turn has 50 ms, which the front ends' `timing` goes into too.
     pub tick_time: u64 = 0
+    pub inventories: Map<InventoryId, Inventory>
+    pub bars: Map<BarId, BossBar> = Map.new()
+    pub boards: Map<BoardId, Board> = Map.new()
+    pub teams: Map<TeamId, Team> = Map.new()
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
+    /// Added with `add_dimension` and `add_biome`.
+    pub dimensions: Vec<DimensionType> = []
+    pub biomes: Vec<BiomeType> = []
+    /// For how many ticks after damage nothing else hurts. 0 turns that off.
+    pub immunity: u32 = 10
     next: u32
     /// How many more places paths may look at in this tick.
     effort: u32 = EFFORT
@@ -37,7 +46,7 @@ pub struct Server {
 }
 
 pub fn Server.new() -> Server {
-    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), next: 1 }
+    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), inventories: Map.new(), next: 1 }
 }
 
 fn Server.next_id(mut s: Server) -> EntityId {
@@ -55,6 +64,14 @@ pub enum Update {
     /// The chunk around which others get loaded.
     Center { at: mc.ChunkPos }
     Block { at: mc.BlockPos, block: mc.Block }
+    /// Several blocks of one section.
+    Blocks { blocks: Vec<(mc.BlockPos, mc.Block)> }
+    /// What a block carries changed, such as the text of a sign.
+    BlockData { world: WorldId, at: mc.BlockPos }
+    /// The light in these sections of a chunk changed.
+    Light { world: WorldId, at: mc.ChunkPos, sections: Vec<u64> }
+    /// How far someone is with digging a block, 0 to 9, or -1 when they stopped. It takes them `ticks`, given at the start.
+    Crack { entity: EntityId, at: mc.BlockPos, stage: i32, ticks: u32 }
     ListAdd { player: EntityId }
     ListRemove { player: EntityId, uuid: std.Uuid }
     Show { entity: EntityId, at: mc.Pos }
@@ -67,10 +84,42 @@ pub enum Update {
     Swing { entity: EntityId }
     /// What it holds or wears changed.
     Worn { entity: EntityId }
+    Head { entity: EntityId }
+    /// Who sits on this now.
+    Ride { vehicle: EntityId }
+    Unride { vehicle: EntityId, rider: EntityId }
+    /// To who steers it: it isn't where they think.
+    Correct { vehicle: EntityId }
+    Leash { entity: EntityId }
+    /// It was hurt: it turns red and makes a sound.
+    Hurt { entity: EntityId, damage: Damage }
+    /// Health, absorption, or a player's own food changed.
+    Health { entity: EntityId }
+    Die { entity: EntityId, message: mc.Text }
+    /// It got this effect, or no longer has it.
+    Effect { entity: EntityId, effect: mc.Effect }
+    Attribute { entity: EntityId, kind: mc.Attribute }
+    Act { entity: EntityId, act: Act }
+    Wake { entity: EntityId }
+    /// It flies to who picked it up.
+    Taken { entity: EntityId, by: EntityId, count: u8 }
+    Experience
+    Abilities
+    Permission
+    Cooldown { item: mc.Item, ticks: u32 }
+    Camera { entity: EntityId }
+    /// Where compasses point.
+    Compass { world: WorldId, at: mc.BlockPos }
     Slot { index: u32 }
+    Open { inventory: InventoryId }
+    Close { inventory: InventoryId }
+    /// A slot of the inventory they have open.
+    Item { inventory: InventoryId, index: u32 }
+    Status { inventory: InventoryId }
     Mode { mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
+    Display(Display)
     /// What this player can type.
     Commands { words: Vec<Word> }
     /// What came of their command.
@@ -110,10 +159,17 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     let from = std.perf.now_ns()
     s.ticks += 1
     s.effort = EFFORT
+    s.busy(mut g)
+    s.live(mut g)
     let _ = g.on(mut s, .Tick)
     s.step(mut g)
+    s.pass_time()
     s.settle(mut g)
+    s.crack()
+    s.stir(mut g)
+    s.shine()
     s.stream(mut g)
+    s.sweep(mut g)
     s.list_commands(mut g)
     s.tick_time = std.perf.now_ns() - from
 }

@@ -86,10 +86,12 @@ test "breaking and placing reach both, and a refusal only the one who tried" {
     let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
     load(mut s, mut g)
     let floor = mc.BlockPos.new(2, 0, 2)
+    s.set_mode(a, .Creative)
     s.dig(mut g, a, floor)
     assert s.block(g.world, floor).is_air()
     assert seen(s, b) == ["air"]
     s.clear()
+    s.set_mode(a, .Survival)
     s.set_slot(a, 0, bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 1 })
     s.clear()
     s.use_block(mut g, a, mc.BlockPos.new(3, 0, 2), .Up)
@@ -98,6 +100,8 @@ test "breaking and placing reach both, and a refusal only the one who tried" {
     s.clear()
     s.use_block(mut g, a, mc.BlockPos.new(4, 0, 2), .Up)
     assert s.block(g.world, mc.BlockPos.new(4, 1, 2)).is_air()
+    s.clear()
+    s.set_mode(a, .Creative)
     s.clear()
     g.deny = "break"
     s.dig(mut g, a, mc.BlockPos.new(3, 0, 2))

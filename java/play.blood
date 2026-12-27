@@ -8,13 +8,33 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .MovePlayerRot(m) => l.moved(mut s, id, .None, .Some((m.yaw, m.pitch)), m.flags.on_ground),
         .MovePlayerStatusOnly(m) => l.moved(mut s, id, .None, .None, m.flags.on_ground),
         .AcceptTeleportation(a) => l.teleports = std.num.max(l.teleports, std.num.min(a.teleport, l.sent_teleports)),
-        .PlayerInput(i) => if s.entities.get_view(id) is .Some(e) { s.posed(id, i.input.sneak, e.sprinting) },
-        .PlayerCommand(c) => if c.command is .StartSprinting | .StopSprinting && s.entities.get_view(id) is .Some(e) {
-            s.posed(id, e.sneaking, c.command is .StartSprinting)
+        .PlayerInput(i) => {
+            let k = i.input
+            if s.entities.get_view(id) is .Some(e) { s.posed(id, k.sneak && e.vehicle.is_none(), e.sprinting) }
+            s.pressed(mut g, id, bloodyhell.Keys { forward: k.forward, back: k.backward, left: k.left, right: k.right, jump: k.jump, sneak: k.sneak, sprint: k.sprint })
+        }
+        .PlayerCommand(c) => if s.entities.get_view(id) is .Some(e) {
+            match c.command {
+                .StartSprinting | .StopSprinting => s.posed(id, e.sneaking, c.command is .StartSprinting),
+                .LeaveBed => s.leave_bed(mut g, id),
+                // Asked again in the air, it means to stop.
+                .StartFallFlying => s.wants_glide(mut g, id, !e.gliding),
+                _ => (),
+            }
+        },
+        .PlayerAbilities(a) => s.wants_flight(mut g, id, a.abilities.flying),
+        .MoveVehicle(m) => s.steer(mut g, id, mc.Pos.new(m.x, m.y, m.z, m.yaw, m.pitch)),
+        .Attack(a) => s.attack(mut g, id, entity(a.entity)),
+        .Interact(i) => s.interact(mut g, id, entity(i.entity), hand(i.hand), .Some(mc.Vec3.new(i.at.x, i.at.y, i.at.z))),
+        .ClientCommand(c) => if c.command is .Respawn { s.respawn(mut g, id) },
+        .KeepAlive(k) => if l.asked != 0 && k.id == (l.age - l.age % KEEP_ALIVE).to_i64() {
+            s.measured(id, ((std.perf.now_ns() - l.asked) / 1_000_000).to_u32())
+            l.asked = 0
         },
         .ClientInformation(c) => {
             l.view = c.info.view_distance.to_i32()
             l.resized = true
+            s.prefer(mut g, id, settings(c.info))
         }
         .ConfigurationAcknowledged(_) => if s.players.get_view(id) is .Some(p) && p.suspended { l.configure() },
         .CustomPayload(c) => { let _ = g.on(mut s, .Message { player: id, channel: c.channel.clone(), data: c.data.clone() }) }
@@ -26,21 +46,54 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
         .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
-            // What breaks at once is never said to be finished.
-            let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
-            let soft = if s.entities.get_view(id) is .Some(e) { s.block(e.world, block_pos(a.pos)).kind().hardness == 0.0 } else { false }
-            if a.action is .Finish || (a.action is .Start && (creative || soft)) { s.dig(mut g, id, block_pos(a.pos)) }
+            let at = block_pos(a.pos)
+            match a.action {
+                .Start => {
+                    let face: mc.Face = match a.face { .Down => .Down, .Up => .Up, .North => .North, .South => .South, .West => .West, .East => .East }
+                    let _ = s.touch(mut g, id, at, face)
+                }
+                .Finish => s.dig(mut g, id, at),
+                .Cancel => s.stop_digging(id),
+                .ReleaseItem => s.release(mut g, id),
+                .CancelUse => { let _ = s.stop_using(id) }
+                _ => (),
+            }
+            l.held_action(mut s, mut g, id, a.action)
             l.done = std.num.max(l.done, a.sequence)
         }
         .UseItemOn(u) => {
-            if u.hand is .Main { s.use_block(mut g, id, block_pos(u.pos), face(u.face)) }
+            if u.hand is .Main { s.use_block(mut g, id, block_pos(u.pos), face(u.face), mc.Vec3.new(u.x.to_f64(), u.y.to_f64(), u.z.to_f64())) }
+            // The client has already taken one off.
+            if s.players.get_view(id) is .Some(p) { l.window.dirty.push(.Own(p.held)) }
             l.done = std.num.max(l.done, u.sequence)
         }
-        .UseItem(u) => l.done = std.num.max(l.done, u.sequence),
-        .SetCreativeModeSlot(c) => {
-            let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
-            if creative && core_slot(c.slot.to_i32()) is .Some(i) { s.set_slot(id, i, stack(c.item)) }
+        .UseItem(u) => {
+            s.use_item(mut g, id, hand(u.hand))
+            l.done = std.num.max(l.done, u.sequence)
         }
+        .SetCreativeModeSlot(c) => l.create(mut s, mut g, id, c),
+        .ContainerClick(c) => l.click(mut s, mut g, id, c),
+        .ContainerClose(_) => {
+            l.window.turn()
+            s.closed(mut g, id)
+        }
+        .PickItemFromBlock(p) => s.pick(mut g, id, block_pos(p.pos), p.include_data),
+        .ChunkBatchReceived(b) => {
+            l.batches = l.batches.saturating_sub(1)
+            // It starts with one batch at a time, until it has shown how fast it is.
+            l.max_batches = 10
+            l.pace = if b.chunks_per_tick > 0.0 { std.num.clamp(b.chunks_per_tick, 0.05, 64.0) } else { 0.05 }
+        }
+        .ContainerButtonClick(b) => if b.container == l.window.id { s.input(mut g, id, .Button { index: b.button }) },
+        .RenameItem(r) => if r.name.len() <= 200 { s.input(mut g, id, .Rename { name: r.name.clone() }) },
+        .SelectTrade(t) => s.input(mut g, id, .Trade { index: t.trade }),
+        .SetBeacon(b) => s.input(mut g, id, .Beacon { primary: effect(b.primary), secondary: effect(b.secondary) }),
+        .BundleItemSelected(b) => l.window.picked = if b.item >= 0 && l.window.spot(b.slot) is .Some(at) { .Some((at, b.item.to_u32())) } else { .None },
+        .ResourcePack(p) => s.pack_answered(mut g, id, p.id, match p.status {
+            .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
+            .FailedDownload | .InvalidUrl | .FailedReload => .Failed,
+        }),
+        .CookieResponse(c) => s.cookie_answered(mut g, id, c.key, c.value),
         _ => (),
     }
 }
@@ -52,30 +105,18 @@ priv fn Link.moved(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, a
     s.moved(id, mc.Pos { at: at ?? e.pos.at, yaw, pitch }, on_ground)
 }
 
+/// Clients can send any number, but no entity has 0.
+priv fn entity(id: i32) -> bloodyhell.EntityId { bloodyhell.EntityId { raw: std.num.max(id, 0).to_u32() } }
+
+priv fn hand(h: java.wire.Hand) -> bloodyhell.Hand { if h is .Main { .Main } else { .Off } }
+
+fn settings(i: java.wire.ClientInfo) -> bloodyhell.Settings {
+    let k = i.skin
+    let parts: u8 = 0
+    for (on, bit) in [(k.cape, 1u8), (k.jacket, 2), (k.left_sleeve, 4), (k.right_sleeve, 8), (k.left_pants, 16), (k.right_pants, 32), (k.hat, 64)] { if on { parts |= bit } }
+    bloodyhell.Settings { language: if i.locale.len() <= 16 { i.locale.clone() } else { "en_us" }, left_handed: i.main_hand is .Left, skin_parts: parts }
+}
+
 priv fn face(f: java.wire.Face) -> mc.Face {
     match f { .Down => .Down, .Up => .Up, .North => .North, .South => .South, .West => .West, .East => .East }
-}
-
-/// Java numbers a player's own window: armor from the helmet at 5, the inventory from 9, the hotbar at 36
-/// and the off hand at 45.
-fn core_slot(i: i32) -> Option<u32> {
-    let at = if i >= 36 && i < 45 { i - 36 } else if i >= 9 && i < 36 { i } else if i >= 5 && i < 9 { 44 - i } else if i == 45 { 40i32 } else { return .None }
-    .Some(at.to_u32())
-}
-
-fn window_slot(i: u32) -> i16 {
-    (if i < 9 { i + 36 } else if i < 36 { i } else if i < 40 { 44 - i } else { 45 }).to_i16()
-}
-
-fn stack(s: java.wire.Slot) -> bloodyhell.Stack {
-    let .Of(s) = s else { return bloodyhell.Stack {} }
-    match mc.Item.from_id(s.item.to_i64()) {
-        .Some(item) if s.count > 0 => bloodyhell.Stack { item, count: std.num.min(s.count, 99).to_u8() },
-        _ => bloodyhell.Stack {},
-    }
-}
-
-test "window slots go both ways" {
-    for i in 0..41u32 { assert core_slot(window_slot(i).to_i32()) == .Some(i) }
-    assert core_slot(5) == .Some(39) && core_slot(0) is .None && core_slot(-999) is .None
 }

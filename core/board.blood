@@ -1,0 +1,309 @@
+/// Boss bars, scoreboards and teams. The server keeps them, and tells who is shown one only what changed.
+namespace bloodyhell
+
+@derive(Copy, Eq, Hash)
+pub struct BarId { pub raw: u32 }
+
+@derive(Copy, Eq, Hash)
+pub struct BoardId { pub raw: u32 }
+
+@derive(Copy, Eq, Hash)
+pub struct TeamId { pub raw: u32 }
+
+@derive(Copy, Eq)
+pub enum BarColor { Pink, Blue, Red, Green, Yellow, Purple, White }
+
+/// Into how many parts lines divide a bar.
+@derive(Copy, Eq)
+pub enum Notches { None, Six, Ten, Twelve, Twenty }
+
+pub struct BossBar {
+    pub title: mc.Text
+    /// 0 to 1.
+    pub health: f32 = 1.0
+    pub color: BarColor = .Purple
+    pub notches: Notches = .None
+    /// What the bar does to the world around. Java only.
+    pub dark_sky: bool = false
+    pub boss_music: bool = false
+    pub fog: bool = false
+    viewers: Vec<EntityId> = []
+}
+
+pub enum BarPart {
+    Show(BossBar)
+    Hide
+    Title(mc.Text)
+    Health(f32)
+    Style(BossBar)
+}
+
+pub fn Server.add_bar(mut s: Server, move bar: BossBar) -> BarId {
+    let id = BarId { raw: s.next }
+    s.next += 1
+    s.bars.insert(id, bar)
+    id
+}
+
+pub fn Server.show_bar(mut s: Server, id: BarId, to: [EntityId]) {
+    let .Some(b) = s.bars.get_cloned(id) else { return }
+    let new = [p for p in to if !b.viewers.contains(p) && s.is_in(p)]
+    let _ = s.bars.modify(id) { b => b.viewers.append_move(new.clone()) }
+    s.display(new, .Bar { bar: id, part: .Show(b) })
+}
+
+pub fn Server.hide_bar(mut s: Server, id: BarId, to: [EntityId]) {
+    let .Some(b) = s.bars.get_cloned(id) else { return }
+    let _ = s.bars.modify(id) { b => b.viewers.retain { p => !holds(to, p) } }
+    s.display([p for p in to if b.viewers.contains(p)], .Bar { bar: id, part: .Hide })
+}
+
+/// Changes a bar for everyone who sees it. False if there is no such bar.
+pub fn Server.edit_bar(mut s: Server, id: BarId, f: (mut BossBar) -> ()) -> bool {
+    let .Some(old) = s.bars.get_cloned(id) else { return false }
+    let _ = s.bars.modify(id) { b => f(mut b) }
+    let .Some(new) = s.bars.get_cloned(id) else { return false }
+    if new.title != old.title { s.display(new.viewers, .Bar { bar: id, part: .Title(new.title.clone()) }) }
+    if new.health != old.health { s.display(new.viewers, .Bar { bar: id, part: .Health(new.health) }) }
+    if new.color != old.color || new.notches != old.notches || new.dark_sky != old.dark_sky || new.boss_music != old.boss_music || new.fog != old.fog {
+        s.display(new.viewers, .Bar { bar: id, part: .Style(new.clone()) })
+    }
+    true
+}
+
+pub fn Server.remove_bar(mut s: Server, id: BarId) {
+    if s.bars.remove(id) is .Some(b) { s.display(b.viewers, .Bar { bar: id, part: .Hide }) }
+}
+
+/// How a score is written, on Java. Bedrock always shows the number, and a `Fixed` text before it.
+@derive(Eq)
+pub enum NumberFormat {
+    Plain
+    Blank
+    /// In the look of this text.
+    Styled(mc.Text)
+    Fixed(mc.Text)
+}
+
+@derive(Eq)
+pub struct Row {
+    pub score: i32 = 0
+    /// Shown instead of the owner.
+    pub text: Option<mc.Text> = .None
+    /// Instead of the board's.
+    pub format: Option<NumberFormat> = .None
+}
+
+/// Names with a score each. In the sidebar a name can be anything, and the highest score is on top. In the
+/// other places it is a player's.
+pub struct Board {
+    pub title: mc.Text
+    pub format: NumberFormat = .Plain
+    /// As hearts instead of numbers, in the tab list. Java only.
+    pub hearts: bool = false
+    pub lines: Map<str, Row> = Map.new()
+    shown: Vec<(EntityId, BoardPlace)> = []
+}
+
+@derive(Copy, Eq)
+pub enum BoardPlace { Sidebar, List, BelowName }
+
+pub enum BoardPart {
+    Show { place: BoardPlace, board: Board }
+    Hide
+    Look { place: BoardPlace, board: Board }
+    Line { owner: str, line: Row }
+    DropLine { owner: str }
+}
+
+pub fn Server.add_board(mut s: Server, move board: Board) -> BoardId {
+    let id = BoardId { raw: s.next }
+    s.next += 1
+    s.boards.insert(id, board)
+    id
+}
+
+/// Each place holds one board per player, so this hides the one that was there.
+pub fn Server.show_board(mut s: Server, id: BoardId, to: [EntityId], place: BoardPlace = .Sidebar) {
+    let .Some(b) = s.boards.get_cloned(id) else { return }
+    let new = [p for p in to if !b.shown.contains((p, place)) && s.is_in(p)]
+    for other in s.boards.keys() {
+        let there: Vec<EntityId> = []
+        if s.boards.get_view(other) is .Some(o) { there = new.filter { p => o.shown.contains((p, place)) } }
+        s.hide_board(other, there)
+    }
+    s.hide_board(id, new)
+    let _ = s.boards.modify(id) { b => for p in new { b.shown.push((p, place)) } }
+    s.display(new, .Board { board: id, part: .Show { place, board: b } })
+}
+
+pub fn Server.hide_board(mut s: Server, id: BoardId, to: [EntityId]) {
+    let gone: Vec<EntityId> = []
+    let _ = s.boards.modify(id) { b =>
+        gone = [x.0 for x in b.shown if holds(to, x.0)]
+        b.shown.retain { x => !holds(to, x.0) }
+    }
+    s.display(gone, .Board { board: id, part: .Hide })
+}
+
+/// Changes a board for everyone who sees it. False if there is no such board.
+pub fn Server.edit_board(mut s: Server, id: BoardId, f: (mut Board) -> ()) -> bool {
+    let .Some(old) = s.boards.get_cloned(id) else { return false }
+    let _ = s.boards.modify(id) { b => f(mut b) }
+    let .Some(new) = s.boards.get_cloned(id) else { return false }
+    let to = [x.0 for x in new.shown]
+    if new.title != old.title || new.format != old.format || new.hearts != old.hearts {
+        for place in [BoardPlace.Sidebar, .List, .BelowName] {
+            s.display([x.0 for x in new.shown if x.1 == place], .Board { board: id, part: .Look { place, board: new.clone() } })
+        }
+    }
+    for owner in old.lines.keys() { if !new.lines.contains(owner) { s.display(to, .Board { board: id, part: .DropLine { owner: owner.clone() } }) } }
+    for owner in new.lines.keys() {
+        let .Some(line) = new.lines.get_cloned(owner) else { continue }
+        if old.lines.get_cloned(owner) != .Some(line.clone()) { s.display(to, .Board { board: id, part: .Line { owner: owner.clone(), line } }) }
+    }
+    true
+}
+
+/// Fills a sidebar from the top, with 15 lines at most. The scores only keep the order.
+pub fn Server.set_lines(mut s: Server, id: BoardId, lines: [mc.Text]) -> bool {
+    s.edit_board(id) { b =>
+        b.lines = Map.new()
+        for i in 0..std.num.min(lines.len(), 15) { b.lines.insert("$i", Row { score: 15 - i.to_i32(), text: .Some(lines[i].clone()), format: .Some(.Blank) }) }
+    }
+}
+
+pub fn Server.remove_board(mut s: Server, id: BoardId) {
+    if s.boards.remove(id) is .Some(b) { s.display([x.0 for x in b.shown], .Board { board: id, part: .Hide }) }
+}
+
+@derive(Copy, Eq)
+pub enum TagVisibility { Always, Never, HideForOtherTeams, HideForOwnTeam }
+
+@derive(Copy, Eq)
+pub enum Collision { Always, Never, PushOtherTeams, PushOwnTeam }
+
+/// How names of players and entities look to whoever is shown the team. For each player, anyone is in one team at most.
+/// Bedrock has no teams, so it gets finished name tags, and nothing for collision, glowing and the last two.
+pub struct Team {
+    pub prefix: mc.Text = mc.Text {}
+    pub suffix: mc.Text = mc.Text {}
+    /// Of the name and of the glowing outline. `0xrrggbb`, but only the nearest of the sixteen named colors is shown.
+    pub color: Option<u32> = .None
+    pub name_tags: TagVisibility = .Always
+    pub collision: Collision = .Always
+    /// What the client expects. Damage is up to the game.
+    pub friendly_fire: bool = true
+    pub see_invisible: bool = false
+    pub members: Vec<EntityId> = []
+    viewers: Vec<EntityId> = []
+}
+
+pub enum TeamPart {
+    Show(Team)
+    Hide
+    Look(Team)
+    Join
+    Leave
+}
+
+pub fn Server.add_team(mut s: Server, move team: Team) -> TeamId {
+    let id = TeamId { raw: s.next }
+    s.next += 1
+    s.teams.insert(id, team)
+    id
+}
+
+pub fn Server.show_team(mut s: Server, id: TeamId, to: [EntityId]) {
+    let .Some(t) = s.teams.get_cloned(id) else { return }
+    let new = [p for p in to if !t.viewers.contains(p) && s.is_in(p)]
+    let _ = s.teams.modify(id) { t => t.viewers.append_move(new.clone()) }
+    s.tell_team(id, new, .Show(t.clone()), t.members)
+}
+
+pub fn Server.hide_team(mut s: Server, id: TeamId, to: [EntityId]) {
+    let .Some(t) = s.teams.get_cloned(id) else { return }
+    let _ = s.teams.modify(id) { t => t.viewers.retain { p => !holds(to, p) } }
+    s.tell_team(id, [p for p in to if t.viewers.contains(p)], .Hide, t.members)
+}
+
+/// Changes a team, its members included, for everyone who is shown it. False if there is no such team.
+pub fn Server.edit_team(mut s: Server, id: TeamId, f: (mut Team) -> ()) -> bool {
+    let .Some(old) = s.teams.get_cloned(id) else { return false }
+    let _ = s.teams.modify(id) { t => f(mut t) }
+    let .Some(new) = s.teams.get_cloned(id) else { return false }
+    let look = new.prefix != old.prefix || new.suffix != old.suffix || new.color != old.color || new.name_tags != old.name_tags
+    let gone = old.members.filter { m => !new.members.contains(m) }
+    let came = new.members.filter { m => !old.members.contains(m) }
+    if !gone.is_empty() { s.tell_team(id, new.viewers, .Leave, gone) }
+    if !came.is_empty() { s.tell_team(id, new.viewers, .Join, came) }
+    if look || new.collision != old.collision || new.friendly_fire != old.friendly_fire || new.see_invisible != old.see_invisible {
+        s.tell_team(id, new.viewers, .Look(new.clone()), new.members)
+    }
+    true
+}
+
+pub fn Server.remove_team(mut s: Server, id: TeamId) {
+    if s.teams.remove(id) is .Some(t) { s.tell_team(id, t.viewers, .Hide, t.members) }
+}
+
+priv fn Server.tell_team(mut s: Server, id: TeamId, to: [EntityId], move part: TeamPart, members: Vec<EntityId>) {
+    s.display(to, .Team { team: id, part, members: members.clone(), names: [s.entry(m) for m in members] })
+}
+
+/// What boards and teams of Java call someone: a player's name, or the uuid of anything else.
+pub fn Server.entry(s: Server, id: EntityId) -> str {
+    if s.players.get_view(id) is .Some(p) { p.name.clone() } else if s.entities.get_view(id) is .Some(e) { e.uuid.text() } else { "" }
+}
+
+/// The team that decides how an entity's name looks to a player.
+pub fn Server.team_of(s: Server, id: EntityId, viewer: EntityId) -> Option<Team> {
+    for t in s.teams.values_view() { if t.viewers.contains(viewer) && t.members.contains(id) { return .Some(t.clone()) } }
+    .None
+}
+
+/// Takes a leaving player off all of these.
+fn Server.forget_boards(mut s: Server, id: EntityId) {
+    for b in s.bars.keys() { s.hide_bar(b, [id]) }
+    for b in s.boards.keys() { s.hide_board(b, [id]) }
+    for t in s.teams.keys() {
+        s.hide_team(t, [id])
+        let _ = s.edit_team(t) { t => t.members.retain { m => m != id } }
+    }
+}
+
+/// For a player whose client has forgotten them.
+fn Server.show_boards_again(mut s: Server, id: EntityId) {
+    for b in s.bars.keys() {
+        let seen = false
+        let _ = s.bars.modify(b) { x =>
+            seen = x.viewers.contains(id)
+            x.viewers.retain { p => p != id }
+        }
+        if seen { s.show_bar(b, [id]) }
+    }
+    for b in s.boards.keys() {
+        let places: Vec<BoardPlace> = []
+        let _ = s.boards.modify(b) { x =>
+            places = [p.1 for p in x.shown if p.0 == id]
+            x.shown.retain { p => p.0 != id }
+        }
+        for place in places { s.show_board(b, [id], place) }
+    }
+    for t in s.teams.keys() {
+        let seen = false
+        let _ = s.teams.modify(t) { x =>
+            seen = x.viewers.contains(id)
+            x.viewers.retain { p => p != id }
+        }
+        if seen { s.show_team(t, [id]) }
+    }
+}
+
+/// Whether a player is in a world. Those who aren't yet get nothing, so they don't count as someone who sees it.
+priv fn Server.is_in(s: Server, id: EntityId) -> bool { if s.players.get_view(id) is .Some(p) { p.entered } else { false } }
+
+priv fn holds(ids: [EntityId], id: EntityId) -> bool {
+    for i in ids { if i == id { return true } }
+    false
+}

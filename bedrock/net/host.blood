@@ -417,6 +417,12 @@ pub fn Host.send(mut h: Host, id: SessionId, message: [u8]) -> bool {
     true
 }
 
+/// How many bytes wait to be sent to a client.
+pub fn Host.queued(h: Host, id: SessionId) -> u64 {
+    let .Some(i) = h.index(id) else { return 0 }
+    h.sessions.values_view()[i].sctp.queued
+}
+
 /// Ends a session after everything queued is delivered. `Closed` follows.
 pub fn Host.close(mut h: Host, id: SessionId) {
     let .Some(i) = h.index(id) else { return }

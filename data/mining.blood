@@ -1,0 +1,51 @@
+/// How long blocks take to break.
+namespace mc
+
+/// What makes a player dig faster or slower, besides the tool. It starts out as for anyone without enchantments.
+@derive(Copy)
+pub struct Mining {
+    /// Added to the speed of the right tool.
+    pub efficiency: f32 = 0.0
+    /// Multiplies everything, as haste does.
+    pub speed: f32 = 1.0
+    /// Multiplies everything while the head is under water.
+    pub underwater: f32 = 0.2
+}
+
+/// Whether this item gets anything out of the block, and how fast it digs it.
+pub fn Block.tool(b: Block, item: Item) -> (bool, f32) {
+    let drops: Option<bool> = .None
+    let speed: Option<f32> = .None
+    for r in mc.data.TOOLS {
+        if r.item != item.id || !(if r.blocks.starts_with("#") { b.is(r.blocks[1..]) } else { b.name() == r.blocks }) { continue }
+        if speed.is_none() && r.speed > 0.0 { speed = .Some(r.speed) }
+        if drops.is_none() { drops = r.drops }
+    }
+    (!b.kind().needs_tool || (drops ?? false), speed ?? 1.0)
+}
+
+/// How many ticks it takes to break a block, 0 when it breaks at a touch. `None` if it can't be broken. `tool` is
+/// what `Block.tool` gives, or your own.
+pub fn Block.break_ticks(b: Block, tool: (bool, f32), mining: Mining = Mining {}, on_ground: bool = true, underwater: bool = false) -> Option<u32> {
+    let hardness = b.kind().hardness
+    if hardness < 0.0 { return .None }
+    let (drops, speed) = tool
+    if speed > 1.0 { speed += mining.efficiency }
+    speed *= mining.speed
+    if underwater { speed *= mining.underwater }
+    if !on_ground { speed /= 5.0 }
+    let damage = speed / hardness / (if drops { 30.0 } else { 100.0 })
+    if hardness == 0.0 || damage >= 1.0 { return .Some(0) }
+    if !(damage > 0.000001) { return .None }
+    .Some(std.f32.ceil(1.0 / damage).to_u32())
+}
+
+test "breaking takes as long as in the game" {
+    assert mc.block.STONE.break_ticks(mc.block.STONE.tool(mc.item.AIR)) == .Some(150)
+    assert mc.block.STONE.break_ticks(mc.block.STONE.tool(mc.item.WOODEN_PICKAXE)) == .Some(23)
+    assert mc.block.STONE.break_ticks(mc.block.STONE.tool(mc.item.DIAMOND_PICKAXE)) == .Some(6)
+    assert mc.block.DIRT.break_ticks(mc.block.DIRT.tool(mc.item.AIR)) == .Some(15)
+    assert mc.block.OBSIDIAN.break_ticks(mc.block.OBSIDIAN.tool(mc.item.DIAMOND_PICKAXE)) == .Some(188)
+    assert mc.block.BEDROCK.break_ticks(mc.block.BEDROCK.tool(mc.item.DIAMOND_PICKAXE)) is .None && mc.block.SHORT_GRASS.break_ticks(mc.block.SHORT_GRASS.tool(mc.item.AIR)) == .Some(0)
+    assert mc.block.STONE.break_ticks(mc.block.STONE.tool(mc.item.DIAMOND_PICKAXE), Mining { efficiency: 26.0, speed: 1.4 }) == .Some(0)
+}

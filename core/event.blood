@@ -32,6 +32,8 @@ pub enum Event {
     Form { player: EntityId, line: str }
     /// Once a tick at most. `Deny` puts them back.
     Move { player: EntityId, from: mc.Pos, to: mc.Pos }
+    /// Someone hit a block, and starts to dig it if it isn't broken by that. `Deny` keeps them from it.
+    Touch { player: EntityId, at: mc.BlockPos, face: mc.Face }
     Break { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// `block` is what is about to appear at `at`. To place something else, deny it and call `set_block`.
     Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
@@ -39,9 +41,64 @@ pub enum Event {
     Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
     /// A client's mod or a proxy sent something on a channel. See `Server.message`.
     Message { player: EntityId, channel: str, data: Vec<u8> }
+    /// Someone wants the item of a block, with what the block carries if `data`. Creative players get it unless denied.
+    Pick { player: EntityId, at: mc.BlockPos, block: mc.Block, data: bool }
+    /// The block on this side of `at` changed. Only in worlds with `neighbors`.
+    Neighbor { world: WorldId, at: mc.BlockPos, from: mc.Face }
+    /// A player hit an entity. What comes of it is up to you: `s.damage`, `s.knock_back`.
+    Attack { player: EntityId, target: EntityId }
+    /// A player clicked an entity. Some clients also tell where, from its feet.
+    Interact { player: EntityId, target: EntityId, hand: Hand, at: Option<mc.Vec3> }
+    /// A player used what they hold. `Deny` keeps food, bows and shields from being held in use.
+    UseItem { player: EntityId, hand: Hand, item: Stack }
+    /// They let go of a bow, a shield or unfinished food after so many ticks.
+    Release { player: EntityId, hand: Hand, item: mc.Item, ticks: u32 }
+    /// They ate or drank it up. `Deny` lets them keep it. What it does to them is up to you.
+    Consume { player: EntityId, hand: Hand, item: Stack }
+    /// Something is about to take damage. To change it, deny it and call `s.hurt`.
+    Hurt { entity: EntityId, damage: Damage }
+    /// Something has no health left. `Deny` keeps it alive, with half a heart if you give it no more. For other
+    /// words on a player's screen, deny it and call `s.die`.
+    Die { entity: EntityId, damage: Damage, message: mc.Text }
+    /// A dead player wants back. Call `spawn` to say where, or let them appear at their respawn point.
+    Respawn { player: EntityId }
+    /// Its time was up. This isn't called for `remove_effect`.
+    EffectOver { entity: EntityId, effect: mc.Effect }
+    /// A player wants to get off.
+    Dismount { player: EntityId, vehicle: EntityId }
+    /// A player moved what they ride. `Deny` puts it back. Java only: on Bedrock, steer by `Input`.
+    Steer { player: EntityId, vehicle: EntityId, from: mc.Pos, to: mc.Pos }
+    /// A player wants out of bed.
+    Wake { player: EntityId }
+    /// The keys a player holds changed.
+    Keys { player: EntityId, keys: Keys }
+    Fly { player: EntityId, on: bool }
+    Glide { player: EntityId, on: bool }
+    /// A spectator wants to see through another's eyes, or their own.
+    Spectate { player: EntityId, target: Option<EntityId> }
+    /// A player's `settings` changed.
+    Settings { player: EntityId }
+    /// `collect` is about to give a player an item, or an orb if `item` is empty.
+    Pickup { player: EntityId, entity: EntityId, item: Stack }
+    /// Before a click in an inventory does anything. `at` is the slot it is about, `CURSOR` if none.
+    Click { player: EntityId, click: Click, at: Slot }
+    /// After it did. The place to work out what a crafting grid gives.
+    Clicked { player: EntityId, click: Click, at: Slot }
+    /// They threw something out, which is gone unless you put it into the world. `Deny` lets them keep it.
+    Drop { player: EntityId, stack: Stack }
+    /// They closed it. Not raised when the server did.
+    Close { player: EntityId, inventory: InventoryId }
+    /// They used what an inventory's window has besides slots.
+    Input { player: EntityId, inventory: InventoryId, input: WindowInput }
     /// Something shot is about to hit a block or something living. It gets stuck in a block unless denied, and
     /// goes on through an entity. Remove it, move it or change its velocity here for anything else.
     Hit { shot: EntityId, hit: Hit }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
+    /// A chunk nobody sees is about to go. This is the time to save it. `Deny` keeps it.
+    Unload { world: WorldId, at: mc.ChunkPos }
+    /// On Bedrock only `Loaded`, right after `Join`, for each pack that was offered. It doesn't say whether an optional one was skipped.
+    Pack { player: EntityId, pack: std.Uuid, status: PackStatus }
+    /// The answer to `ask_cookie`.
+    Cookie { player: EntityId, key: str, value: Option<Vec<u8>> }
 }

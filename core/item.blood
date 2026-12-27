@@ -1,0 +1,188 @@
+/// Stacks of items and what can make one special.
+namespace bloodyhell
+
+/// `Stack { item: mc.item.STONE, count: 3 }`, and `with` to give it a name and more.
+@derive(Eq)
+pub struct Stack {
+    pub item: mc.Item = mc.item.AIR
+    pub count: u8 = 0
+    /// What a plain stack doesn't have. Change it through `with`, so that equal stacks compare equal.
+    pub extra: Option<Box<Extra>> = .None
+}
+
+/// Bedrock clients see the name, lore, enchantments, damage, `unbreakable`, `glint` when it is on, and `color`. For
+/// the rest they go by the item alone, while the server treats the stack the same for both.
+@derive(Eq)
+pub struct Extra {
+    pub name: Option<mc.Text> = .None
+    pub lore: Vec<mc.Text> = []
+    /// With their levels.
+    pub enchantments: Vec<(mc.Enchantment, u8)> = []
+    pub damage: u16 = 0
+    pub unbreakable: bool = false
+    /// Shines, or doesn't, whatever its enchantments.
+    pub glint: Option<bool> = .None
+    /// Of leather, as 0xrrggbb.
+    pub color: Option<u32> = .None
+    /// How many go in a slot, up to 99.
+    pub limit: Option<u8> = .None
+    /// The name of a model in a resource pack.
+    pub model: Option<str> = .None
+    pub model_data: ModelData = ModelData {}
+    pub food: Option<Food> = .None
+    pub tool: Option<Tool> = .None
+    /// Replace those the item has by itself, unless empty.
+    pub modifiers: Vec<ItemModifier> = []
+    /// What is in a bundle, the last one in first.
+    pub contents: Vec<Stack> = []
+    /// The game's own. Java clients can read it.
+    pub data: Option<mc.Nbt> = .None
+}
+
+/// What a resource pack's item model can choose by.
+@derive(Eq)
+pub struct ModelData { pub floats: Vec<f32> = [], pub flags: Vec<bool> = [], pub strings: Vec<str> = [], pub colors: Vec<i32> = [] }
+
+@derive(Copy, Eq)
+pub struct Food { pub nutrition: i32, pub saturation: f32 = 0.0, pub always: bool = false }
+
+@derive(Eq)
+pub struct Tool { pub rules: Vec<ToolRule> = [], pub speed: f32 = 1.0, pub wear: i32 = 1 }
+
+/// Any state of a block stands for all of them.
+@derive(Eq)
+pub struct ToolRule { pub blocks: Vec<mc.Block>, pub speed: f32, pub drops: bool = true }
+
+@derive(Eq)
+pub struct ItemModifier { pub attribute: mc.Attribute, pub id: str, pub amount: f64, pub how: ModifierKind = .Add, pub worn: WornAt = .Anywhere }
+
+@derive(Copy, Eq)
+pub enum ModifierKind { Add, MultiplyBase, MultiplyTotal }
+
+@derive(Copy, Eq)
+pub enum WornAt { Anywhere, MainHand, OffHand, Feet, Legs, Chest, Head }
+
+pub fn Stack.of(item: mc.Item, count: u8 = 1) -> Stack { Stack { item, count } }
+
+pub fn Stack.is_empty(s: Stack) -> bool { s.count == 0 || s.item == mc.item.AIR }
+
+/// `Stack.of(mc.item.STICK).with { x => x.name = .Some(mc.Text.of("Wand")) }`
+pub fn Stack.with(move s: Stack, change: (mut Extra) -> ()) -> Stack {
+    let x = s.more()
+    change(mut x)
+    s.wearing(x)
+}
+
+/// With all of its extras replaced.
+pub fn Stack.wearing(move s: Stack, move x: Extra) -> Stack { Stack { extra: if x == (Extra {}) { .None } else { .Some(Box.new(x)) }, ..s } }
+
+/// A copy of what makes it special, which is all defaults for a plain one.
+pub fn Stack.more(s: Stack) -> Extra { if s.extra is .Some(x) { x.get() } else { Extra {} } }
+
+pub fn Stack.counted(s: Stack, count: u8) -> Stack { if count == 0 { Stack {} } else { Stack { count, ..s.clone() } } }
+
+/// Whether they go together in one slot.
+pub fn Stack.matches(a: Stack, b: Stack) -> bool { a.item == b.item && a.extra == b.extra }
+
+/// How many go in a slot.
+pub fn Stack.limit(s: Stack) -> u8 {
+    let own: Option<u8> = if s.extra is .Some(x) { x.view().limit } else { .None }
+    std.num.clamp(own ?? mc.data.STACK[s.item.id], 1, 99)
+}
+
+fn Stack.is_bundle(s: Stack) -> bool { s.item.name().ends_with("bundle") }
+
+/// For saving. Items and blocks go by name, so it can be read by a later version.
+pub fn Stack.to_nbt(s: Stack) -> mc.Nbt {
+    let o: Vec<(str, mc.Nbt)> = [("item", .Str(s.item.name())), ("count", .Byte(s.count.to_i8()))]
+    let x = s.more()
+    if x.name is .Some(n) { o.push(("name", n.to_nbt())) }
+    if !x.lore.is_empty() { o.push(("lore", .List([.Compound([("line", l.to_nbt())]) for l in x.lore]))) }
+    if !x.enchantments.is_empty() { o.push(("enchantments", .Compound([(e.0.name(), mc.Nbt.Int(e.1.to_i32())) for e in x.enchantments]))) }
+    if x.damage > 0 { o.push(("damage", .Int(x.damage.to_i32()))) }
+    if x.unbreakable { o.push(("unbreakable", .Byte(1))) }
+    if x.glint is .Some(g) { o.push(("glint", flag(g))) }
+    if x.color is .Some(c) { o.push(("color", .Int(c.to_i32()))) }
+    if x.limit is .Some(n) { o.push(("limit", .Int(n.to_i32()))) }
+    if x.model is .Some(m) { o.push(("model", .Str(m.clone()))) }
+    if x.model_data != (ModelData {}) {
+        o.push(("model_data", .Compound([
+            ("floats", .List([.Float(f) for f in x.model_data.floats])), ("flags", .List([flag(f) for f in x.model_data.flags])),
+            ("strings", .List([.Str(t.clone()) for t in x.model_data.strings])), ("colors", .Ints(x.model_data.colors.clone())),
+        ])))
+    }
+    if x.food is .Some(f) { o.push(("food", .Compound([("nutrition", .Int(f.nutrition)), ("saturation", .Float(f.saturation)), ("always", flag(f.always))]))) }
+    if x.tool is .Some(t) {
+        let rules: Vec<mc.Nbt> = [.Compound([
+            ("blocks", .List([.Str(b.name()) for b in r.blocks])), ("speed", .Float(r.speed)), ("drops", flag(r.drops)),
+        ]) for r in t.rules]
+        o.push(("tool", .Compound([("rules", .List(rules)), ("speed", .Float(t.speed)), ("wear", .Int(t.wear))])))
+    }
+    if !x.modifiers.is_empty() {
+        o.push(("modifiers", .List([.Compound([
+            ("attribute", .Str(m.attribute.name())), ("id", .Str(m.id.clone())), ("amount", .Double(m.amount)),
+            ("how", .Int(match m.how { .Add => 0, .MultiplyBase => 1, .MultiplyTotal => 2 })),
+            ("worn", .Int(match m.worn { .Anywhere => 0, .MainHand => 1, .OffHand => 2, .Feet => 3, .Legs => 4, .Chest => 5, .Head => 6 })),
+        ]) for m in x.modifiers])))
+    }
+    if !x.contents.is_empty() { o.push(("contents", .List([c.to_nbt() for c in x.contents]))) }
+    if x.data is .Some(d) { o.push(("data", d.clone())) }
+    .Compound(o)
+}
+
+/// Nothing if the item isn't known. Parts that can't be read are left out.
+pub fn Stack.from_nbt(n: mc.Nbt) -> Option<Stack> {
+    let s = Stack { item: mc.Item.find(word(n, "item")?)?, count: std.num.clamp(whole(n, "count") ?? 1, 0, 99).to_u8() }
+    let x = Extra {}
+    if n.get_view("name") is .Some(t) { x.name = .Some(mc.Text.from_nbt(t)) }
+    for l in list(n, "lore") { if l.get_view("line") is .Some(t) { x.lore.push(mc.Text.from_nbt(t)) } }
+    if n.get_view("enchantments") is .Some(es) && es is .Compound(es) {
+        for i in 0..es.len() {
+            if mc.Enchantment.find(es[i].0) is .Some(e) && es[i].1 is .Int(level) { x.enchantments.push((e, std.num.clamp(level, 0, 255).to_u8())) }
+        }
+    }
+    x.damage = std.num.clamp(whole(n, "damage") ?? 0, 0, 65535).to_u16()
+    x.unbreakable = whole(n, "unbreakable") == .Some(1)
+    if whole(n, "glint") is .Some(g) { x.glint = .Some(g == 1) }
+    if whole(n, "color") is .Some(c) { x.color = .Some(c.to_u32()) }
+    if whole(n, "limit") is .Some(l) { x.limit = .Some(std.num.clamp(l, 1, 99).to_u8()) }
+    x.model = word(n, "model")
+    if n.get_view("model_data") is .Some(m) {
+        for v in list(m, "floats") { x.model_data.floats.push(real(v)) }
+        for v in list(m, "flags") { x.model_data.flags.push(v == mc.Nbt.Byte(1)) }
+        for v in list(m, "strings") { x.model_data.strings.push(v.as_str() ?? "") }
+        if m.get_view("colors") is .Some(cs) && cs is .Ints(cs) { x.model_data.colors = cs.clone() }
+    }
+    if n.get_view("food") is .Some(f) {
+        x.food = .Some(Food { nutrition: whole(f, "nutrition") ?? 0, saturation: real_at(f, "saturation"), always: whole(f, "always") == .Some(1) })
+    }
+    if n.get_view("tool") is .Some(t) {
+        let rules = [ToolRule {
+            blocks: [mc.Block.find(b.as_str() ?? "") ?? mc.block.AIR for b in list(r, "blocks")], speed: real_at(r, "speed"), drops: whole(r, "drops") == .Some(1),
+        } for r in list(t, "rules")]
+        x.tool = .Some(Tool { rules, speed: real_at(t, "speed"), wear: whole(t, "wear") ?? 1 })
+    }
+    for m in list(n, "modifiers") {
+        let .Some(attribute) = mc.Attribute.find(word(m, "attribute") ?? "") else { continue }
+        x.modifiers.push(ItemModifier {
+            attribute, id: word(m, "id") ?? "", amount: if m.get_view("amount") is .Some(a) && a is .Double(a) { a } else { 0.0 },
+            how: match whole(m, "how") ?? 0 { 1 => .MultiplyBase, 2 => .MultiplyTotal, _ => .Add },
+            worn: match whole(m, "worn") ?? 0 { 1 => .MainHand, 2 => .OffHand, 3 => .Feet, 4 => .Legs, 5 => .Chest, 6 => .Head, _ => .Anywhere },
+        })
+    }
+    for c in list(n, "contents") { if Stack.from_nbt(c) is .Some(c) { x.contents.push(c) } }
+    if n.get_view("data") is .Some(d) { x.data = .Some(d.to_owned()) }
+    .Some(s.wearing(x))
+}
+
+priv fn flag(on: bool) -> mc.Nbt { .Byte(if on { 1 } else { 0 }) }
+
+priv fn word(n: mc.Nbt, key: str) -> Option<str> { n.get_view(key)?.as_str() }
+
+priv fn whole(n: mc.Nbt, key: str) -> Option<i32> { match n.get_view(key)? { .Byte(v) => .Some(v.to_i32()), .Int(v) => .Some(v), _ => .None } }
+
+priv fn real(n: mc.Nbt) -> f32 { if n is .Float(v) { v } else { 0.0 } }
+
+priv fn real_at(n: mc.Nbt, key: str) -> f32 { if n.get_view(key) is .Some(v) { real(v) } else { 0.0 } }
+
+priv fn list(n: mc.Nbt, key: str) -> Vec<mc.Nbt> { if n.get_view(key) is .Some(v) && v is .List(xs) { xs.clone() } else { [] } }

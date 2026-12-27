@@ -1,0 +1,70 @@
+/// The tab list, and what players look like.
+namespace bloodyhell
+
+/// A player's entry in the tab list. Bedrock sorts by name, and shows only the name.
+pub struct Listing {
+    /// Instead of their name. Java only, because on Bedrock it would also change the name tag.
+    pub name: Option<mc.Text> = .None
+    /// Higher ones come first.
+    pub order: i32 = 0
+    /// In milliseconds. The front end measures it.
+    pub latency: u32 = 0
+    /// Whether others see the entry at all.
+    pub shown: bool = true
+}
+
+/// How a player looks to each edition.
+@derive(Eq)
+pub struct Skin {
+    /// The value and signature of a `textures` property, which Java clients only take from Mojang. The server never asks for one.
+    pub textures: str = ""
+    pub signature: str = ""
+    /// 64 by 64 pixels in four bytes each, for Bedrock players to see. Without them they see the skin a Bedrock player
+    /// brought along, or a plain one.
+    pub pixels: Vec<u8> = []
+    pub slim: bool = false
+}
+
+/// An entry in the tab list with no player behind it.
+pub struct Fake {
+    pub uuid: std.Uuid
+    /// Up to 16 letters. Two that are the same are fine.
+    pub name: str
+    pub skin: Skin = Skin {}
+    pub listing: Listing = Listing {}
+}
+
+/// Lines above and below the tab list. Bedrock doesn't have them.
+pub fn Server.set_list_text(mut s: Server, to: [EntityId], header: mc.Text, footer: mc.Text = mc.Text {}) {
+    s.display(to, .ListText { header: header.clone(), footer: footer.clone() })
+}
+
+pub fn Server.edit_listing(mut s: Server, id: EntityId, f: (mut Listing) -> ()) {
+    let _ = s.players.modify(id) { p => f(mut p.listing) }
+    if s.entities.contains(id) { s.display(s.everyone(), .Listing { player: id }) }
+}
+
+/// Adds an entry to the lists of these players, or replaces the one with this uuid.
+pub fn Server.add_fake(mut s: Server, to: [EntityId], fake: Fake) { s.display(to, .AddFake { fake: fake.clone() }) }
+
+pub fn Server.remove_fake(mut s: Server, to: [EntityId], uuid: std.Uuid) { s.display(to, .DropFake { uuid }) }
+
+/// Can change at any time. On Java the player's own screen blinks when it does.
+pub fn Server.set_skin(mut s: Server, id: EntityId, skin: Skin) {
+    let _ = s.players.modify(id) { p => p.skin = skin.clone() }
+    s.show_skin(id)
+}
+
+/// Shows everyone a player's skin again. The Bedrock front end calls this when one changed it.
+pub fn Server.show_skin(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (world, at, seen) = (e.world, e.pos, e.seen)
+    let near = s.viewers(id)
+    s.display(near, .Skin { player: id, near: .Some(seen) })
+    s.display(s.everyone().filter { p => !near.contains(p) }, .Skin { player: id, near: .None })
+    // A Java client only looks at its own skin when it enters a world.
+    if s.players.get_view(id) is .Some(p) && p.edition is .Java {
+        s.post([id], .Enter { world, at })
+        s.show_sky(id, world)
+    }
+}

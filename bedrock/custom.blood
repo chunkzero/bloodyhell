@@ -1,0 +1,69 @@
+/// A game's own dimensions and biomes on Bedrock, and the encoded chunks of all worlds.
+namespace bedrock
+
+/// Bedrock lets servers add dimensions from this number on.
+const OWN_DIMENSIONS: i32 = 1000
+
+fn dimension(d: bloodyhell.Dimension) -> i32 { match d { .Overworld => 0, .Nether => 1, .End => 2, .Custom(i) => OWN_DIMENSIONS + i.to_i32() } }
+
+fn dimensions(s: bloodyhell.Server) -> bedrock.wire.packet.DimensionData {
+    let out: Vec<bedrock.wire.DimensionDefinition> = []
+    for i in 0..s.dimensions.len() {
+        let d = s.dimensions[i]
+        out.push(bedrock.wire.DimensionDefinition { name: d.name.clone(), min_y: d.min_y, height: d.sections.to_i32() * 16, generator: .Void, id: OWN_DIMENSIONS + i.to_i32() })
+    }
+    bedrock.wire.packet.DimensionData { dimensions: out }
+}
+
+/// The biomes Bedrock knows and the game's own after them.
+fn biomes(s: bloodyhell.Server) -> Option<bedrock.wire.packet.BiomeDefinitionList> {
+    let r = std.bytes.Reader.new(bedrock.data.BIOMES)
+    let p = bedrock.wire.packet.BiomeDefinitionList.get(mut r)?
+    for i in 0..s.biomes.len() {
+        let b = s.biomes[i]
+        p.biomes.push(bedrock.wire.Biome {
+            name: p.strings.len().to_i16(), id: (OWN_BIOMES + i.to_i32()).to_i16(), temperature: b.temperature, downfall: b.downfall, rain: b.rain,
+            water_color: (b.water | 0xff000000).cast_signed(),
+        })
+        p.strings.push(b.name.clone())
+    }
+    .Some(p)
+}
+
+/// Encoded chunks, for the players who get them next.
+struct Chunks { kept: Map<(bloodyhell.WorldId, mc.ChunkPos), (u64, Vec<u8>)> = Map.new() }
+
+const MAX_KEPT: u64 = 1024
+
+/// The packet of a chunk, if it is loaded.
+fn Chunks.get(mut k: Chunks, s: bloodyhell.Server, world: bloodyhell.WorldId, at: mc.ChunkPos) -> Option<Vec<u8>> {
+    let source = s.source(world)
+    let c = s.chunk(source, at)?
+    if k.kept.get_view((source, at)) is .Some(e) && e.0 == c.version() { return .Some(e.1.clone()) }
+    let w = s.worlds.get_view(source)?
+    let bytes = bedrock.wire.put_packet(chunk_packet(w.dimension, s.dimension(w.dimension).min_y, at, c))
+    if k.kept.len() >= MAX_KEPT { k.kept.clear() }
+    k.kept.insert((source, at), (c.version(), bytes.clone()))
+    .Some(bytes)
+}
+
+priv fn chunk_packet(d: bloodyhell.Dimension, min_y: i32, at: mc.ChunkPos, c: bloodyhell.Chunk) -> bedrock.wire.packet.LevelChunk {
+    let data = std.bytes.Bytes.with_capacity(4096)
+    // Bedrock's Nether is only half as high.
+    let count = if d is .Nether { std.num.min(c.sections.len(), 8) } else { c.sections.len() }
+    // What is left out at the top is air.
+    let used = count
+    while used > 0 && c.sections[used - 1].uniform() is .Some(b) && b.is_air() { used -= 1 }
+    for i in 0..used { put_section(mut data, c.sections[i], min_y / 16 + i.to_i32()) }
+    for i in 0..count {
+        let same = i > 0 && c.sections[i].uniform_biome() is .Some(b) && c.sections[i - 1].uniform_biome() == .Some(b)
+        if same { data.push_byte(255) } else { put_biomes(mut data, c.sections[i]) }
+    }
+    // No border blocks.
+    data.push_byte(0)
+    for (p, block, nbt) in c.block_entities() {
+        if p.y >= count.to_i32() * 16 { break }
+        if actor_of(mc.BlockPos.new(at.x * 16 + p.x, min_y + p.y, at.z * 16 + p.z), block, nbt) is .Some(nbt) { nbt.put_named(mut data, .Var) }
+    }
+    bedrock.wire.packet.LevelChunk { chunk: at, dimension: dimension(d), sub_chunks: used.to_u32(), data: data.into_vec() }
+}

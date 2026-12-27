@@ -35,9 +35,9 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Player provider | Use your own player class | 1 | same |
 | Server list | MOTD, icon, player sample, legacy pings, open to LAN | 1 | differs: one-line MOTD |
 | Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | differs |
-| Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies none |
+| ✅ Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies always missing |
 | Plugin messages | Custom channels, login plugin requests | 2 | differs |
-| Resource packs | Push, pop, several at once, status callbacks | 2 | differs: offered at login |
+| ✅ Resource packs | Push, pop, several at once, status callbacks | 2 | differs: only offered at login |
 | Signed chat | Keys, sessions, signatures, last-seen checks | 3 | none |
 | Debug subscriptions | Send paths, goals, brains and the like to the client's debug renderers | 3 | none |
 
@@ -46,51 +46,51 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | ✅ Instance container | A world with its own chunks; as many as you like | 1 | same |
-| Shared instance | Another world on the same chunks, with other players and entities | 2 | same |
-| Chunks and sections | Dynamic chunks, palettes, heightmaps, custom chunk types | 1 | differs on the wire |
-| Chunk sending | Adapts to each client's speed; view distance per player and instance | 1 | differs |
-| Block get and set | With neighbor updates, block entities, biomes; place and break as a player | 1 | same, ids mapped |
-| Batches | Chunk, absolute and relative block batches, with undo | 2 | same |
-| Generator | Fill, height, relative blocks, biomes; forks that reach into neighbor chunks | 1 | same |
+| ✅ Shared instance | Another world on the same chunks, with other players and entities | 2 | same |
+| ✅ Chunks and sections | Dynamic chunks, palettes, heightmaps, custom chunk types | 1 | differs on the wire; the Nether shows 128 blocks |
+| ✅ Chunk sending | Adapts to each client's speed; view distance per player and instance | 1 | differs: paced by what is still queued |
+| ✅ Block get and set | With neighbor updates, block entities, biomes; place and break as a player | 1 | same, ids mapped |
+| ✅ Batches | Chunk, absolute and relative block batches, with undo | 2 | same |
+| ✅ Generator | Fill, height, relative blocks, biomes; forks that reach into neighbor chunks | 1 | same |
 | Chunk loaders | Interface plus Anvil load and save | 2 | same |
-| Lighting | Block and sky light with relighting | 2 | mostly the client's job |
-| World border | Size, center, movement, warning | 2 | none |
-| Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | time same, timelines none |
-| Weather | Rain and thunder, with transitions | 2 | same |
-| Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs |
+| ✅ Lighting | Block and sky light with relighting | 2 | the client's own job |
+| ✅ World border | Size, center, movement, warning | 2 | not drawn, but it holds players in |
+| Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | same, timelines none |
+| ✅ Weather | Rain and thunder, with transitions | 2 | same |
+| Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs; the custom biome is untested |
 | Game rules | Typed rules sent to the client | 3 | same |
 | Explosions | A hook and the packet; you decide what breaks | 2 | same |
-| Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
+| ✅ Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
 
 ## 4. Blocks
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Block | Immutable block state with properties, data, tag values and a handler | 1 | same, ids mapped |
+| ✅ Block | Immutable block state with properties, data, tag values and a handler | 1 | same, ids mapped |
 | Block handler | On place, destroy, interact, touch and tick; which data the client gets | 1 | same |
-| Placement rules | Hook for how a block is placed and reacts to neighbors. **None ship with it** (the demo has two) | 2 | same |
-| Break time | Computed from tool, enchantment-driven attributes and state | 1 | differs |
+| ✅ Placement rules | Hook for how a block is placed and reacts to neighbors. **None ship with it** (the demo has two) | 2 | same |
+| ✅ Break time | Computed from tool, enchantment-driven attributes and state | 1 | same, but custom tools dig at the item's own speed |
 | Collision shapes | Real shapes for every state, occlusion for light | 1 | same |
 | Block predicates and transformers, fluids, sound sets | Typed data | 3 | differs |
-| Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same |
+| Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same, without potted plants |
 
 ## 5. Entities
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, glow none |
-| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | differs: own keys |
-| Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
-| Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
+| ✅ Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, no glow |
+| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | partly: colors, variants, sizes, ages, moods |
+| ✅ Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
+| ✅ Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
 | Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle | 2 | same |
 | Pathfinding | Ground, precise ground, flying and water; pluggable node generators and followers | 2 | same |
 | ✅ Projectiles | Shooting with spread, flight, collision events | 2 | same |
-| Item entities, experience orbs | Merging, pickup, delays | 2 | same |
-| Display entities | Block, item and text displays with interpolation | 2 | none: needs a stand-in |
-| Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | partly none |
-| Passengers, leashes | Stacking, leash holders | 2 | same |
-| Attributes | All vanilla ones, with modifiers from code and items | 2 | few of them |
-| Potion effects | Add, remove, time out, particles | 2 | same |
+| ✅ Item entities, experience orbs | Merging, pickup, delays | 2 | same |
+| ✅ Display entities | Block, item and text displays with interpolation | 2 | stand-ins: a falling block, an item, a name in the air |
+| ✅ Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | vehicles same; frames, mannequins and interactions are invisible |
+| ✅ Passengers, leashes | Stacking, leash holders | 2 | same |
+| ✅ Attributes | All vanilla ones, with modifiers from code and items | 2 | seven of them |
+| ✅ Potion effects | Add, remove, time out, particles | 2 | same, a few don't exist |
 | Damage types | Custom types; entity, projectile and positional damage | 2 | same |
 | ✅ Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same, custom boxes aren't shown |
 
@@ -98,27 +98,27 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | differs |
-| Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same |
-| Health, food, experience | Values are shown; you make the rules | 1 | same |
-| Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs |
-| Tab list entry | Display name, listed, order, latency | 2 | differs |
-| Spectate, camera, face a point | | 2 | differs |
-| Respawn, death place, portals | | 2 | same |
-| Settings | Language, view distance, hand, skin parts | 1 | same |
+| ✅ Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | same, but no `Steer` |
+| ✅ Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same, no field of view |
+| ✅ Health, food, experience | Values are shown; you make the rules | 1 | same |
+| Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs: pixels instead of a signed texture |
+| ✅ Tab list entry | Display name, listed, order, latency | 2 | only fake entries |
+| Spectate, camera, face a point | | 2 | the player is moved along |
+| ✅ Respawn, death place, portals | | 2 | same, by way of another dimension |
+| Settings | Language, view distance, hand, skin parts | 1 | language only |
 | Statistics | Shown in the client's screen | 3 | none |
 
 ## 7. Items and inventories
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Item stack | Immutable, builder, amount, custom tags, NBT | 1 | same, ids mapped |
-| Data components | 123 typed components: name, lore, model, food, tool, weapon, equippable, dyes, fireworks, books, maps... | 2 | some, as NBT or item definitions |
-| Inventories | Every window type, plus typed anvil, beacon, brewing, enchanting, furnace and villager | 1 | most |
-| Player inventory | Armor, offhand, crafting slots, cursor | 1 | same |
-| Clicks | All of them: left, right, shift, drag, double, number keys, drop, bundle; before and after events | 1 | differs: request system |
-| Transactions | Add, take or replace with all-or-nothing options | 1 | same |
-| Shared and custom inventories | Several viewers, titles, properties | 1 | same, no font-drawn menus |
+| ✅ Item stack | Immutable, builder, amount, custom tags, NBT | 1 | same, ids mapped |
+| Data components | 123 typed components: name, lore, model, food, tool, weapon, equippable, dyes, fireworks, books, maps... | 2 | name, lore, enchantments, damage, color and glint; no food, tool or attributes |
+| ✅ Inventories | Every window type, plus typed anvil, beacon, brewing, enchanting, furnace and villager | 1 | furnaces and brewing are real screens, the rest look like a chest |
+| ✅ Player inventory | Armor, offhand, crafting slots, cursor | 1 | same, without a crafting result |
+| ✅ Clicks | All of them: left, right, shift, drag, double, number keys, drop, bundle; before and after events | 1 | as requests of what moves where, without bundles |
+| ✅ Transactions | Add, take or replace with all-or-nothing options | 1 | same |
+| ✅ Shared and custom inventories | Several viewers, titles, properties | 1 | same, no font-drawn menus |
 | Enchantments, trims, patterns, instruments, songs | Custom ones through registries | 3 | differs |
 | Recipes | Recipe book and displays; you do the crafting | 3 | differs |
 
@@ -148,16 +148,16 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 |---|---|---|---|
 | Text | Adventure components: colors, hover, click, translation, fonts, sprites; server-side click callbacks | 1 | formatting codes only |
 | Chat, action bar, titles | Chat types and decorations | 1 | same |
-| Boss bars | | 2 | same |
-| Sidebar, below name, tab scores | Number formats, line by line updates | 2 | sidebar same, less control |
-| Teams | Prefix, suffix, color, collision, name visibility | 2 | none: name tags instead |
-| Tab header and footer | | 2 | none |
+| ✅ Boss bars | | 2 | same, without fog, dark sky and music |
+| Sidebar, below name, tab scores | Number formats, line by line updates | 2 | same, but lines are replaced whole |
+| ✅ Teams | Prefix, suffix, color, collision, name visibility | 2 | as name tags, without collision |
+| ✅ Tab header and footer | | 2 | none |
 | Dialogs | Native screens with bodies, inputs and buttons | 2 | forms; one with inputs has a single submit button |
 | Advancements and toasts | Custom tabs, notifications | 3 | toasts only |
 | Books | Open and edit | 3 | differs |
-| Sounds, music, particles, world effects | Custom sound ids, all particle data | 1 | differs: other names |
+| ✅ Sounds, music, particles, world effects | Custom sound ids, all particle data | 1 | differs: the closest of its own, 32 particles at most |
 | Waypoints, server links, code of conduct, report details, post effects | Packets, with little on top | 3 | mostly none |
-| Audiences | Send to a player, a world, everyone or your own group | 1 | same |
+| ✅ Audiences | Send to a player, a world, everyone or your own group | 1 | same |
 
 ## 11. Data
 

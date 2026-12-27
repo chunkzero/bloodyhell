@@ -1,77 +1,224 @@
+/// Chunks and their light as Java reads them.
 namespace java
 
-/// A chunk's sections as Java reads them. `biome` fills all of them.
-fn put_sections(mut o: std.bytes.Bytes, c: bloodyhell.Chunk, biome: i32, mut known: Vec<u16>) {
+/// Encoded chunks, for the players who get them next.
+struct Chunks { kept: Map<(bloodyhell.WorldId, mc.ChunkPos), (u64, Vec<u8>)> = Map.new() }
+
+const MAX_KEPT: u64 = 1024
+
+/// The framed packet of a chunk. Nothing if it isn't loaded.
+fn Chunks.get(mut k: Chunks, s: bloodyhell.Server, world: bloodyhell.WorldId, at: mc.ChunkPos, packs: Option<u32>, mut o: std.bytes.Bytes) {
+    let source = s.source(world)
+    let .Some(c) = s.chunk(source, at) else { return }
+    if k.kept.get_view((source, at)) is .Some(e) && e.0 == c.version() { return o.push_bytes(e.1) }
+    let raw = std.bytes.Bytes.new()
+    chunk_packet(s, source, at, c).encode(mut raw)
+    let framed = std.bytes.Bytes.new()
+    put_frame(mut framed, raw, packs)
+    o.push_bytes(framed)
+    if k.kept.len() >= MAX_KEPT { k.kept.clear() }
+    k.kept.insert((source, at), (c.version(), framed.into_vec()))
+}
+
+priv fn chunk_packet(s: bloodyhell.Server, world: bloodyhell.WorldId, at: mc.ChunkPos, c: bloodyhell.Chunk) -> java.wire.server.LevelChunkWithLight {
+    let sections = std.bytes.Bytes.with_capacity(4096)
+    put_sections(mut sections, c)
+    let min_y = if s.worlds.get_view(world) is .Some(w) { s.dimension(w.dimension).min_y } else { 0 }
+    java.wire.server.LevelChunkWithLight {
+        x: at.x, z: at.z, sections: sections.into_vec(), heightmaps: heightmaps(c), block_entities: entities(c, min_y),
+        light: light(c, [i for i in 0..c.sections.len()], s.has_sky(world), true),
+    }
+}
+
+fn put_sections(mut o: std.bytes.Bytes, c: bloodyhell.Chunk) {
     for s in c.sections {
-        let p = s.palette(mut known)
-        let (blocks, fluids) = count(p)
-        o.push_u16_be(blocks)
+        let blocks = s.palette()
+        let (solid, fluids) = count(s, blocks)
+        o.push_u16_be(solid)
         o.push_u16_be(fluids)
-        put_palette(mut o, p)
-        o.push_byte(0)
-        mc.put_varint(mut o, biome)
+        put_blocks(mut o, s, blocks)
+        put_biomes(mut o, s)
+    }
+}
+
+/// Which of a section's blocks is at a place.
+priv fn place(s: bloodyhell.Section, i: u64) -> u64 {
+    let p = s.packed()
+    match p.len() {
+        0 => 0,
+        2048 => (p[i >> 1] >> ((i & 1) * 4).to_u8() & 15).to_u64(),
+        4096 => p[i].to_u64(),
+        _ => std.bytes.load_u16_le(p, i * 2).to_u64(),
     }
 }
 
 /// Blocks that aren't air, and blocks that hold a fluid. The client skips sections without them.
-priv fn count(p: bloodyhell.Palette) -> (u16, u16) {
-    let blocks: u16 = 0
+priv fn count(s: bloodyhell.Section, blocks: Vec<mc.Block>) -> (u16, u16) {
+    let air = [b.is_air() for b in blocks]
+    let wet = [b.has_fluid() for b in blocks]
+    if !air.contains(!air[0]) && !wet.contains(!wet[0]) { return (if air[0] { 0 } else { 4096 }, if wet[0] { 4096 } else { 0 }) }
+    let solid: u16 = 0
     let fluids: u16 = 0
-    if p.places.is_empty() {
-        let b = mc.Block { id: p.blocks[0] }
-        return (if b.is_air() { 0 } else { 4096 }, if b.has_fluid() { 4096 } else { 0 })
+    for i in 0..4096u64 {
+        let p = place(s, i)
+        if !air[p] { solid += 1 }
+        if wet[p] { fluids += 1 }
     }
-    let kinds: Vec<(u16, u16)> = []
-    for id in p.blocks {
-        let b = mc.Block { id }
-        kinds.push((if b.is_air() { 0 } else { 1 }, if b.has_fluid() { 1 } else { 0 }))
-    }
-    for i in p.places {
-        blocks += kinds[i].0
-        fluids += kinds[i].1
-    }
-    (blocks, fluids)
+    (solid, fluids)
 }
 
-/// Up to 256 different blocks are named once and pointed at. With more, each place holds its state id.
-priv fn put_palette(mut o: std.bytes.Bytes, p: bloodyhell.Palette) {
-    let bits: u64 = 0
-    if !p.places.is_empty() {
-        bits = 4
-        while bits < 9 && (1u64 << bits) < p.blocks.len() { bits += 1 }
-        if bits == 9 { bits = 16 }
-    }
-    o.push_byte(bits.to_u8())
-    if bits == 0 {
-        mc.put_varint(mut o, p.blocks[0].to_i32())
+/// Up to 256 different blocks are named once and pointed at, the way sections store them. With more, each place holds
+/// its state id.
+priv fn put_blocks(mut o: std.bytes.Bytes, s: bloodyhell.Section, blocks: Vec<mc.Block>) {
+    let packed = s.packed()
+    o.push_byte((packed.len() / 512).to_u8())
+    if packed.len() == 8192 {
+        for n in 0..1024u64 {
+            let word: u64 = 0
+            for k in 0..4u64 { word |= blocks[place(s, n * 4 + k)].id.to_u64() << (k * 16) }
+            o.push_u64_be(word)
+        }
         return
     }
-    if bits < 16 {
-        mc.put_varint(mut o, p.blocks.len().to_i32())
-        for id in p.blocks { mc.put_varint(mut o, id.to_i32()) }
-    }
+    if !packed.is_empty() { mc.put_varint(mut o, blocks.len().to_i32()) }
+    for b in blocks { mc.put_varint(mut o, b.id.to_i32()) }
+    for n in 0..packed.len() / 8 { o.push_u64_be(std.bytes.load_u64_le(packed, n * 8)) }
+}
+
+/// Bits that hold numbers below `n`.
+priv fn bits_for(n: u64) -> u64 {
+    let bits: u64 = 0
+    while (1u64 << bits) < n { bits += 1 }
+    bits
+}
+
+/// Packs numbers into longs, none of which is split.
+priv fn pack(ids: Vec<u64>, bits: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
     let word: u64 = 0
     let at: u64 = 0
-    for i in p.places {
-        word |= (if bits < 16 { i } else { p.blocks[i] }).to_u64() << at
+    for i in ids {
+        word |= i << at
         at += bits
         if at + bits > 64 {
-            o.push_u64_be(word)
+            out.push(word)
             word = 0
             at = 0
         }
     }
-    if at > 0 { o.push_u64_be(word) }
+    if at > 0 { out.push(word) }
+    out
+}
+
+/// Java has a biome for every block too, in as many bits as it takes to tell those of a section apart.
+priv fn put_biomes(mut o: std.bytes.Bytes, s: bloodyhell.Section) {
+    if s.uniform_biome() is .Some(b) {
+        o.push_byte(0)
+        return mc.put_varint(mut o, b.id.to_i32())
+    }
+    let known: Vec<u16> = []
+    let quarts: Vec<u64> = []
+    for i in 0..64i32 {
+        let id = s.biome_at((i & 3) * 4, (i >> 4) * 4, (i >> 2 & 3) * 4).id
+        if !known.contains(id) { known.push(id) }
+        quarts.push(known.index_of(id) ?? 0)
+    }
+    let bits = bits_for(std.num.max(known.len(), 2))
+    o.push_byte(bits.to_u8())
+    mc.put_varint(mut o, known.len().to_i32())
+    for id in known { mc.put_varint(mut o, id.to_i32()) }
+    for word in pack(Vec.from_fn(4096) { i => quarts[i >> 10 << 4 | (i >> 6 & 3) << 2 | (i >> 2 & 3)] }, bits) { o.push_u64_be(word) }
+}
+
+/// How high rain falls and mobs spawn: the top of what isn't air, and of what stops movement.
+priv fn heightmaps(c: bloodyhell.Chunk) -> Vec<java.wire.Heightmap> {
+    let tops: Vec<Vec<u64>> = [Vec.filled(256, 0), Vec.filled(256, 0)]
+    let missing: u64 = 512
+    let n = c.sections.len()
+    while n > 0 && missing > 0 {
+        n -= 1
+        let s = c.sections[n]
+        let counts = [(!b.is_air(), b.has_fluid() || b.is("blocks_motion_in_heightmap")) for b in s.palette()]
+        if !counts.any({ x => x.0 || x.1 }) { continue }
+        for k in 0..4096u64 {
+            let i = 4095 - k
+            let (surface, stops) = counts[place(s, i)]
+            let top = n * 16 + (i >> 8) + 1
+            if surface && tops[0][i & 255] == 0 {
+                tops[0][i & 255] = top
+                missing -= 1
+            }
+            if stops && tops[1][i & 255] == 0 {
+                tops[1][i & 255] = top
+                missing -= 1
+            }
+        }
+    }
+    let bits = bits_for(c.sections.len() * 16 + 1)
+    [java.wire.Heightmap { kind: .WorldSurface, data: [w.cast_signed() for w in pack(tops[0], bits)] },
+     java.wire.Heightmap { kind: .MotionBlocking, data: [w.cast_signed() for w in pack(tops[1], bits)] }]
+}
+
+/// Chests and signs are only drawn when the client is told of them, even if they carry nothing.
+priv fn entities(c: bloodyhell.Chunk, min_y: i32) -> Vec<java.wire.BlockEntity> {
+    let out: Vec<java.wire.BlockEntity> = []
+    for (at, block, nbt) in c.block_entities() {
+        let .Some(kind) = block.entity() else { continue }
+        out.push(java.wire.BlockEntity { xz: ((at.x << 4) | at.z).to_u8(), y: (at.y + min_y).to_i16(), kind: kind.id.to_i32(), data: nbt.clone() })
+    }
+    out
+}
+
+/// The light in some sections. Chunks of worlds without light are as bright as day. With `whole`, the client also
+/// hears of the space right above the world.
+fn light(c: bloodyhell.Chunk, sections: Vec<u64>, sky: bool, whole: bool) -> java.wire.Light {
+    let size = (c.sections.len() + 9) / 8
+    let l = java.wire.Light { sky_mask: Vec.filled(size, 0), block_mask: Vec.filled(size, 0), empty_sky_mask: Vec.filled(size, 0), empty_block_mask: Vec.filled(size, 0) }
+    let bright: Vec<u8> = Vec.filled(2048, 255)
+    for n in sections {
+        // The masks begin a section below the world.
+        let (at, bit) = ((n + 1) / 8, 1u8 << ((n + 1) % 8).to_u8())
+        if c.light.is_empty() {
+            if sky {
+                l.sky_mask[at] |= bit
+                l.sky.push(bright.clone())
+            } else {
+                l.block_mask[at] |= bit
+                l.block.push(bright.clone())
+            }
+            continue
+        }
+        if n >= c.light.len() { continue }
+        if sky {
+            if c.light[n].sky.uniform() == .Some(0) { l.empty_sky_mask[at] |= bit } else {
+                l.sky_mask[at] |= bit
+                l.sky.push(c.light[n].sky.bytes())
+            }
+        }
+        if c.light[n].block.uniform() == .Some(0) { l.empty_block_mask[at] |= bit } else {
+            l.block_mask[at] |= bit
+            l.block.push(c.light[n].block.bytes())
+        }
+    }
+    if whole && sky {
+        let top = c.sections.len() + 1
+        l.sky_mask[top / 8] |= 1 << (top % 8).to_u8()
+        l.sky.push(bright.clone())
+    }
+    l
 }
 
 test "a section packs its places into longs" {
-    let c = bloodyhell.Chunk { sections: [bloodyhell.Section.filled(mc.block.AIR), bloodyhell.Section.filled(mc.block.AIR)] }
+    let c = bloodyhell.Chunk.blank(2, mc.Biome { id: 3 })
     c.set(1, 0, 0, mc.block.STONE)
     let o = std.bytes.Bytes.new()
-    let known: Vec<u16> = []
-    put_sections(mut o, c, 3, mut known)
+    put_sections(mut o, c)
     // Counts, 4 bits, a palette of air and stone, 256 longs, then a biome; and a section of air.
     assert o.view_range(0, 8) == b"\x00\x01\x00\x00\x04\x02\x00\x01"
     assert o.view_range(8, 16) == b"\x00\x00\x00\x00\x00\x00\x00\x10"
     assert o.view_range(8 + 2048, o.len()) == b"\x00\x03\x00\x00\x00\x00\x00\x00\x00\x03"
+}
+
+test "biomes have the numbers the client was told" {
+    for i in 0..mc.biome.NAMES.len() { assert synced_id("worldgen/biome", mc.biome.NAMES[i]) == i.to_i32() }
 }

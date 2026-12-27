@@ -10,10 +10,12 @@ import (
 	"math"
 	"net"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/df-mc/dragonfly/server/entity/effect"
 	"github.com/df-mc/dragonfly/server/world"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/google/uuid"
@@ -59,10 +61,12 @@ type bot struct {
 	pitch    float32
 	target   *mgl32.Vec3
 	sneaking bool
+	dead     bool
+	keys     []int // Input flags for as long as they are held.
 	tick     uint64
 	flags    []int                           // Input flags for the next tick only.
 	queue    []func(*packet.PlayerAuthInput) // One action per tick.
-	hotbar   [9]protocol.ItemInstance
+	win      windows
 	held     int
 	request  int32
 	items    map[int32]string
@@ -101,6 +105,7 @@ func runBot(network, address, name string, radius int32, record, issuer, bad str
 	b := &bot{
 		name: name, radius: radius, pool: packet.NewServerPool(), exit: make(chan int, 1), terrain: newTerrain(),
 		items: map[int32]string{}, entities: map[uint64]*entity{}, listed: map[uuid.UUID]bool{}, request: 1,
+		win: windows{items: map[place]protocol.ItemInstance{}, undo: map[int32]map[place]protocol.ItemInstance{}},
 	}
 	if record != "" {
 		file, err := os.Create(record)
@@ -136,10 +141,14 @@ func runBot(network, address, name string, radius int32, record, issuer, bad str
 		}
 		b.mu.Lock()
 		data := conn.GameData()
+		packs := []string{}
+		for _, p := range conn.ResourcePacks() {
+			packs = append(packs, fmt.Sprintf("%s %s %d bytes", p.Name(), p.Version(), p.Len()))
+		}
 		emit("spawned", fields{
 			"name": name, "id": b.self, "x": b.pos[0], "y": b.pos[1], "z": b.pos[2], "yaw": b.yaw, "pitch": b.pitch,
 			"gameMode": b.gameMode, "dimension": b.terrain.dimension, "radius": data.ChunkRadius,
-			"world": data.WorldName, "hashedBlockIds": b.terrain.hashed,
+			"world": data.WorldName, "hashedBlockIds": b.terrain.hashed, "packs": packs,
 		})
 		b.mu.Unlock()
 		go b.input()
@@ -237,7 +246,8 @@ func (b *bot) handle(pk packet.Packet) error {
 			}
 		}
 	case *packet.ChangeDimension:
-		b.terrain.dimension, b.terrain.columns = pk.Dimension, map[[2]int32][]subChunk{}
+		b.terrain.dimension, b.terrain.columns, b.terrain.actors = pk.Dimension, map[[2]int32][]subChunk{}, map[[3]int32]map[string]any{}
+		b.entities = map[uint64]*entity{}
 		b.pos, b.target, b.screen, b.changing = pk.Position.Sub(mgl32.Vec3{0, eyeHeight}), nil, pk.LoadingScreenID, true
 		b.send(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart, LoadingScreenID: b.screen})
 		emit("dimension", fields{"dimension": pk.Dimension, "x": b.pos[0], "y": b.pos[1], "z": b.pos[2]})
@@ -291,6 +301,10 @@ func (b *bot) handle(pk packet.Packet) error {
 				}
 			}
 		}
+
+	case *packet.BlockActorData:
+		b.terrain.actors[pk.Position] = pk.NBTData
+		emit("block_entity", fields{"x": pk.Position.X(), "y": pk.Position.Y(), "z": pk.Position.Z(), "data": pk.NBTData})
 
 	case *packet.PlayerList:
 		for _, e := range pk.Entries {
@@ -347,14 +361,59 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.CorrectPlayerMovePrediction:
 		b.move(b.self, pk.Position, pk.Rotation[1], pk.Rotation[0], pk.Rotation[1], "corrected")
 
-	case *packet.InventoryContent:
-		if pk.WindowID == protocol.WindowIDInventory {
-			copy(b.hotbar[:], pk.Content)
+	case *packet.SetActorData:
+		if b.known(pk.EntityRuntimeID, "metadata") {
+			emit("entity_data", fields{"id": pk.EntityRuntimeID, "data": metadata(pk.EntityMetadata)})
 		}
-	case *packet.InventorySlot:
-		if pk.WindowID == protocol.WindowIDInventory && pk.Slot < 9 {
-			b.hotbar[pk.Slot] = pk.NewItem
+	case *packet.UpdateAttributes:
+		values := fields{}
+		for _, a := range pk.Attributes {
+			if a.Value < a.Min || a.Value > a.Max {
+				warn("attribute %s is %v, outside of %v to %v", a.Name, a.Value, a.Min, a.Max)
+			}
+			values[strings.TrimPrefix(a.Name, "minecraft:")] = a.Value
+			if a.Name == "minecraft:health" && pk.EntityRuntimeID == b.self {
+				b.dead = a.Value <= 0
+			}
 		}
+		if b.known(pk.EntityRuntimeID, "attributes") {
+			emit("attributes", fields{"id": pk.EntityRuntimeID, "values": values})
+		}
+	case *packet.MobEffect:
+		e, ok := effect.ByID(int(pk.EffectType))
+		if !ok {
+			warn("effect %d does not exist", pk.EffectType)
+		}
+		if b.known(pk.EntityRuntimeID, "effect") {
+			emit("effect", fields{"id": pk.EntityRuntimeID, "effect": strings.TrimPrefix(fmt.Sprintf("%T", e), "effect."), "operation": pk.Operation, "amplifier": pk.Amplifier, "ticks": pk.Duration})
+		}
+	case *packet.ActorEvent:
+		if b.known(pk.EntityRuntimeID, "event") {
+			emit("entity_event", fields{"id": pk.EntityRuntimeID, "what": pk.EventType})
+		}
+	case *packet.SetActorLink:
+		l := pk.EntityLink
+		emit("link", fields{"vehicle": l.RiddenEntityUniqueID, "rider": l.RiderEntityUniqueID, "type": l.Type})
+	case *packet.MobArmourEquipment:
+		if b.known(pk.EntityRuntimeID, "armor") {
+			emit("armor", fields{"id": pk.EntityRuntimeID, "helmet": b.items[pk.Helmet.Stack.NetworkID], "chestplate": b.items[pk.Chestplate.Stack.NetworkID]})
+		}
+	case *packet.DeathInfo:
+		emit("died", fields{"cause": pk.Cause, "messages": pk.Messages})
+	case *packet.Respawn:
+		emit("respawn", fields{"state": pk.State, "x": pk.Position[0], "y": pk.Position[1], "z": pk.Position[2]})
+	case *packet.TakeItemActor:
+		emit("taken", fields{"item": pk.ItemEntityRuntimeID, "by": pk.TakerEntityRuntimeID})
+	case *packet.ClientStartItemCooldown:
+		emit("cooldown", fields{"category": pk.Category, "ticks": pk.Duration})
+	case *packet.UpdateAbilities:
+		on, speed := uint32(0), float32(0)
+		for _, l := range pk.AbilityData.Layers {
+			on, speed = on|l.Values, l.FlySpeed
+		}
+		emit("abilities", fields{"mayFly": on&protocol.AbilityMayFly != 0, "flying": on&protocol.AbilityFlying != 0, "invulnerable": on&protocol.AbilityInvulnerable != 0,
+			"flySpeed": speed, "permission": pk.AbilityData.PlayerPermissions, "commands": pk.AbilityData.CommandPermissions})
+
 	case *packet.SetPlayerGameType:
 		b.gameMode = pk.GameType
 		emit("game_mode", fields{"gameMode": pk.GameType})
@@ -382,10 +441,62 @@ func (b *bot) handle(pk packet.Packet) error {
 			return fmt.Errorf("ModalFormRequest: form %d is not valid JSON", pk.FormID)
 		}
 		emit("form", fields{"id": pk.FormID, "data": json.RawMessage(pk.FormData)})
+	case *packet.PlayerSkin:
+		emit("skin", fields{"uuid": pk.UUID.String(), "skin": pk.Skin.SkinID, "width": pk.Skin.SkinImageWidth, "height": pk.Skin.SkinImageHeight,
+			"bytes": len(pk.Skin.SkinData), "geometry": string(pk.Skin.SkinResourcePatch), "trusted": pk.Skin.Trusted})
+	case *packet.SpawnParticleEffect:
+		variables, _ := pk.MoLangVariables.Value()
+		if len(variables) > 0 && !json.Valid(variables) {
+			return errors.New("SpawnParticleEffect: the variables are not valid JSON")
+		}
+		emit("particle", fields{"name": pk.ParticleName, "position": pk.Position, "dimension": pk.Dimension, "variables": string(variables)})
+	case *packet.Transfer:
+		b.endLocked(exitKick, "transfer", fields{"address": pk.Address, "port": pk.Port})
+	case *packet.SetTitle, *packet.PlaySound, *packet.StopSound, *packet.LevelEvent, *packet.LevelSoundEvent, *packet.BossEvent,
+		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged:
+		emit("shown", fields{"type": nameOf(pk), "data": nameOf(pk) + fmt.Sprintf("%+v", reflect.ValueOf(pk).Elem())})
 	default:
+		if b.window(pk) {
+			return nil
+		}
 		emit("packet", fields{"type": nameOf(pk), "id": pk.ID()})
 	}
 	return nil
+}
+
+func (b *bot) known(id uint64, what string) bool {
+	if b.entities[id] == nil && id != b.self {
+		warn("%s of unknown entity %d", what, id)
+		return false
+	}
+	return true
+}
+
+// metadata names what the tests ask for and leaves everything else a number.
+func metadata(data protocol.EntityMetadata) fields {
+	names := map[uint32]string{
+		protocol.EntityDataKeyVariant: "variant", protocol.EntityDataKeyColorIndex: "color", protocol.EntityDataKeyName: "name", protocol.EntityDataKeyScale: "scale",
+		protocol.EntityDataKeyLeashHolder: "leashHolder", protocol.EntityDataKeySeatOffset: "seat", protocol.EntityDataKeyBedPosition: "bed",
+	}
+	flags := map[uint8]string{
+		protocol.EntityDataFlagOnFire: "onFire", protocol.EntityDataFlagSneaking: "sneaking", protocol.EntityDataFlagRiding: "riding", protocol.EntityDataFlagUsingItem: "usingItem",
+		protocol.EntityDataFlagInvisible: "invisible", protocol.EntityDataFlagBaby: "baby", protocol.EntityDataFlagLeashed: "leashed", protocol.EntityDataFlagSleeping: "sleeping",
+		protocol.EntityDataFlagSwimming: "swimming", protocol.EntityDataFlagGliding: "gliding",
+	}
+	out, on := fields{}, []string{}
+	for key, value := range data {
+		if name, ok := names[key]; ok {
+			out[name] = value
+		}
+	}
+	for bit := uint8(0); bit < 126; bit++ {
+		half, _ := data[[]uint32{protocol.EntityDataKeyFlags, protocol.EntityDataKeyFlagsTwo}[bit/64]].(int64)
+		if name, ok := flags[bit]; ok && half&(1<<(bit%64)) != 0 {
+			on = append(on, name)
+		}
+	}
+	out["flags"] = on
+	return out
 }
 
 func (b *bot) startGame(pk *packet.StartGame) error {
@@ -500,6 +611,7 @@ func (b *bot) step() {
 	}
 	set(true, append(b.flags, packet.InputFlagBlockBreakingDelayEnabled)...)
 	set(b.sneaking, packet.InputFlagSneaking, packet.InputFlagSneakDown, packet.InputFlagSneakCurrentRaw)
+	set(true, b.keys...)
 	b.flags = nil
 	if b.target != nil {
 		speed := float32(walkSpeed)

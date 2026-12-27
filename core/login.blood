@@ -9,7 +9,7 @@ pub struct Login {
     /// The game may change the name, the id and the skin until it lets them in.
     pub name: str
     pub uuid: std.Uuid
-    pub textures: Option<Textures> = .None
+    pub skin: Skin = Skin {}
     /// Whether an account service or a trusted proxy vouched for who they are.
     pub verified: bool = false
     /// Where they connect from. Java connections only tell it behind a proxy.
@@ -21,10 +21,6 @@ pub struct Login {
 }
 
 pub enum Answer { Waiting, Allowed, Refused { why: mc.Text } }
-
-/// A skin and cape as Mojang signs them, which is the only kind Java clients show. Bedrock players look the
-/// way their own client says to other Bedrock players, and like this to Java players.
-pub struct Textures { pub value: str, pub signature: Option<str> = .None }
 
 /// Front ends call this when they know who someone is. `Login.answer` says how it goes on.
 pub fn Server.log_in<G: Game>(mut s: Server, mut g: G, move l: Login) -> EntityId {
@@ -65,7 +61,7 @@ pub fn Server.enter<G: Game>(mut s: Server, mut g: G, login: EntityId) fails { R
         s.parted.insert(old, mc.Text.of("You logged in from another place"))
         s.leave(mut g, old)
     }
-    s.add_player(mut g, Player { id: login, edition: l.edition, name: l.name, uuid: l.uuid, textures: l.textures, slots: Vec.filled(SLOTS, Stack {}) })?
+    s.add_player(mut g, Player { id: login, edition: l.edition, name: l.name, uuid: l.uuid, skin: l.skin, slots: Vec.filled(SLOTS, Stack {}) })?
 }
 
 /// Stops sending to a player whose client can't take it for a while. Others still see them.
@@ -76,8 +72,13 @@ pub fn Server.resume(mut s: Server, id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
     let (world, at) = (e.world, e.pos)
     s.forget_view(id)
-    let _ = s.players.modify(id) { p => p.suspended = false }
+    let _ = s.players.modify(id) { p =>
+        p.suspended = false
+        p.listed = false
+    }
     s.post([id], .Enter { world, at })
+    s.show_sky(id, world)
+    s.show_boards_again(id)
     for other in s.everyone() { if s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
     s.look_from(id, at.at.block().chunk())
 }

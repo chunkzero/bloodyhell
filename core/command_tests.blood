@@ -9,7 +9,7 @@ enum Warp {
 }
 
 @derive(Eq, bloodyhell.Arg)
-struct Prize { item: bloodyhell.ItemData, count: u32 }
+struct Prize { item: bloodyhell.Stack, count: u32 }
 
 @derive(Eq, bloodyhell.Arg)
 enum Cmd {
@@ -101,9 +101,14 @@ test "lines become the game's own commands" {
     assert read(s, "game_mode creative") == .GameMode { mode: .Creative, who: .None }
     assert read(s, "game_mode survival Ben") == .GameMode { mode: .Survival, who: .Some(bloodyhell.OnePlayer { id: BEN }) }
     assert read(s, "say  hi [ there") == .Say { text: "hi [ there" }
-    assert read(s, "raffle stone 1 diamond_sword[damage=5,custom_name=\"a, b\"] 2") == .Raffle { prizes: [
-        Prize { item: bloodyhell.ItemData { item: mc.item.STONE }, count: 1 },
-        Prize { item: bloodyhell.ItemData { item: mc.item.DIAMOND_SWORD, data: [("damage", .Int(5)), ("custom_name", .Str("a, b"))] }, count: 2 },
+    let fang = bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).with { x =>
+        x.damage = 5
+        x.name = .Some(mc.Text.of("a, b"))
+        x.enchantments = [(mc.enchantment.SHARPNESS, 3)]
+    }
+    assert read(s, "raffle stone 1 diamond_sword[damage=5,custom_name=\"a, b\",enchantments={sharpness:3}] 2") == .Raffle { prizes: [
+        Prize { item: bloodyhell.Stack.of(mc.item.STONE), count: 1 },
+        Prize { item: fang, count: 2 },
     ] }
     let log = mc.block.OAK_LOG.with("axis", "x") ?? mc.block.AIR
     assert read(s, "fill 0 0 0 1 1 1 oak_log[axis=x] true") == .Fill { from: mc.BlockPos.new(0, 0, 0), to: mc.BlockPos.new(1, 1, 1), block: log, hollow: true }

@@ -1,0 +1,56 @@
+/// Stacks as Bedrock clients have them: an item and NBT.
+namespace bedrock
+
+/// Clients know what an item can do by its id, so only what `Extra` lists for Bedrock is sent.
+fn item(s: bloodyhell.Stack, stack_id: i32 = 0) -> bedrock.wire.Item {
+    if s.is_empty() { return bedrock.wire.Item {} }
+    let block = if mc.Block.find(s.item.name()) is .Some(b) { block_id(b).to_u32() } else { 0 }
+    let blocking_tick: Option<i64> = if s.item == mc.item.SHIELD { .Some(0) } else { .None }
+    bedrock.wire.Item {
+        id: bedrock.data.ITEM[s.item.id].to_i32(), count: s.count.to_u16(), meta: bedrock.data.ITEM_DATA[s.item.id].to_u32(), stack_id, block,
+        extra: bedrock.wire.ItemExtra { nbt: nbt(s), blocking_tick },
+    }
+}
+
+priv fn nbt(s: bloodyhell.Stack) -> Option<mc.Nbt> {
+    if s.extra.is_none() { return .None }
+    let (x, o): (bloodyhell.Extra, Vec<(str, mc.Nbt)>) = (s.more(), [])
+    let display: Vec<(str, mc.Nbt)> = []
+    if x.name is .Some(n) { display.push(("Name", .Str(n.to_legacy()))) }
+    if !x.lore.is_empty() { display.push(("Lore", .List([.Str(l.to_legacy()) for l in x.lore]))) }
+    if !display.is_empty() { o.push(("display", .Compound(display))) }
+    let ench: Vec<mc.Nbt> = []
+    for e in x.enchantments {
+        let id = bedrock.data.ENCHANTMENT[e.0.id]
+        if id != 255 { ench.push(.Compound([("id", .Short(id.to_i16())), ("lvl", .Short(e.1.to_i16()))])) }
+    }
+    // An empty list shines without naming anything.
+    if !ench.is_empty() || x.glint == .Some(true) { o.push(("ench", .List(ench))) }
+    if x.damage > 0 { o.push(("Damage", .Int(x.damage.to_i32()))) }
+    if x.unbreakable { o.push(("Unbreakable", .Byte(1))) }
+    if x.color is .Some(c) { o.push(("customColor", .Int((c | 0xff000000).to_i32()))) }
+    if o.is_empty() { .None } else { .Some(.Compound(o)) }
+}
+
+/// What entry `n` of the creative inventory gives, counted from 1.
+fn creative_stack(n: u32) -> bloodyhell.Stack {
+    if n == 0 || n.to_u64() > bedrock.data.CREATIVE.len() { return bloodyhell.Stack {} }
+    let (_, id, enchantment, level) = bedrock.data.CREATIVE[n - 1]
+    let s = bloodyhell.Stack.of(mc.Item { id })
+    if level == 0 { s } else { s.with { x => x.enchantments = [(mc.Enchantment { id: enchantment.to_u16() }, level)] } }
+}
+
+fn creative_content() -> bedrock.wire.packet.CreativeContent {
+    let groups: Vec<bedrock.wire.CreativeGroup> = []
+    for i in 0..bedrock.data.CREATIVE_GROUPS.len() {
+        let (tab, name, icon) = bedrock.data.CREATIVE_GROUPS[i]
+        let category: bedrock.wire.CreativeCategory = match tab { 1 => .Construction, 2 => .Nature, 3 => .Equipment, _ => .Items }
+        groups.push(bedrock.wire.CreativeGroup { category, name: name.clone(), icon: item(bloodyhell.Stack.of(mc.Item { id: icon })) })
+    }
+    let items: Vec<bedrock.wire.CreativeItem> = []
+    for i in 0..bedrock.data.CREATIVE.len() {
+        let id = i.to_u32() + 1
+        items.push(bedrock.wire.CreativeItem { id, item: item(creative_stack(id)), group: bedrock.data.CREATIVE[i].0.to_u32() })
+    }
+    bedrock.wire.packet.CreativeContent { groups, items }
+}

@@ -1,0 +1,151 @@
+/// Fighting, eating, riding and changing worlds. Everything that happens to anyone here is decided below.
+namespace arena
+
+struct Game { worlds: Vec<bloodyhell.WorldId> }
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+const CENTER: mc.Pos = mc.Pos { at: mc.Vec3 { x: 0.5, y: 1.0, z: 0.5 } }
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Tick => s.collect(mut g),
+        .Join { player } => {
+            s.spawn(player, g.worlds[0], CENTER)
+            let items = [mc.item.BOW, mc.item.APPLE, mc.item.ENDER_PEARL, mc.item.IRON_SWORD]
+            for i in 0..items.len() { s.set_slot(player, i.to_u32(), bloodyhell.Stack { item: items[i], count: if i == 1 { 5 } else { 1 } }) }
+            s.set_food(player, 10, 0.0)
+        }
+        .NeedChunk { world, at } => {
+            let .Some(w) = s.worlds.get_view(world) else { return .Allow }
+            let (sections, ground) = (w.sections, -w.min_y)
+            let c = bloodyhell.Chunk.blank(sections)
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, ground, z, mc.block.STONE) } }
+            s.set_chunk(world, at, c)
+        }
+        // A sword hurts more than a fist, and everything flies back.
+        .Attack { player, target } => {
+            let armed = s.gear(player).main.item == mc.item.IRON_SWORD
+            let kind = mc.damage_type.PLAYER_ATTACK
+            let .Some(from) = s.entities.get_view(player) else { return .Allow }
+            let from = from.pos.at
+            if s.damage(mut g, target, bloodyhell.Damage { kind, amount: if armed { 6.0 } else { 1.0 }, by: .Some(player) }) { s.knock_back(target, from) }
+        }
+        // An arrow is gone once it hurt someone, and stays in a block. A pearl takes its owner along.
+        .Hit { shot, hit } => {
+            let .Some(e) = s.entities.get_view(shot) else { return .Allow }
+            let (kind, by, from) = (e.kind, e.owner, e.pos.at)
+            if hit.on is .Entity(id) && kind == mc.entity.ARROW {
+                if !s.damage(mut g, id, bloodyhell.Damage { kind: mc.damage_type.ARROW, amount: 4.0, by, with: .Some(shot) }) { return .Allow }
+                s.knock_back(id, from)
+                s.remove_entity(shot)
+            } else if kind == mc.entity.ENDER_PEARL {
+                if by is .Some(p) { s.teleport(p, mc.Pos { at: hit.at }) }
+                s.remove_entity(shot)
+            }
+        }
+        .Interact { player, target, hand, .. } => if hand is .Main { let _ = s.mount(player, target) },
+        .UseItem { player, item, .. } => if item.item == mc.item.ENDER_PEARL {
+            let _ = s.launch(player, mc.entity.ENDER_PEARL, 1.5)
+            s.cool_down(player, mc.item.ENDER_PEARL, 20)
+        },
+        // Half a second fills the bow.
+        .Release { player, item, ticks, .. } => if item == mc.item.BOW { let _ = s.launch(player, mc.entity.ARROW, std.num.min(ticks, 20).to_f64() * 0.15) },
+        .Consume { player, .. } => {
+            s.set_food(player, 14, 2.4)
+            s.add_effect(player, bloodyhell.ActiveEffect { effect: mc.effect.REGENERATION, amplifier: 1, ticks: .Some(100) })
+        }
+        // What they throw out flies ahead of them.
+        .Drop { player, stack } => if s.entities.get_view(player) is .Some(e) {
+            let (world, eyes, way) = (e.world, e.eyes(), e.pos.direction())
+            let _ = s.drop_item(world, eyes, stack, way.scale(0.3))
+        },
+        .Die { message, .. } => s.say(s.everyone(), message),
+        .Command { player, line } => {
+            g.command(mut s, player, line.split(" "))
+            return .Deny
+        }
+        .Keys { player, keys } => if keys.jump { s.say([player], mc.Text.of("boing")) },
+        .Settings { player } => if s.players.get_view(player) is .Some(p) { s.say([player], mc.Text.of("You speak ${p.settings.language}")) },
+        _ => (),
+    }
+    .Allow
+}
+
+fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, words: Vec<str>) {
+    let .Some(e) = s.entities.get_view(me) else { return }
+    let (world, here) = (e.world, e.pos)
+    let beside = mc.Pos { at: here.at.add(mc.Vec3.new(1.5, 0.0, 0.0)) }
+    let what = if words.len() > 1 { words[1].clone() } else { "" }
+    match words[0] {
+        "world" => s.spawn(me, g.worlds[(std.num.parse_u64(what) ?? 0) % g.worlds.len()], CENTER),
+        "add" => if mc.EntityKind.find(what) is .Some(kind) { let _ = s.add_entity(kind, world, beside) },
+        "baby" => for id in s.near(world, here.at, 5.0) { if id != me { let _ = s.set_detail(id, .Baby(true)) } },
+        "sheep" => {
+            let id = s.add_entity(mc.entity.SHEEP, world, beside)
+            let _ = s.set_detail(id, .Color(mc.dye.PINK))
+            s.leash(id, .Some(me))
+        }
+        "dress" => for id in s.near(world, here.at, 5.0) { s.set_gear(id, bloodyhell.Gear { head: bloodyhell.Stack { item: mc.item.GOLDEN_HELMET, count: 1 } }) },
+        "display" => {
+            let id = s.add_entity(mc.entity.BLOCK_DISPLAY, world, beside)
+            let _ = s.set_detail(id, .Block(mc.block.GLASS))
+            let id = s.add_entity(mc.entity.TEXT_DISPLAY, world, beside)
+            let _ = s.set_detail(id, .Text(mc.Text.of("floating")))
+        }
+        "hide" => s.show_to(me, .Only([])),
+        "show" => s.show_to(me, .Everyone),
+        "fast" => s.add_modifier(me, mc.attribute.MOVEMENT_SPEED, bloodyhell.Modifier { name: "arena:fast", amount: 0.5, how: .MultiplyBase }),
+        "slow" => s.remove_modifier(me, mc.attribute.MOVEMENT_SPEED, "arena:fast"),
+        "absorb" => s.set_absorption(me, 4.0),
+        "hunger" => s.set_food(me, 10, 0.0),
+        "die" => s.kill(mut g, me),
+        "fly" => s.set_abilities(me, bloodyhell.Abilities { may_fly: true, fly_speed: 0.1 }),
+        "op" => s.set_permission(me, 4),
+        "level" => s.set_level(me, 7, 0.5),
+        "sleep" => s.sleep(me, here.at.block()),
+        "wake" => s.wake(me),
+        "totem" => s.act(me, .Totem),
+        "drop" => { let _ = s.drop_item(world, here.at, bloodyhell.Stack { item: mc.item.DIAMOND, count: 3 }) }
+        "orb" => { let _ = s.drop_experience(world, here.at, 7) }
+        "watch" => for id in s.everyone() { if id != me { s.spectate(me, .Some(id)) } },
+        "unwatch" => s.spectate(me, .None),
+        "ping" => if s.players.get_view(me) is .Some(p) { s.say([me], mc.Text.of("ping ${p.listing.latency}")) },
+        // Every kind of entity with everything any of them can have, to see that clients take it.
+        "zoo" => for raw in 0..mc.entity.NAMES.len() {
+            let .Some(kind) = mc.EntityKind.from_id(raw.to_i64()) else { continue }
+            if kind == mc.entity.PLAYER || kind == mc.entity.FISHING_BOBBER { continue }
+            let id = s.add_entity(kind, world, beside)
+            let _ = s.edit_entity(id) { e => for d in every_detail() { e.set(d) } }
+        },
+        "clear" => for id in s.entities.keys() { if !s.players.contains(id) { s.remove_entity(id) } },
+        _ => (),
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25610) })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25611), identity: [1; 48] })?
+        let s = bloodyhell.Server.new()
+        // The first two are worlds of the same dimension.
+        let g = Game { worlds: [
+            s.add_world(bloodyhell.World {}), s.add_world(bloodyhell.World {}), s.add_world(bloodyhell.World { dimension: .End, min_y: 0, sections: 16 }),
+        ] }
+        while true {
+            java.receive(mut s, mut g)
+            bedrock.receive(mut s, mut g)
+            s.tick(mut g)
+            java.flush(s, mut g)
+            bedrock.flush(s, mut g)
+            s.clear()
+            bedrock.rest(s.rest())
+        }
+    }
+}

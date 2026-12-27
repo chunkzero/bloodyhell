@@ -88,12 +88,12 @@ priv fn Link.account(mut l: Link, body: Option<Vec<u8>>) {
 
 /// Shows the game who it is. `settle` goes on once it has decided.
 fn Link.knock<G: bloodyhell.Game>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, verified: bool) {
-    let textures: Option<bloodyhell.Textures> = .None
-    for p in l.profile.properties { if p.name == "textures" { textures = .Some(bloodyhell.Textures { value: p.value.clone(), signature: p.signature.clone() }) } }
+    let skin = bloodyhell.Skin {}
+    for p in l.profile.properties { if p.name == "textures" { skin = bloodyhell.Skin { textures: p.value.clone(), signature: p.signature.clone() ?? "" } } }
     let full = s.players.len() + s.logins.len() >= options.max_players.to_u64()
     l.step = .Game
     l.login = .Some(s.log_in(mut g, bloodyhell.Login {
-        edition: .Java, name: l.profile.name.clone(), uuid: l.profile.id, textures, verified, address: l.address,
+        edition: .Java, name: l.profile.name.clone(), uuid: l.profile.id, skin, verified, address: l.address,
         answer: if full { .Refused { why: mc.Text.of("The server is full") } } else { .Allowed },
     }))
 }
@@ -103,10 +103,10 @@ fn Link.settle(mut l: Link, s: bloodyhell.Server) {
     if l.step != .Game { return }
     let .Some(id) = l.login else { return }
     let .Some(who) = s.logins.get_view(id) else { return }
-    while l.asked < who.raw.len() {
-        let packet = who.raw[l.asked].clone()
+    while l.questions < who.raw.len() {
+        let packet = who.raw[l.questions].clone()
         l.put({ o => o.push_bytes(packet) })
-        l.asked += 1
+        l.questions += 1
     }
     match who.answer {
         .Waiting => (),
@@ -114,7 +114,7 @@ fn Link.settle(mut l: Link, s: bloodyhell.Server) {
         .Allowed => {
             if l.packs is .Some(n) { l.send_login(java.wire.login.server.SetupCompression { threshold: n.to_i32() }) }
             l.send_login(java.wire.login.server.LoginFinished {
-                profile: java.wire.Profile { id: who.uuid, name: who.name.clone(), properties: textures(who.textures) },
+                profile: java.wire.Profile { id: who.uuid, name: who.name.clone(), properties: textures(who.skin) },
                 session: std.Uuid.nil(),
                 options: java.wire.ConnectionOptions { compression: l.packs.is_some() },
             })
@@ -124,8 +124,9 @@ fn Link.settle(mut l: Link, s: bloodyhell.Server) {
     }
 }
 
-fn textures(t: Option<bloodyhell.Textures>) -> Vec<java.wire.Property> {
-    if t is .Some(t) { [java.wire.Property { name: "textures", value: t.value.clone(), signature: t.signature.clone() }] } else { [] }
+fn textures(skin: bloodyhell.Skin) -> Vec<java.wire.Property> {
+    if skin.textures.is_empty() { return [] }
+    [java.wire.Property { name: "textures", value: skin.textures.clone(), signature: if skin.signature.is_empty() { .None } else { .Some(skin.signature.clone()) } }]
 }
 
 fn Link.refuse_login(mut l: Link, move why: mc.Text) {

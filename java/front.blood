@@ -16,6 +16,10 @@ pub struct Options {
     /// Shown in the server list.
     pub motd: mc.Text = mc.Text { text: "bloodyhell" }
     pub max_players: u32 = 100
+    /// A PNG of 64 by 64 pixels for the server list.
+    pub icon: Vec<u8> = []
+    /// Lines the server list shows while pointing at the number of players.
+    pub sample: Vec<str> = []
     pub login: LoginMode = .Offline
     /// Only take connections that start with a header of the PROXY protocol, version 2.
     pub proxy_protocol: bool = false
@@ -47,8 +51,7 @@ pub struct Front {
     seed: Vec<u8>
     opened: u64 = 0
     asks: Vec<(u64, str)> = []
-    /// Scratch space for `Section.palette`.
-    known: Vec<u16> = []
+    chunks: Chunks = Chunks {}
 }
 
 @derive(Copy, Eq)
@@ -82,15 +85,21 @@ struct Link {
     ask: Option<str> = .None
     login: Option<bloodyhell.EntityId> = .None
     /// How many of the game's questions it got.
-    asked: u64 = 0
+    questions: u64 = 0
     /// How far the client wants to see, in chunks.
     view: i32 = 8
     /// `view` changed. A client may change it many times a turn, but only the last one is worth the work.
     resized: bool = true
+    settings: bloodyhell.Settings = bloodyhell.Settings {}
     configured: bool = false
     player: Option<bloodyhell.EntityId> = .None
+    window: Window = Window {}
     /// It got the packet that starts the game.
     entered: bool = false
+    /// How many chunks a tick it can take, and how many batches of them it hasn't confirmed or may leave so.
+    pace: f32 = 9.0
+    batches: u32 = 0
+    max_batches: u32 = 1
     /// Block actions to confirm once their outcome was sent.
     done: i32 = -1
     /// Teleports sent and confirmed. Movement in between is from the old place.
@@ -99,6 +108,8 @@ struct Link {
     /// Turns since the client last said something, and since it was last asked to.
     silent: u32 = 0
     age: u32 = 0
+    /// When it was last asked, in nanoseconds, or 0 once it has answered.
+    asked: u64 = 0
     /// Nothing more is read from it. It goes once it got what is in `output`.
     closing: bool = false
     /// Turns since then, and whether the client was told that nothing follows.
@@ -161,6 +172,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             s.set_view(id, f.links[i].view)
             f.links[i].resized = false
         }
+        if f.links[i].player is .Some(id) { s.set_pace(id, if f.links[i].batches < f.links[i].max_batches { f.links[i].pace } else { 0.0 }) }
     }
     f.drop_closed(mut s, mut g)
     f.timing.receive = std.perf.now_ns() - from
@@ -211,7 +223,7 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
     let from = std.perf.now_ns()
     let cache = Cache { spans: Vec.filled(s.updates.len(), .None) }
     for i in 0..f.links.len() {
-        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, s, mut g) }
+        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.chunks, s, mut g) }
         f.timing.bytes_out += f.links[i].write()
         if f.links[i].output.len() > f.options.limits.waiting { f.links[i].closing = true }
     }

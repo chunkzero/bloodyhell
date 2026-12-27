@@ -1,0 +1,121 @@
+/// Digging: how long it takes, what others see of it, and whether a client took that long.
+namespace bloodyhell
+
+@derive(Copy)
+struct Digging { at: mc.BlockPos, since: u64, ticks: u32, stage: i32 }
+
+/// How long this player takes for a block with what they hold, where they are.
+pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u32> {
+    let p = s.players.get_view(id)?
+    let e = s.entities.get_view(id)?
+    if p.abilities.instant_break { return .Some(0) }
+    if p.mode is .Spectator | .Adventure { return .None }
+    let head = s.block(e.world, e.eyes().block())
+    let held = p.holding()
+    let mining = e.mining()
+    let tool = block.tool(held.item)
+    let x = held.more()
+    if x.tool is .Some(t) {
+        let needs = block.kind().needs_tool
+        tool = (!needs, t.speed)
+        for r in t.rules { if r.blocks.any({ b => b.same_kind(block) }) {
+            tool = (!needs || r.drops, r.speed)
+            break
+        } }
+    }
+    // Clients count this in by themselves.
+    for (e, level) in x.enchantments { if e == mc.enchantment.EFFICIENCY { mining.efficiency += level.to_f32() * level.to_f32() + 1.0 } }
+    block.break_ticks(tool, mining, e.on_ground, head.has_fluid() && !head.same_kind(mc.block.LAVA))
+}
+
+/// What its attributes and effects make of its digging.
+priv fn Entity.mining(e: Entity) -> mc.Mining {
+    let speed = e.attribute(mc.attribute.BLOCK_BREAK_SPEED).to_f32()
+    let haste: u8 = 0
+    for x in e.life.effects {
+        if x.effect == mc.effect.HASTE || x.effect == mc.effect.CONDUIT_POWER { haste = std.num.max(haste, x.amplifier.saturating_add(1)) }
+        if x.effect == mc.effect.MINING_FATIGUE { speed *= match x.amplifier { 0 => 0.3, 1 => 0.09, 2 => 0.0027, _ => 0.00081 } }
+    }
+    mc.Mining {
+        efficiency: e.attribute(mc.attribute.MINING_EFFICIENCY).to_f32(), speed: speed * (1.0 + 0.2 * haste.to_f32()),
+        underwater: e.attribute(mc.attribute.SUBMERGED_MINING_SPEED).to_f32(),
+    }
+}
+
+/// The player hit a block and may go on to dig it. True for a block that takes no time, which breaks at once or not at all.
+pub fn Server.touch<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos, face: mc.Face) -> bool {
+    s.stop_digging(id)
+    let .Some(w) = s.reach(id, at) else { return false }
+    let block = s.block(w, at)
+    let .Some(ticks) = s.break_ticks(id, block) else { return false }
+    let since = s.ticks
+    if block.is_air() { return false }
+    if g.on(mut s, .Touch { player: id, at, face }) is .Deny {
+        s.correct(id, at)
+        return ticks == 0
+    }
+    if ticks == 0 {
+        s.dig(mut g, id, at)
+        return true
+    }
+    let _ = s.players.modify(id) { p => p.digging = .Some(Digging { at, since, ticks, stage: 0 }) }
+    s.post(s.onlookers(w, at.chunk()), .Crack { entity: id, at, stage: 0, ticks })
+    false
+}
+
+pub fn Server.is_digging(s: Server, id: EntityId, at: mc.BlockPos) -> bool {
+    if s.players.get_view(id) is .Some(p) && p.digging is .Some(d) { d.at == at } else { false }
+}
+
+pub fn Server.stop_digging(mut s: Server, id: EntityId) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some(d) = p.digging else { return }
+    let _ = s.players.modify(id) { p => p.digging = .None }
+    if d.ticks > 0 && s.entities.get_view(id) is .Some(e) { s.post(s.onlookers(e.world, d.at.chunk()), .Crack { entity: id, at: d.at, stage: -1, ticks: 0 }) }
+}
+
+/// The player finished breaking a block. If it stays, or they can't be done yet, they are shown so.
+pub fn Server.dig<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos) {
+    let .Some(w) = s.reach(id, at) else {
+        s.stop_digging(id)
+        return s.correct(id, at)
+    }
+    let block = s.block(w, at)
+    let digging: Option<Digging> = if s.players.get_view(id) is .Some(p) { p.digging } else { .None }
+    s.stop_digging(id)
+    let done = match (s.break_ticks(id, block), digging) {
+        (.None, _) => false
+        // The client's ticks and these don't line up, and it may have landed or surfaced on the way.
+        (.Some(ticks), .Some(d)) if d.at == at => (s.ticks - d.since) * 10 + 10 >= std.num.min(ticks, d.ticks).to_u64() * 7
+        (.Some(ticks), _) => ticks == 0
+    }
+    let kept = !done || block.is_air() || g.on(mut s, .Break { player: id, at, block }) is .Deny || !s.set_block(w, at, mc.block.AIR)
+    if kept { s.correct(id, at) }
+}
+
+/// Shows how far everyone got with the block they dig.
+fn Server.crack(mut s: Server) {
+    for id in s.everyone() {
+        let .Some(p) = s.players.get_view(id) else { continue }
+        let .Some(d) = p.digging else { continue }
+        let stage = std.num.min((s.ticks - d.since) * 10 / std.num.max(d.ticks, 1).to_u64(), 9).to_i32()
+        let .Some(w) = s.reach(id, d.at) else {
+            s.stop_digging(id)
+            continue
+        }
+        if stage == d.stage { continue }
+        let _ = s.players.modify(id) { p => p.digging = .Some(Digging { stage, ..d }) }
+        s.post(s.onlookers(w, d.at.chunk()), .Crack { entity: id, at: d.at, stage, ticks: 0 })
+    }
+}
+
+/// The player wants the item of a block they look at. In creative they get it in hand unless the game says no.
+pub fn Server.pick<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos, data: bool) {
+    let .Some(w) = s.reach(id, at) else { return }
+    let block = s.block(w, at)
+    if block.is_air() || g.on(mut s, .Pick { player: id, at, block, data }) is .Deny { return }
+    let .Some(p) = s.players.get_view(id) else { return }
+    let slot = p.held
+    if !(p.mode is .Creative) { return }
+    if block.item() is .Some(item) { s.set_slot(id, slot, Stack { item, count: 1 }) }
+}

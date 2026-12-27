@@ -51,7 +51,7 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
 
 fn Game.knocked(mut g: Game, mut s: bloodyhell.Server, login: bloodyhell.EntityId) -> bloodyhell.Reply {
     let .Some(l) = s.logins.get_view(login) else { return .Deny }
-    g.log.push("login ${l.name} ${l.uuid.text()} verified=${l.verified} from=${if l.address is .Some(a) { a.text() } else { "?" }} skin=${l.textures.is_some()}")
+    g.log.push("login ${l.name} ${l.uuid.text()} verified=${l.verified} from=${if l.address is .Some(a) { a.text() } else { "?" }} skin=${!l.skin.textures.is_empty()}")
     match l.name.clone() {
         "Eve" => s.turn_away(login, mc.Text.of("Not you, Eve")),
         "Slow" => {
@@ -65,7 +65,7 @@ fn Game.knocked(mut g: Game, mut s: bloodyhell.Server, login: bloodyhell.EntityI
         "Nick" => { let _ = s.logins.modify(login) { l =>
             l.name = "Renamed"
             l.uuid = mc.name_uuid("Renamed")
-            l.textures = .Some(bloodyhell.Textures { value: "bm8gc2tpbg==" })
+            l.skin = bloodyhell.Skin { textures: "bm8gc2tpbg==" }
         } }
         _ => (),
     }

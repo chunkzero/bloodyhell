@@ -20,3 +20,8 @@ Things this project had to work around. Nothing here has been reported to Blood.
 | 0.0.25 | A build stops any other build in the same checkout (`source was superseded by a newer owner`) | Tests build first and run together afterwards |
 | 0.0.25 | An enum's payload can't be changed in place | Take the value out, build the new one |
 | 0.0.25 | `dbg` inside a test is refused (`unsupported construct: def_kind`) | Print, or compare strings |
+| 0.0.25 | A tuple can't be a field's default value | Two fields |
+| 0.0.25 | `priv` functions of the same name in two files of a namespace are refused | Different names |
+| 0.0.25 | Slices have no `filter` or `contains` | Copy to a `Vec`, or a loop |
+| 0.0.25 | A closure can't move a captured value into a call | `.clone()` |
+| 0.0.25 | A function that calls itself from inside a closure it passes on gets through `blood check`, but building fails (`[solve] unsupported link: bad_callback`) | No closure on that path |
