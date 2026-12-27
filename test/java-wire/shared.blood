@@ -19,7 +19,7 @@ pub fn sample_profile() -> Profile {
 /// An RSA key made for this test.
 const RSA_KEY: str = "30819f300d06092a864886f70d010101050003818d0030818902818100801ee5bf8b87653fd33f233b4bf4bfca724cbc2721dc30deba374dbb75e21b6810d14c4fa464e47983414ea06a5fb884a40bc4c507c855d9ea9185d95d8dd0c71c92b6c1b2bdf3e72a057dcae412bd3e9cc54c7aac104de6920e4fabb8ff9e53a9ac194d7aa261a98219d015a7758784974057b1e70f4269679a82cee34c16470203010001"
 
-pub fn unhex(s: str) -> Vec<u8> { std.enc.hex_decode_vec(s) catch { _ => [] } }
+pub fn unhex(s: str) -> Vec<u8> { std.enc.hex_decode_vec(s) catch { std.Malformed { .. } => [] } }
 
 pub fn sample_session() -> ChatSession {
     ChatSession { id: sample_id(), key: ChatKey { expires: 5000, key: unhex(RSA_KEY), signature: [1, 2, 3] } }

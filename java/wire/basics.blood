@@ -158,3 +158,11 @@ pub fn get_sized_nbt(mut r: std.bytes.Reader) -> Option<mc.Nbt> {
     let v = mc.get_nbt(mut inner)?
     if inner.is_empty() { .Some(v) } else { .None }
 }
+
+test "a packet comes back as it was sent" {
+    let o = std.bytes.Bytes.new()
+    java.wire.server.BossEvent { id: std.Uuid { hi: 1, lo: 2 }, action: .Health(0.5) }.encode(mut o)
+    let r = std.bytes.Reader.new(o)
+    assert java.wire.server.Any.get(mut r) is .Some(.BossEvent(b)) && b.action is .Health(h) && h == 0.5
+    assert r.is_empty()
+}
