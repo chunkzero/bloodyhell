@@ -173,44 +173,44 @@ fn Game.kit(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId) {
     for i in 0..kit.len() { s.set_slot(who, 18 + i.to_u32(), bloodyhell.Stack.of(kit[i].0).wearing(kit[i].1.clone())) }
 }
 
+fn start() -> bloodyhell.run.App<Game> needs { std.sys.Host } fails { std.sys.IoError } {
+    let java = java.open(java.Options {
+        at: bloodyhell.run.at(25680), links: [(mc.Text.of("Site"), "https://example.com")], details: [("Game", "extras")], conduct: "Be nice.",
+    })?
+    let bedrock = bedrock.open(bedrock.Options { at: bloodyhell.run.at(25681), identity: [1; 48] })?
+    let server = bloodyhell.Server.new()
+    let _ = server.add_entry("timeline", "extras:blink", .Compound([("clock", .Str("minecraft:overworld")), ("period_ticks", .Int(100)), ("tracks", .Compound([]))]))
+    let dimension = server.add_dimension(bloodyhell.DimensionType { name: "extras:place", timelines: ["extras:blink"] })
+    let game = Game {
+        world: server.add_world(bloodyhell.World { dimension }),
+        board: server.add_board(bloodyhell.Board { title: mc.Text.of("Points") }),
+        frost: server.add_enchantment(bloodyhell.EnchantmentType { name: "extras:frost", label: mc.Text.of("Frost"), max_level: 3, items: "#minecraft:swords" }),
+        zap: server.add_damage_type(bloodyhell.DamageSource { name: "extras:zap", words: "magic", sound: .Freezing }),
+        horn: server.add_instrument(bloodyhell.InstrumentType { name: "extras:toot", label: mc.Text.of("Toot"), sound: "minecraft:block.bell.use" }),
+        trim: bloodyhell.Trim {
+            pattern: server.add_trim_pattern(bloodyhell.TrimPatternType { name: "extras:dots", label: mc.Text.of("Dots"), texture: "extras:dots" }),
+            material: server.add_trim_material(bloodyhell.TrimMaterialType { name: "extras:slime", label: mc.Text.of("Slime"), palette: "slime" }),
+        },
+        banner: server.add_banner_pattern(bloodyhell.BannerPatternType { name: "extras:heart", texture: "extras:heart", key: "extras.heart" }),
+        song: server.add_song(bloodyhell.SongType { name: "extras:tune", label: mc.Text.of("Tune"), sound: "minecraft:music_disc.cat", seconds: 30.0 }),
+        poster: mc.PaintingVariant { id: mc.painting_variant.NAMES.len().to_u16() + server.add_entry("painting_variant", "extras:poster", .Compound([
+            ("asset_id", .Str("extras:poster")), ("width", .Int(2)), ("height", .Int(1)),
+        ])) },
+        recipes: [
+            server.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG, mc.item.BIRCH_LOG]], bloodyhell.Stack.of(mc.item.OAK_PLANKS, 4))),
+            server.add_recipe(bloodyhell.Recipe.shaped(["##", "#|", " |"], [('#', [mc.item.OAK_LOG]), ('|', [mc.item.STICK])], bloodyhell.Stack.of(mc.item.WOODEN_AXE))),
+        ],
+    }
+    std.sys.Stdio.eprintln("started")
+    bloodyhell.run.App { server, game, java, bedrock }
+}
+
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let java = java.open(java.Options {
-            at: std.sys.SocketAddr.localhost(25680), links: [(mc.Text.of("Site"), "https://example.com")], details: [("Game", "extras")], conduct: "Be nice.",
-        })?
-        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25681), identity: [1; 48] })?
-        let s = bloodyhell.Server.new()
-        let _ = s.add_entry("timeline", "extras:blink", .Compound([("clock", .Str("minecraft:overworld")), ("period_ticks", .Int(100)), ("tracks", .Compound([]))]))
-        let dimension = s.add_dimension(bloodyhell.DimensionType { name: "extras:place", timelines: ["extras:blink"] })
-        let g = Game {
-            world: s.add_world(bloodyhell.World { dimension }),
-            board: s.add_board(bloodyhell.Board { title: mc.Text.of("Points") }),
-            frost: s.add_enchantment(bloodyhell.EnchantmentType { name: "extras:frost", label: mc.Text.of("Frost"), max_level: 3, items: "#minecraft:swords" }),
-            zap: s.add_damage_type(bloodyhell.DamageSource { name: "extras:zap", words: "magic", sound: .Freezing }),
-            horn: s.add_instrument(bloodyhell.InstrumentType { name: "extras:toot", label: mc.Text.of("Toot"), sound: "minecraft:block.bell.use" }),
-            trim: bloodyhell.Trim {
-                pattern: s.add_trim_pattern(bloodyhell.TrimPatternType { name: "extras:dots", label: mc.Text.of("Dots"), texture: "extras:dots" }),
-                material: s.add_trim_material(bloodyhell.TrimMaterialType { name: "extras:slime", label: mc.Text.of("Slime"), palette: "slime" }),
-            },
-            banner: s.add_banner_pattern(bloodyhell.BannerPatternType { name: "extras:heart", texture: "extras:heart", key: "extras.heart" }),
-            song: s.add_song(bloodyhell.SongType { name: "extras:tune", label: mc.Text.of("Tune"), sound: "minecraft:music_disc.cat", seconds: 30.0 }),
-            poster: mc.PaintingVariant { id: mc.painting_variant.NAMES.len().to_u16() + s.add_entry("painting_variant", "extras:poster", .Compound([
-                ("asset_id", .Str("extras:poster")), ("width", .Int(2)), ("height", .Int(1)),
-            ])) },
-            recipes: [
-                s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG, mc.item.BIRCH_LOG]], bloodyhell.Stack.of(mc.item.OAK_PLANKS, 4))),
-                s.add_recipe(bloodyhell.Recipe.shaped(["##", "#|", " |"], [('#', [mc.item.OAK_LOG]), ('|', [mc.item.STICK])], bloodyhell.Stack.of(mc.item.WOODEN_AXE))),
-            ],
-        }
-        std.sys.Stdio.eprintln("started")
-        while true {
-            java.receive(mut s, mut g)
-            bedrock.receive(mut s, mut g)
-            s.tick(mut g)
-            java.flush(s, mut g)
-            bedrock.flush(s, mut g)
-            s.clear()
-            bedrock.rest(s.rest())
-        }
+        let app = start()?
+        app.run()
     }
 }
+
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 { provide { std.sys.Host } { bloodyhell.run.live<Game>(app, op) { => try start() } } }

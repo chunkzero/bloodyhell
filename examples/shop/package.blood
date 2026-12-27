@@ -1,6 +1,6 @@
 Package {
     name: "shop",
     entry: "shop.main",
-    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java", caps: [.Net, .Random] }, Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "bloodyhell.run", caps: [.Net, .Clock, .Random, .Fs, .Env, .Stdio] }, Dep { name: "java", caps: [.Net, .Random] }, Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }],
     ffi: Ffi { symbols: ["bloodyhell_turn"] },
 }

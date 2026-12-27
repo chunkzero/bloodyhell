@@ -135,23 +135,23 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, 
     }
 }
 
+fn start() -> bloodyhell.run.App<Game> needs { std.sys.Host } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: bloodyhell.run.at(25610) })?
+    let bedrock = bedrock.open(bedrock.Options { at: bloodyhell.run.at(25611), identity: [1; 48] })?
+    let server = bloodyhell.Server.new()
+    // The first two are worlds of the same dimension.
+    let game = Game { worlds: [
+        server.add_world(bloodyhell.World {}), server.add_world(bloodyhell.World {}), server.add_world(bloodyhell.World { dimension: .End, min_y: 0, sections: 16 }),
+    ] }
+    bloodyhell.run.App { server, game, java, bedrock }
+}
+
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25610) })?
-        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25611), identity: [1; 48] })?
-        let s = bloodyhell.Server.new()
-        // The first two are worlds of the same dimension.
-        let g = Game { worlds: [
-            s.add_world(bloodyhell.World {}), s.add_world(bloodyhell.World {}), s.add_world(bloodyhell.World { dimension: .End, min_y: 0, sections: 16 }),
-        ] }
-        while true {
-            java.receive(mut s, mut g)
-            bedrock.receive(mut s, mut g)
-            s.tick(mut g)
-            java.flush(s, mut g)
-            bedrock.flush(s, mut g)
-            s.clear()
-            bedrock.rest(s.rest())
-        }
+        let app = start()?
+        app.run()
     }
 }
+
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 { provide { std.sys.Host } { bloodyhell.run.live<Game>(app, op) { => try start() } } }

@@ -129,20 +129,20 @@ fn Game.think(mut g: Game, mut s: bloodyhell.Server, id: bloodyhell.EntityId) {
     g.minds.insert(id, next)
 }
 
+fn start() -> bloodyhell.run.App<Game> needs { std.sys.Host } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: bloodyhell.run.at(25620) })?
+    let bedrock = bedrock.open(bedrock.Options { at: bloodyhell.run.at(25621), identity: [1; 48] })?
+    let server = bloodyhell.Server.new()
+    let game = Game { world: server.add_world(bloodyhell.World {}) }
+    bloodyhell.run.App { server, game, java, bedrock }
+}
+
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25620) })?
-        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25621), identity: [1; 48] })?
-        let server = bloodyhell.Server.new()
-        let game = Game { world: server.add_world(bloodyhell.World {}) }
-        while true {
-            java.receive(mut server, mut game)
-            bedrock.receive(mut server, mut game)
-            server.tick(mut game)
-            java.flush(server, mut game)
-            bedrock.flush(server, mut game)
-            server.clear()
-            bedrock.rest(server.rest())
-        }
+        let app = start()?
+        app.run()
     }
 }
+
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 { provide { std.sys.Host } { bloodyhell.run.live<Game>(app, op) { => try start() } } }

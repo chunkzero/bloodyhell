@@ -1,0 +1,72 @@
+/// What every game for both editions would write itself:
+///
+///     fn start() -> bloodyhell.run.App<Game> needs { std.sys.Host } fails { std.sys.IoError } { .. }
+///
+///     pub fn main() fails { std.sys.IoError } {
+///         provide { std.sys.Host } {
+///             let app = start()?
+///             app.run()
+///         }
+///     }
+///
+///     @export("bloodyhell_turn")
+///     pub fn turn(app: u64, op: u64) -> u64 { provide { std.sys.Host } { bloodyhell.run.live<Game>(app, op) { => try start() } } }
+namespace bloodyhell.run
+
+/// Everything that outlives a turn.
+pub struct App<G> {
+    pub server: bloodyhell.Server
+    pub game: G
+    pub java: java.Front
+    pub bedrock: bedrock.Front
+    pub open: bool = true
+}
+
+/// Only this machine can join, unless `HOST` names an address of it that others reach.
+pub fn at(port: u16) -> std.sys.SocketAddr needs { std.sys.Env } {
+    (try std.sys.SocketAddr.parse_ip((try std.os.env("HOST")).ok() ?? "", port)).ok() ?? std.sys.SocketAddr.localhost(port)
+}
+
+pub fn App.turn<G: bloodyhell.Game + java.Tap + bedrock.Tap>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock } {
+    a.java.receive(mut a.server, mut a.game)
+    a.bedrock.receive(mut a.server, mut a.game)
+    a.server.tick(mut a.game)
+    a.java.flush(a.server, mut a.game)
+    a.bedrock.flush(a.server, mut a.game)
+    a.server.clear()
+    a.bedrock.rest(a.server.rest())
+}
+
+/// Plays until the game is no longer `open`.
+pub fn App.run<G: bloodyhell.Game + java.Tap + bedrock.Tap>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock } {
+    while a.open { a.turn() }
+    a.close()
+}
+
+pub fn App.close<G>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock } {
+    a.java.close()
+    a.bedrock.close()
+}
+
+/// Does what `apps/bloodyhell-dev` asks for.
+pub fn live<G: bloodyhell.Game + java.Tap + bedrock.Tap + std.Storable>(app: u64, op: u64, start: () -> Result<App<G>, std.sys.IoError>) -> u64 needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } {
+    if op == 0 {
+        return match start() {
+            .Ok(a) => std.hot.box_new(a),
+            .Err(e) => {
+                std.sys.Stdio.eprintln("${e.path}: ${e.kind.message()}")
+                0
+            }
+        }
+    }
+    let .Claimed(a) = std.hot.try_box_claim<App<G>>(app) else { return 0 }
+    if op == 1 { a.turn() }
+    let over = op == 2 || !a.open
+    if over { a.close() }
+    std.hot.box_put(app, a)
+    if over {
+        std.hot.box_drop<App<G>>(app)
+        return 0
+    }
+    app
+}

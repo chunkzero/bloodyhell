@@ -191,21 +191,21 @@ fn Game.count(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId
     let _ = g.timers.after(s, .Ticks(20), .Count { player, left: left - 1 })
 }
 
+fn start() -> bloodyhell.run.App<Game> needs { std.sys.Host } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: bloodyhell.run.at(25630) })?
+    let bedrock = bedrock.open(bedrock.Options { at: bloodyhell.run.at(25631), identity: [1; 48] })?
+    let server = bloodyhell.Server.new()
+    let game = Game { spawn: server.add_world(bloodyhell.World {}), warps: Map.new() }
+    game.warps.insert("spawn", mc.Pos.new(0.5, -60.0, 0.5))
+    bloodyhell.run.App { server, game, java, bedrock }
+}
+
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25630) })?
-        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25631), identity: [1; 48] })?
-        let s = bloodyhell.Server.new()
-        let g = Game { spawn: s.add_world(bloodyhell.World {}), warps: Map.new() }
-        g.warps.insert("spawn", mc.Pos.new(0.5, -60.0, 0.5))
-        while true {
-            java.receive(mut s, mut g)
-            bedrock.receive(mut s, mut g)
-            s.tick(mut g)
-            java.flush(s, mut g)
-            bedrock.flush(s, mut g)
-            s.clear()
-            bedrock.rest(s.rest())
-        }
+        let app = start()?
+        app.run()
     }
 }
+
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 { provide { std.sys.Host } { bloodyhell.run.live<Game>(app, op) { => try start() } } }

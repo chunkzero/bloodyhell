@@ -1,0 +1,7 @@
+/// `bloodyhell.run`: the loop of a game for both editions, and its live reload. A game for one edition, or with more to
+/// do in a turn, writes its own.
+Package {
+    name: "bloodyhell.run",
+    caps: [.Net, .Clock, .Random, .Fs, .Env, .Stdio],
+    deps: [Dep { name: "bloodyhell" }, Dep { name: "java", caps: [.Net, .Random] }, Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }],
+}

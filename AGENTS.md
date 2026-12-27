@@ -39,6 +39,7 @@ Each package may use only what is listed. The core knows neither edition, and th
 | `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
 | `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
 | `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |
+| `bloodyhell.run` | the loop of a game for both editions and its live reload. Others write their own | all above but the kit |
 | `aghast` | worlds in files, `docs/aghast.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
 | `anvil` | vanilla's worlds, read and written, and Polar files, read. Used like `aghast` | `mc`, `mc.data`, `bloodyhell` |
 | `web` | HTTPS requests off the tick, for games that check accounts | |

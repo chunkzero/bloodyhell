@@ -9,15 +9,6 @@ enum Cmd {
 
 pub struct Game { spawn: bloodyhell.WorldId }
 
-/// Everything that outlives a turn.
-pub struct App {
-    pub server: bloodyhell.Server
-    pub game: Game
-    pub java: java.Front
-    pub bedrock: bedrock.Front
-    pub open: bool = true
-}
-
 impl java.Tap for Game {}
 
 impl bedrock.Tap for Game {}
@@ -58,63 +49,21 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
     .Allow
 }
 
-/// Only this machine can join, unless `HOST` names an address of it that others reach.
-fn at(port: u16) -> std.sys.SocketAddr needs { std.sys.Env } {
-    (try std.sys.SocketAddr.parse_ip((try std.os.env("HOST")).ok() ?? "", port)).ok() ?? std.sys.SocketAddr.localhost(port)
-}
-
-fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError } {
-    let java = java.open(java.Options { at: at(25570) })?
+fn start() -> bloodyhell.run.App<Game> needs { std.sys.Host } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: bloodyhell.run.at(25570) })?
     // A server for others makes a random key once and keeps it.
-    let bedrock = bedrock.open(bedrock.Options { at: at(25571), identity: [1; 48] })?
+    let bedrock = bedrock.open(bedrock.Options { at: bloodyhell.run.at(25571), identity: [1; 48] })?
     let server = bloodyhell.Server.new()
     let spawn = server.add_world(bloodyhell.World {})
-    App { server, game: Game { spawn }, java, bedrock }
-}
-
-fn App.turn(mut a: App) needs { std.sys.Net, std.sys.Clock } {
-    a.java.receive(mut a.server, mut a.game)
-    a.bedrock.receive(mut a.server, mut a.game)
-    a.server.tick(mut a.game)
-    a.java.flush(a.server, mut a.game)
-    a.bedrock.flush(a.server, mut a.game)
-    a.server.clear()
-    a.bedrock.rest(a.server.rest())
+    bloodyhell.run.App { server, game: Game { spawn }, java, bedrock }
 }
 
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let app = start()?
-        while app.open { app.turn() }
-        app.java.close()
-        app.bedrock.close()
+        app.run()
     }
 }
 
-/// How the live reload host drives the same game. See `apps/bloodyhell-dev`.
 @export("bloodyhell_turn")
-pub fn turn(app: u64, op: u64) -> u64 {
-    provide { std.sys.Host } {
-        if op == 0 {
-            return std.hot.box_new(start() catch {
-                std.sys.IoError { path, kind } => {
-                    std.sys.Stdio.eprintln("room: $path: ${kind.message()}")
-                    return 0
-                }
-            })
-        }
-        let .Claimed(a) = std.hot.try_box_claim<App>(app) else { return 0 }
-        if op == 1 { a.turn() }
-        let over = op == 2 || !a.open
-        if over {
-            a.java.close()
-            a.bedrock.close()
-        }
-        std.hot.box_put(app, a)
-        if over {
-            std.hot.box_drop<App>(app)
-            return 0
-        }
-    }
-    app
-}
+pub fn turn(app: u64, op: u64) -> u64 { provide { std.sys.Host } { bloodyhell.run.live<Game>(app, op) { => try start() } } }
