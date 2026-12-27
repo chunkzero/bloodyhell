@@ -63,22 +63,8 @@ pub fn Block.item(b: Block) -> Option<Item> {
 
 /// Whether the block has a tag such as `logs` or `mineable/pickaxe`.
 pub fn Block.is(b: Block, tag: str) -> bool {
-    let tag = if tag.starts_with("minecraft:") { tag[10..] } else { tag[..] }
-    let lo: u64 = 0
-    let hi = mc.data.TAGS.len()
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        match mc.data.TAGS[mid].cmp(tag) {
-            .Less => lo = mid + 1,
-            .Greater => hi = mid,
-            .Equal => {
-                let kind = mc.data.KIND[b.id]
-                for i in mc.data.TAG_AT[mid].to_u64()..mc.data.TAG_AT[mid + 1].to_u64() { if mc.data.TAGGED[i] == kind { return true } }
-                return false
-            }
-        }
-    }
-    false
+    let kind = mc.data.KIND[b.id]
+    mc.data.tagged(mc.data.TAGS, mc.data.TAG_AT, mc.data.TAGGED, tag).any({ id => id == kind })
 }
 
 /// The value of `facing` or another property, if this block has it.

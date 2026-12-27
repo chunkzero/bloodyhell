@@ -85,7 +85,7 @@ fn block_tags(kinds: Vec<str>, blocks: std.json.Value, items: std.json.Value) ne
         }
     }
     let o = "namespace mc.data\n\npub const TAGS: [str; ${tags.len()}] = ${array(["\"$t\"" for t in tags])}\n\n"
-    o.push("/// Where each tag starts in `TAGGED`, which holds the numbers of kinds.\npub const TAG_AT: [u16; ${starts.len()}] = ${array(starts)}\n\n")
+    o.push("/// Where each tag starts in `TAGGED`, which holds the numbers of kinds.\npub const TAG_AT: [u32; ${starts.len()}] = ${array(starts)}\n\n")
     o.push("pub const TAGGED: [u16; ${members_of.len()}] = ${array(members_of)}\n\n")
     o.push("pub const TOOLS: [ToolRule; ${rules.len()}] = ${array(rules)}\n")
     o.push("\n/// The kind of block each item places, or 65535.\npub const PLACES: [u16; ${places.len()}] = ${array(places)}\n\n")
