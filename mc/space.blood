@@ -26,6 +26,13 @@ pub struct Pos { pub at: Vec3, pub yaw: f32 = 0.0, pub pitch: f32 = 0.0 }
 
 pub fn Pos.new(x: f64, y: f64, z: f64, yaw: f32 = 0.0, pitch: f32 = 0.0) -> Pos { Pos { at: Vec3 { x, y, z }, yaw, pitch } }
 
+/// The way something looks, with a length of 1.
+pub fn Pos.direction(p: Pos) -> Vec3 {
+    let (sin, cos) = std.f64.sin_cos(p.yaw.to_f64() * 0.017453292519943295)
+    let (up, flat) = std.f64.sin_cos(p.pitch.to_f64() * 0.017453292519943295)
+    Vec3.new(-sin * flat, -up, cos * flat)
+}
+
 /// The world border's outermost place. Every sum of coordinates inside it is safe.
 const FAR: f64 = 30_000_000.0
 
@@ -64,6 +71,8 @@ pub fn BlockPos.next(p: BlockPos, f: Face) -> BlockPos {
 /// In the order both editions number them.
 @derive(Copy, Eq)
 pub enum Face { Down, Up, North, South, West, East }
+
+pub fn Face.id(f: Face) -> u16 { match f { .Down => 0, .Up => 1, .North => 2, .South => 3, .West => 4, .East => 5 } }
 
 pub fn Face.from_id(id: i32) -> Option<Face> {
     .Some(match id { 0 => .Down, 1 => .Up, 2 => .North, 3 => .South, 4 => .West, 5 => .East, _ => return .None })

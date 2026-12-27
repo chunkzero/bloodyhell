@@ -1,0 +1,119 @@
+namespace java_wire_test
+
+struct Peer {
+    state: str = "handshake"
+    tags: Vec<java.wire.TagRegistry>
+    sent: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Takes one player through login into a small world and returns every packet the client sent, as `samples` has them.
+/// `tags` has a line `<registry> <tag>` for each tag the client has to know.
+pub fn serve(port: u16, tags: str) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 1 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let p = Peer { tags: empty_tags(tags) }
+    let seen: Vec<str> = []
+    let rx = std.bytes.Bytes.new()
+    while std.sys.Net.recv_upto(fd, mut rx, 65536)? > 0 {
+        while frame(mut rx) is .Some(packet) {
+            seen.push("${p.state} serverbound ${std.enc.hex_str(packet)}")
+            p.answer(packet)
+        }
+        std.sys.Net.send(fd, p.sent)?
+        p.sent = std.bytes.Bytes.new()
+    }
+    seen
+}
+
+priv fn empty_tags(lines: str) -> Vec<java.wire.TagRegistry> {
+    let all: Vec<java.wire.TagRegistry> = []
+    for line in lines.lines() {
+        let (registry, name) = split(line)
+        registry = "minecraft:$registry"
+        if all.len() == 0 || all[all.len() - 1].registry != registry { all.push(java.wire.TagRegistry { registry, tags: [] }) }
+        let at = all.len() - 1
+        all[at].tags.push(java.wire.Tag { name: "minecraft:$name", ids: [] })
+    }
+    all
+}
+
+priv fn frame(mut rx: std.bytes.Bytes) -> Option<Vec<u8>> {
+    let r = std.bytes.Reader.new(rx)
+    let packet = mc.get_bytes(mut r)?
+    let used = rx.len() - r.remaining()
+    rx.consume(used)
+    .Some(packet)
+}
+
+priv fn Peer.answer(mut p: Peer, packet: [u8]) {
+    let r = std.bytes.Reader.new(packet)
+    match p.state {
+        "handshake" => p.state = "login",
+        "login" => match java.wire.login.client.Any.get(mut r) {
+            .Some(.Hello(h)) => p.login(java.wire.login.server.LoginFinished { profile: java.wire.Profile { id: h.id, name: h.name }, session: h.id }),
+            .Some(.LoginAcknowledged(_)) => {
+                p.state = "configuration"
+                p.config(java.wire.config.server.SelectKnownPacks { packs: [java.wire.Pack { owner: "minecraft", id: "core", version: "26.4.1" }] })
+            }
+            _ => {}
+        },
+        "configuration" => match java.wire.config.client.Any.get(mut r) {
+            .Some(.SelectKnownPacks(_)) => {
+                for reg in java.registry.SYNCED {
+                    let entries: Vec<java.wire.RegistryEntry> = []
+                    for e in reg.entries.split(" ") { entries.push(java.wire.RegistryEntry { id: "minecraft:$e" }) }
+                    p.config(java.wire.config.server.RegistryData { registry: "minecraft:${reg.name}", entries })
+                }
+                p.config(java.wire.config.server.UpdateTags { registries: p.tags.clone() })
+                p.config(java.wire.config.server.FinishConfiguration {})
+            }
+            .Some(.FinishConfiguration(_)) => {
+                p.state = "play"
+                p.join()
+            }
+            _ => {}
+        },
+        _ => match java.wire.client.Any.get(mut r) {
+            .Some(.PlayerAction(a)) => p.play(java.wire.server.BlockChangedAck { sequence: a.sequence }),
+            .Some(.UseItemOn(u)) => p.play(java.wire.server.BlockChangedAck { sequence: u.sequence }),
+            _ => {}
+        },
+    }
+}
+
+priv fn Peer.join(mut p: Peer) {
+    let world = "minecraft:overworld"
+    p.play(java.wire.server.Login { entity: 1, worlds: [world.clone()], view_distance: 2, spawn: java.wire.SpawnInfo { dimension: 0, world, game_mode: .Creative } })
+    p.play(java.wire.server.GameEvent { event: .LevelChunksLoadStart })
+    p.play(java.wire.server.SetChunkCacheCenter { x: 0, z: 0 })
+    // 24 sections of one block and one biome each. The fourth is stone, so its top is y = 0.
+    let sections = [0u8; 192].to_vec()
+    sections[24] = 16
+    sections[29] = 1
+    for x in -3..4i32 {
+        for z in -3..4i32 { p.play(java.wire.server.LevelChunkWithLight { x, z, sections: sections.clone() }) }
+    }
+    p.play(java.wire.server.PlayerPosition { teleport: 1, x: 0.5, y: 0.0, z: 0.5 })
+    p.play(java.wire.server.KeepAlive { id: 77 })
+    p.play(java.wire.server.Ping { id: 78 })
+}
+
+priv fn Peer.login<P: java.wire.login.server.Packet>(mut p: Peer, packet: P) {
+    let o = std.bytes.Bytes.new()
+    packet.encode(mut o)
+    mc.put_bytes(mut p.sent, o)
+}
+
+priv fn Peer.config<P: java.wire.config.server.Packet>(mut p: Peer, packet: P) {
+    let o = std.bytes.Bytes.new()
+    packet.encode(mut o)
+    mc.put_bytes(mut p.sent, o)
+}
+
+priv fn Peer.play<P: java.wire.server.Packet>(mut p: Peer, packet: P) {
+    let o = std.bytes.Bytes.new()
+    packet.encode(mut o)
+    mc.put_bytes(mut p.sent, o)
+}

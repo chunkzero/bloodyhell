@@ -339,8 +339,8 @@ union Particle varint
   splash
   witch
   bubble_pop
-  current_down speed:f32
-  bubble_column_up speed:f32
+  current_down radius:f32
+  bubble_column_up pop_chance:f32
   nautilus
   dolphin
   campfire_cosy_smoke
@@ -656,7 +656,7 @@ union Parser varint
 # Debug views, for clients that ask for them
 
 type PathNode x:i32 y:i32 z:i32 walked:f32 cost_malus:f32 closed:bool kind:varint total_cost:f32
-type DebugPath reached:bool next:i32 target:pos nodes:[]PathNode targets:[]PathNode open:[]PathNode closed:[]PathNode
+type DebugPath reached:bool next:i32 target:pos nodes:[]PathNode open:[]PathNode closed:[]PathNode targets:[]PathNode
 type DebugGoal priority:varint running:bool name:string
 type DebugBox min:pos max:pos
 type DebugPiece box:DebugBox start:bool

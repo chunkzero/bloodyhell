@@ -45,6 +45,8 @@ pub struct Player {
     pub view: i32 = 8
     /// Chunks they have yet to get, the nearest last.
     queue: Vec<mc.ChunkPos> = []
+    /// They were put somewhere else this turn, so what they say about where they are is outdated.
+    sent: bool = false
     center: mc.ChunkPos = mc.ChunkPos { x: 0, z: 0 }
 }
 
@@ -103,6 +105,7 @@ pub struct Refused { pub why: mc.Text }
 
 /// Front ends call this when someone has logged in.
 pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> EntityId fails { Refused } {
+    for p in s.players.values_view() { if p.uuid == uuid || p.name == name { fail Refused { why: mc.Text.of("You are already playing here") } } }
     let id = EntityId { raw: s.next }
     s.next += 1
     s.players.insert(id, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })
@@ -132,14 +135,16 @@ pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
 pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
-    let e = s.entities.get_cloned(id) ?? Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, born: s.ticks }
+    let details: Vec<Detail> = [.LeftHanded(p.settings.left_handed), .SkinParts(p.settings.skin_parts)]
+    let e = s.entities.get_cloned(id) ?? Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, details, born: s.ticks }
     let first = !s.entities.contains(id)
     if !first {
         s.forget_view(id)
         s.remove_entity(id)
     }
     let was_dead = e.life.dead
-    let fresh = Entity { world, pos: at, seen: at, vehicle: .None, passengers: [], leash: .None, bed: .None, gliding: false, velocity: mc.Vec3 {}, ..e }
+    let fresh = Entity { world, pos: at, seen: at, vehicle: .None, passengers: [], leash: .None, bed: .None, gliding: false, velocity: mc.Vec3 {}, epoch: s.next, ..e }
+    s.next += 1
     if was_dead {
         fresh.life = Life { attributes: fresh.life.attributes.clone() }
         fresh.life.health = fresh.attribute(mc.attribute.MAX_HEALTH).to_f32()
@@ -147,6 +152,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     }
     let _ = s.players.modify(id) { p =>
         p.entered = true
+        p.sent = true
         p.camera = .None
         p.using = .None
         if p.respawn.is_none() { p.respawn = .Some(Place { world, at }) }
@@ -291,17 +297,24 @@ fn Server.forget_view(mut s: Server, id: EntityId) {
 fn Server.stream<G: Game>(mut s: Server, mut g: G) {
     for id in s.everyone() {
         let .Some(e) = s.entities.get_view(id) else { continue }
-        let (world, here) = (e.world, e.seen.at.block().chunk())
+        let (world, here, epoch) = (e.world, e.seen.at.block().chunk(), e.epoch)
         let .Some(p) = s.players.get_view(id) else { continue }
         if p.center != here { s.look_from(id, here) }
         let queue: Vec<mc.ChunkPos> = []
         let _ = s.players.modify(id) { p => queue = std.mem.take(mut p.queue) }
         let given: u64 = 0
+        // The game gave them another place meanwhile, with a queue of its own.
+        let moved = false
         let later: Vec<mc.ChunkPos> = []
         while given < CHUNK_RATE && queue.try_pop() is .Some(at) {
-            if s.needs_asking(world, at) { let _ = g.on(mut s, .NeedChunk { world, at }) }
+            if s.needs_asking(world, at) {
+                let _ = g.on(mut s, .NeedChunk { world, at })
+                moved = if s.entities.get_view(id) is .Some(e) { e.epoch != epoch } else { true }
+                if moved { break }
+            }
             if s.watch(id, world, at) { given += 1 } else { later.push(at) }
         }
+        if moved { continue }
         later.reverse()
         queue.append_move(later)
         let _ = s.players.modify(id) { p => p.queue = std.mem.take(mut queue) }

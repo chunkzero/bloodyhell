@@ -46,6 +46,8 @@ pub struct Entity {
     pub born: u64 = 0
     /// Where players last saw it.
     seen: mc.Pos
+    /// Tells a player apart from the same one before `spawn` was called again.
+    epoch: u32 = 0
 }
 
 @derive(Copy, Eq)
@@ -76,11 +78,18 @@ pub fn Audience.includes(a: Audience, id: EntityId) -> bool {
     match a { .Everyone => true, .Only(who) => who.contains(id), .Except(who) => !who.contains(id) }
 }
 
-/// Adds an entity to a world and shows it to whoever is near.
+/// Adds an entity to a world and shows it to whoever is near. Without a `uuid` it gets one that holds until
+/// the server stops.
 pub fn Server.add_entity(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, uuid: std.Uuid = std.Uuid.nil()) -> EntityId {
+    s.add_whole(Entity { id: EntityId { raw: 0 }, kind, uuid, world, pos, seen: pos })
+}
+
+/// Adds an entity that already has everything it is first seen with.
+fn Server.add_whole(mut s: Server, move e: Entity) -> EntityId {
     let id = EntityId { raw: s.next }
     s.next += 1
-    let e = Entity { id, kind, uuid, world, pos, seen: pos, born: s.ticks }
+    let uuid = if e.uuid.hi | e.uuid.lo == 0 { std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 | id.raw.to_u64() } } else { e.uuid }
+    let e = Entity { id, uuid, born: s.ticks, ..e }
     e.life.health = e.attribute(mc.attribute.MAX_HEALTH).to_f32()
     s.insert_entity(e)
     id
@@ -113,13 +122,14 @@ pub fn Server.edit_entity(mut s: Server, id: EntityId, f: (mut Entity) -> ()) ->
 /// Moves anything, players included, within its world.
 pub fn Server.teleport(mut s: Server, id: EntityId, to: mc.Pos) {
     let _ = s.entities.modify(id) { e => e.pos = to }
+    let _ = s.players.modify(id) { p => p.sent = true }
     s.post([id], .Teleport { at: to })
 }
 
 /// Chooses who sees an entity, among those near enough.
 pub fn Server.show_to(mut s: Server, id: EntityId, who: Audience) {
     let before = s.viewers(id)
-    if !s.entities.modify(id) { e => e.audience = who.clone() } { return }
+    if !(s.entities.modify(id) { e => e.audience = who.clone() }) { return }
     let after = s.viewers(id)
     s.post(before.filter { v => !after.contains(v) }, .Hide { entity: id })
     s.appear(after.filter { v => !before.contains(v) }, id)
@@ -155,7 +165,7 @@ pub fn Server.near(s: Server, world: WorldId, at: mc.Vec3, range: f64) -> Vec<En
             if far <= range { found.push((far, id)) }
         }
     } }
-    found.sort_by { a, b => a.0.total_cmp(b.0) }
+    found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     [f.1 for f in found]
 }
 
@@ -168,12 +178,12 @@ pub fn Server.of_kind(s: Server, kind: mc.EntityKind) -> Vec<EntityId> { [e.id f
 
 /// How an entity moves on its own from here: clients go on with it until they are told otherwise.
 pub fn Server.set_velocity(mut s: Server, id: EntityId, velocity: mc.Vec3) {
-    if s.entities.modify(id) { e => e.velocity = velocity } { s.post(s.viewers(id, true), .Velocity { entity: id }) }
+    if (s.entities.modify(id) { e => e.velocity = velocity }) { s.post(s.viewers(id, true), .Velocity { entity: id }) }
 }
 
 /// Turns an entity's head without its body. `.None` lets it look ahead again.
 pub fn Server.set_head(mut s: Server, id: EntityId, yaw: Option<f32>) {
-    if s.entities.modify(id) { e => e.head = yaw } { s.post(s.viewers(id), .Head { entity: id }) }
+    if (s.entities.modify(id) { e => e.head = yaw }) { s.post(s.viewers(id), .Head { entity: id }) }
 }
 
 /// Shows something it does, such as `.Totem`.
@@ -181,7 +191,7 @@ pub fn Server.act(mut s: Server, id: EntityId, act: Act) { s.post(s.viewers(id, 
 
 /// Dresses anything but a player, whose slots say what they wear.
 pub fn Server.set_gear(mut s: Server, id: EntityId, gear: Gear) {
-    if s.entities.modify(id) { e => e.worn = gear } { s.post(s.viewers(id), .Worn { entity: id }) }
+    if (s.entities.modify(id) { e => e.worn = gear }) { s.post(s.viewers(id), .Worn { entity: id }) }
 }
 
 pub fn Server.gear(s: Server, id: EntityId) -> Gear {
@@ -194,7 +204,8 @@ pub fn Server.gear(s: Server, id: EntityId) -> Gear {
 /// Shows an entity, and who rides or leads it.
 fn Server.appear(mut s: Server, to: [EntityId], id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
-    let (at, riding, leashed) = (e.seen, if e.passengers.is_empty() { e.vehicle } else { .Some(id) }, e.leash.is_some())
+    let (at, leashed) = (e.seen, e.leash.is_some())
+    let riding: Option<EntityId> = if e.passengers.is_empty() { e.vehicle } else { .Some(id) }
     s.post(to, .Show { entity: id, at })
     if riding is .Some(v) { s.post(to, .Ride { vehicle: v }) }
     if leashed { s.post(to, .Leash { entity: id }) }
@@ -218,12 +229,14 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
     for e in s.entities.values_view() { if e.pos != e.seen { moved.push(e.id) } }
     for id in moved {
         let .Some(e) = s.entities.get_view(id) else { continue }
-        let (world, seen, pos) = (e.world, e.seen, e.pos)
-        if s.players.contains(id) && g.on(mut s, .Move { player: id, from: seen, to: pos }) is .Deny { s.teleport(id, seen) }
-        // The game may have moved it again, or removed it.
+        let (world, seen, pos, epoch) = (e.world, e.seen, e.pos, e.epoch)
+        let denied = s.players.contains(id) && g.on(mut s, .Move { player: id, from: seen, to: pos }) is .Deny
+        // The game may have moved it again, removed it, or given it another place.
         let .Some(e) = s.entities.get_view(id) else { continue }
-        if e.world != world || e.pos == seen { continue }
+        if e.epoch != epoch { continue }
         let (now, on_ground) = (e.pos, e.on_ground)
+        if denied { s.teleport(id, seen) }
+        if denied || now == seen { continue }
         let (from, to) = (seen.at.block().chunk(), now.at.block().chunk())
         let before = s.viewers(id)
         let _ = s.entities.modify(id) { x => x.seen = now }

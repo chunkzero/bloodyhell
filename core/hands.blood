@@ -33,13 +33,6 @@ pub fn Server.eyes(s: Server, id: EntityId) -> mc.Vec3 {
     mc.Vec3.new(e.pos.at.x, e.pos.at.y + up * e.attribute(mc.attribute.SCALE), e.pos.at.z)
 }
 
-/// The way something looks, with a length of 1.
-pub fn mc.Pos.direction(p: mc.Pos) -> mc.Vec3 {
-    let (sin, cos) = std.f64.sin_cos(p.yaw.to_f64() * 0.017453292519943295)
-    let (up, flat) = std.f64.sin_cos(p.pitch.to_f64() * 0.017453292519943295)
-    mc.Vec3.new(-sin * flat, -up, cos * flat)
-}
-
 /// The player hit an entity. That does nothing but tell the game, except that spectators see through its eyes.
 pub fn Server.attack<G: Game>(mut s: Server, mut g: G, id: EntityId, target: EntityId) {
     if !s.touches(id, target) { return }
@@ -49,6 +42,7 @@ pub fn Server.attack<G: Game>(mut s: Server, mut g: G, id: EntityId, target: Ent
 
 /// The player clicked an entity. `at` is where, from its feet, if the client told.
 pub fn Server.interact<G: Game>(mut s: Server, mut g: G, id: EntityId, target: EntityId, hand: Hand, at: Option<mc.Vec3>) {
+    let at: Option<mc.Vec3> = if at is .Some(p) && mc.Pos.is_sane(mc.Pos { at: p }) { at } else { .None }
     if s.touches(id, target) { let _ = g.on(mut s, .Interact { player: id, target, hand, at }) }
 }
 
@@ -61,7 +55,8 @@ pub fn Server.use_item<G: Game>(mut s: Server, mut g: G, id: EntityId, hand: Han
     let .Some(e) = s.entities.get_view(id) else { return }
     let (item, slot) = (p.in_hand(hand), if hand is .Main { p.held } else { 40 })
     if e.life.dead || item.is_empty() || p.mode is .Spectator || p.using.is_some() { return }
-    let waits = p.cooldowns.position { c => c.0 == item.item && c.1 > s.ticks }.is_some()
+    let now = s.ticks
+    let waits = p.cooldowns.any({ c => c.0 == item.item && c.1 > now })
     if waits || g.on(mut s, .UseItem { player: id, hand, item }) is .Deny {
         // The client may have started already.
         s.post([id], .Slot { index: slot })
@@ -155,7 +150,7 @@ pub fn Server.leave_bed<G: Game>(mut s: Server, mut g: G, id: EntityId) {
 
 /// Lets a player see through something's eyes, or their own again. On Bedrock they are only kept where it is.
 pub fn Server.spectate(mut s: Server, id: EntityId, target: Option<EntityId>) {
-    let target = if target == .Some(id) { .None } else { target }
+    let target: Option<EntityId> = if target == .Some(id) { .None } else { target }
     let _ = s.players.modify(id) { p => p.camera = target }
     s.post([id], .Camera { entity: target ?? id })
 }

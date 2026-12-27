@@ -16,20 +16,38 @@ struct Link {
     player: Option<bloodyhell.EntityId> = .None
     /// It got the packets that start the game.
     entered: bool = false
+    spawned: bool = false
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
+    /// The world and dimension it was last sent to.
+    world: Option<bloodyhell.WorldId> = .None
+    dimension: i32 = 0
+    /// Changes of dimension it hasn't confirmed, and whether `later` waits for them.
+    changes: Vec<bool> = []
+    /// Packets for after each of those that it waits for.
+    later: Vec<Vec<Vec<u8>>> = []
+    dead: bool = false
+    age: u32 = 0
+    /// When it was asked for an answer, in nanoseconds, or 0 once it has given one.
+    asked: u64 = 0
     /// Packets to send this turn.
     out: Vec<Vec<u8>> = []
     /// To be ended once it got what is in `out`.
     closing: bool = false
 }
 
-fn Link.new() -> Link { Link { who: Who { name: "", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
+fn Link.new() -> Link { Link { who: Who { name: "", language: "en_us", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
 
-fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.out.push(bedrock.wire.put_packet(p)) }
+fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.push(bedrock.wire.put_packet(p)) }
+
+fn Link.push(mut l: Link, move packet: Vec<u8>) {
+    let n = l.later.len()
+    if n == 0 { l.out.push(packet) } else { l.later[n - 1].push(packet) }
+}
 
 /// Tells the client why it can't stay.
 fn Link.refuse(mut l: Link, why: mc.Text) {
+    l.later.clear()
     l.send(bedrock.wire.packet.Disconnect { reason: .Kicked, message: .Message { message: why.to_legacy() } })
     l.closing = true
 }
@@ -75,12 +93,6 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
             .AllDownloaded => l.send(bedrock.wire.packet.ResourcePackStack { game_version: VERSION }),
             .Completed => {
                 l.stage = .Play
-                for p in s.players.values_view() {
-                    if p.uuid == l.who.uuid || p.name == l.who.name {
-                        l.refuse(mc.Text.of("You are already playing here"))
-                        return true
-                    }
-                }
                 let id = s.join(mut g, .Bedrock, l.who.name, l.who.uuid) catch {
                     bloodyhell.Refused { why } => {
                         l.refuse(why)
@@ -89,6 +101,7 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
                 }
                 l.player = .Some(id)
                 skins.insert(id, l.who.skin.clone())
+                s.prefer(mut g, id, bloodyhell.Settings { language: l.who.language.clone() })
             }
             _ => (),
         },

@@ -79,6 +79,8 @@ pub struct Kind {
     pub map_color: u8
 }
 
+pub fn mc.EntityKind.is_living(k: mc.EntityKind) -> bool { CLASS[k.id] >= LIVING.0 && CLASS[k.id] <= LIVING.1 }
+
 /// What an attribute is without anyone changing it, its limits, and whether Java clients are told of it.
 pub struct Range { pub usual: f64, pub min: f64, pub max: f64, pub shown: bool }
 

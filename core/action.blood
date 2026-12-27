@@ -1,11 +1,18 @@
 /// What players do. Front ends call these with what a client claims, so nothing here is trusted.
 namespace bloodyhell
 
-/// How far a block can be from a player who touches it.
-const REACH: f64 = 7.0
+/// How far a block can be from the eyes of a player who touches it. Bedrock lets players reach far in creative.
+priv fn reach_of(mode: GameMode) -> f64 { if mode is .Creative { 14.0 } else { 8.0 } }
+
+const EYES: f64 = 1.62
+
+/// The most characters a chat message has, as on Java.
+const LONGEST_CHAT: u64 = 256
+
+const LONGEST_COMMAND: u64 = 32767
 
 pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
-    if !to.is_sane() { return }
+    if !to.is_sane() || (s.players.get_view(id) is .Some(p) && p.sent) { return }
     let _ = s.entities.modify(id) { e =>
         // What they ride decides where they are, a bed or death that they stay.
         let stays = e.vehicle.is_some() || e.bed.is_some() || e.life.dead
@@ -48,38 +55,54 @@ pub fn Server.hold(mut s: Server, id: EntityId, slot: u32) {
 
 pub fn Server.chat<G: Game>(mut s: Server, mut g: G, id: EntityId, text: str) {
     let .Some(p) = s.players.get_view(id) else { return }
+    if text.char_count() > LONGEST_CHAT { return }
     let line = mc.Text.of("<${p.name}> $text")
     if g.on(mut s, .Chat { player: id, text: text.clone() }) is .Allow { s.say(s.everyone(), line) }
 }
 
 pub fn Server.command<G: Game>(mut s: Server, mut g: G, id: EntityId, line: str) {
+    if line.len() > LONGEST_COMMAND { return }
     if g.on(mut s, .Command { player: id, line: line.clone() }) is .Allow { s.say([id], mc.Text.of("Unknown command: $line").colored(0xff5555)) }
 }
 
 /// Whether a player can reach a block of a loaded chunk, and in which world.
 priv fn Server.reach(s: Server, id: EntityId, at: mc.BlockPos) -> Option<WorldId> {
     let e = s.entities.get_view(id)?
-    if !at.is_sane() || at.center().distance(e.pos.at) > REACH { return .None }
+    let eyes = mc.Vec3.new(e.pos.at.x, e.pos.at.y + EYES, e.pos.at.z)
+    if !at.is_sane() || at.center().distance(eyes) > reach_of(s.players.get_view(id)?.mode) { return .None }
     if s.worlds.get_view(e.world)?.chunk(at.chunk()).is_none() { return .None }
     .Some(e.world)
 }
 
+/// Shows a player what is really there, if they see that place.
+priv fn Server.correct(mut s: Server, id: EntityId, at: mc.BlockPos) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let world = e.world
+    if at.is_sane() && s.watchers(world, at).contains(id) { s.post([id], .Block { at, block: s.block(world, at) }) }
+}
+
 /// The player finished breaking a block. If it stays, they are shown so.
 pub fn Server.dig<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos) {
-    let .Some(w) = s.reach(id, at) else { return }
+    let .Some(w) = s.reach(id, at) else { return s.correct(id, at) }
     let block = s.block(w, at)
-    let kept = block.is_air() || g.on(mut s, .Break { player: id, at, block }) is .Deny || !s.set_block(w, at, mc.block.AIR)
+    let builds = s.players.get_view(id) is .Some(p) && p.mode is .Survival | .Creative
+    let kept = !builds || block.is_air() || g.on(mut s, .Break { player: id, at, block }) is .Deny || !s.set_block(w, at, mc.block.AIR)
     if kept { s.post([id], .Block { at, block: s.block(w, at) }) }
 }
 
 /// The player clicked a block, which places what they hold unless the game says no.
 pub fn Server.use_block<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos, face: mc.Face) {
-    let .Some(w) = s.reach(id, at) else { return }
+    let .Some(w) = s.reach(id, at) else {
+        if !at.is_sane() { return }
+        s.correct(id, at)
+        return s.correct(id, at.next(face))
+    }
     let used = g.on(mut s, .Use { player: id, at, face })
     let to = if s.block(w, at).kind().replaceable { at } else { at.next(face) }
     if used is .Allow { s.place(mut g, id, w, to) }
     // The client has already guessed the outcome, so it is told either way.
     for p in [at, to] { s.post([id], .Block { at: p, block: s.block(w, p) }) }
+    if s.players.get_view(id) is .Some(p) { s.post([id], .Slot { index: p.held }) }
 }
 
 priv fn Server.place<G: Game>(mut s: Server, mut g: G, id: EntityId, w: WorldId, at: mc.BlockPos) {

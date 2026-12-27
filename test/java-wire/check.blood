@@ -1,0 +1,89 @@
+namespace java_wire_test
+
+/// Reads one packet and writes it again. `None` when the reader refuses it or leaves bytes over.
+pub fn again(kind: str, packet: [u8]) -> Option<std.bytes.Bytes> {
+    let r = std.bytes.Reader.new(packet)
+    let o = std.bytes.Bytes.new()
+    match kind {
+        "handshake serverbound" => java.wire.handshake.client.Any.get(mut r)?.encode(mut o),
+        "status clientbound" => java.wire.status.server.Any.get(mut r)?.encode(mut o),
+        "status serverbound" => java.wire.status.client.Any.get(mut r)?.encode(mut o),
+        "login clientbound" => java.wire.login.server.Any.get(mut r)?.encode(mut o),
+        "login serverbound" => java.wire.login.client.Any.get(mut r)?.encode(mut o),
+        "configuration clientbound" => java.wire.config.server.Any.get(mut r)?.encode(mut o),
+        "configuration serverbound" => java.wire.config.client.Any.get(mut r)?.encode(mut o),
+        "play clientbound" => java.wire.server.Any.get(mut r)?.encode(mut o),
+        "play serverbound" => java.wire.client.Any.get(mut r)?.encode(mut o),
+        _ => return .None,
+    }
+    if r.remaining() == 0 { .Some(o) } else { .None }
+}
+
+/// `None` when `line` comes back with the same bytes, else what went wrong.
+pub fn fault(line: str) -> Option<str> {
+    let (kind, hex) = split(line)
+    match again(kind, java.wire.unhex(hex)) {
+        .None => .Some("refused $line"),
+        .Some(o) => {
+            let back = std.enc.hex_str(o)
+            if back == hex { .None } else { .Some("changed $line\n     to $kind $back") }
+        }
+    }
+}
+
+/// What stands before and after the last space.
+pub fn split(line: str) -> (str, str) {
+    let at = line.rfind(" ") ?? 0
+    (line[..at].clone(), line[at + 1..].clone())
+}
+
+/// Feeds every reader each sample cut short at every length, then `rounds` damaged copies of it.
+/// Damage that is still a packet is written again as well. A trap ends the program.
+pub fn fuzz(lines: Vec<str>, rounds: u64, seed: u64) -> str {
+    let rng = std.rand.seeded(seed)
+    let (tried, accepted) = (0u64, 0u64)
+    for line in lines {
+        let (kind, hex) = split(line)
+        let packet = java.wire.unhex(hex)
+        for n in 0..packet.len() {
+            if n > 2000 { break }
+            tried += 1
+            if again(kind, packet[..n]) is .Some { accepted += 1 }
+        }
+        for _ in 0..rounds {
+            let bad = packet.clone()
+            for _ in 0..1 + rng.below(4) { damage(mut bad, mut rng) }
+            tried += 1
+            if again(kind, bad) is .Some { accepted += 1 }
+        }
+    }
+    "$tried damaged packets, $accepted still readable"
+}
+
+/// The first byte stays, as it picks the reader.
+priv fn damage(mut b: Vec<u8>, mut rng: std.rand.Rng) {
+    if b.len() < 2 { return b.push(rng.next().to_u8()) }
+    let at = 1 + rng.below(b.len() - 1)
+    match rng.below(5) {
+        0 => b[at] = b[at] ^ (1u8 << rng.below(8).to_u8()),
+        1 => b[at] = rng.next().to_u8(),
+        // Extremes: varints that go on, negative numbers, infinities.
+        2 => for i in at..std.num.min(at + 1 + rng.below(8), b.len()) { b[i] = 0xff },
+        3 => b.insert(at, [0u8, 1, 0x7f, 0x80, 0xff][rng.below(5)]) catch { std.NotFound { .. } => {} },
+        _ => { let _ = b.remove(at) catch { std.NotFound { .. } => 0 } }
+    }
+}
+
+/// Stacks within stacks, as a client could send them: the reader has to stop well before the stack does.
+pub fn nesting() -> Option<str> {
+    let stack = java.wire.Stack { item: 1 }
+    let kept = 0u32
+    for depth in 1..2000u32 {
+        stack = java.wire.Stack { item: 1, components: [.BundleContents([stack])] }
+        if depth > 60 && depth != 1999 { continue }
+        let o = std.bytes.Bytes.new()
+        java.wire.client.Any.SetCreativeModeSlot(java.wire.client.SetCreativeModeSlot { slot: 1, item: .Of(stack.clone()) }).encode(mut o)
+        if again("play serverbound", o) is .Some { kept = depth }
+    }
+    if kept >= 10 && kept < 60 { .None } else { .Some("read stacks nested $kept deep") }
+}

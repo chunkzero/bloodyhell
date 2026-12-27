@@ -10,25 +10,57 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             s.set_view(id, r.radius)
             let .Some(p) = s.players.get_view(id) else { return }
             l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
-            l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+            if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
+            l.spawned = true
         }
         .PlayerAuthInput(i) => {
             l.moved(mut s, id, i)
-            s.posed(id, i.inputs.contains(.Sneaking), i.inputs.contains(.Sprinting))
+            let on = i.inputs.clone()
+            let riding = if s.entities.get_view(id) is .Some(e) { e.vehicle.is_some() } else { return }
+            s.posed(id, on.contains(.Sneaking) && !riding, on.contains(.Sprinting))
+            s.pressed(mut g, id, bloodyhell.Keys {
+                forward: on.contains(.Up), back: on.contains(.Down), left: on.contains(.Left), right: on.contains(.Right), jump: on.contains(.Jumping),
+                sneak: on.contains(.Sneaking), sprint: on.contains(.Sprinting),
+            })
+            if on.contains(.StartFlying) || on.contains(.StopFlying) { s.fly(mut g, id, on.contains(.StartFlying)) }
+            if on.contains(.StartGliding) || on.contains(.StopGliding) { s.glide(mut g, id, on.contains(.StartGliding)) }
             if i.inputs.contains(.MissedSwing) { s.swing(id) }
             for a in i.block_actions ?? [] { if a.action is .PredictDestroyBlock { s.dig(mut g, id, a.pos) } }
         }
         .Animate(a) => if a.action is .Swing { s.swing(id) },
         .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
-        .InventoryTransaction(t) => if t.transaction is .UseItem { use: u, .. } {
-            if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) { s.use_block(mut g, id, u.pos, face) }
+        .InventoryTransaction(t) => match t.transaction {
+            .UseItem { use: u, .. } => {
+                if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) { s.use_block(mut g, id, u.pos, face) }
+                if u.action is .ClickAir { s.use_item(mut g, id, hand(u.hand)) }
+            }
+            .UseOnActor { runtime_id, action, hand: h, clicked, .. } => {
+                let target = bloodyhell.EntityId { raw: if runtime_id <= 0xffff_ffff { runtime_id.to_u32() } else { 0 } }
+                if action is .Attack { s.attack(mut g, id, target) } else { s.interact(mut g, id, target, hand(h), .Some(clicked)) }
+            }
+            // It decides on its own when it has eaten up; the server counts for itself.
+            .Release { action, .. } => if action is .Release { s.release(mut g, id) },
+            _ => (),
         },
+        .PlayerAction(a) => match a.action {
+            .DimensionChangeDone => l.arrived(),
+            .StopSleeping => s.leave_bed(mut g, id),
+            .Respawn => s.respawn(mut g, id),
+            _ => (),
+        },
+        .Respawn(r) => if r.state is .ClientReady { s.respawn(mut g, id) },
+        .Interact(i) => if i.action is .LeaveVehicle { s.get_off(mut g, id) },
         .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
         .CommandRequest(c) => s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command }),
-        .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) },
+        .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) } else if l.asked != 0 {
+            s.measured(id, ((std.perf.now_ns() - l.asked) / 1_000_000).to_u32())
+            l.asked = 0
+        },
         _ => (),
     }
 }
+
+priv fn hand(h: bedrock.wire.Hand) -> bloodyhell.Hand { if h is .Main { .Main } else { .Off } }
 
 priv fn Link.moved(mut l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, i: bedrock.wire.packet.PlayerAuthInput) {
     // Off the eyes the feet end up a hair beside the block they stand on.

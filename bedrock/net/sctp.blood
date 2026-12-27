@@ -141,7 +141,7 @@ priv fn chunk_header(mut o: std.bytes.Bytes, kind: u8, flags: u8, len: u64) {
     o.push_u16_be((len + 4).to_u16())
 }
 
-priv fn pad(mut o: std.bytes.Bytes) { while o.len() % 4 != 0 { o.push_byte(0) } }
+fn pad(mut o: std.bytes.Bytes) { while o.len() % 4 != 0 { o.push_byte(0) } }
 
 fn sctp_checksum(p: [u8]) -> u32 {
     let head = std.hash.crc32c(p[0..8])
@@ -529,7 +529,7 @@ priv fn Sctp.next_chunk(mut s: Sctp) -> Option<Vec<u8>> {
     .Some(o.into_vec())
 }
 
-priv fn Sctp.sack(mut s: Sctp) -> Vec<u8> {
+fn Sctp.sack(mut s: Sctp) -> Vec<u8> {
     s.ack_now = false
     s.unacked = 0
     s.ack_at = .None

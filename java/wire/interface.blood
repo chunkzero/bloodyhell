@@ -10,8 +10,8 @@ pub struct MapPatch {
 }
 
 /// A width of zero is no patch.
-pub fn put_map_patch(mut o: std.bytes.Bytes, p: Option<MapPatch>) {
-    let .Some(p) = p else { return o.push_byte(0) }
+pub fn put_map_patch(mut o: std.bytes.Bytes, patch: Option<MapPatch>) {
+    let .Some(p) = patch else { return o.push_byte(0) }
     for b in [p.width, p.height, p.x, p.y] { o.push_byte(b) }
     mc.put_bytes(mut o, p.colors)
 }

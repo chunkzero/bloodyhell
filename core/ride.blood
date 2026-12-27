@@ -6,7 +6,7 @@ namespace bloodyhell
 pub fn Server.mount(mut s: Server, rider: EntityId, vehicle: EntityId) -> bool {
     let .Some(r) = s.entities.get_view(rider) else { return false }
     let world = r.world
-    let under = .Some(vehicle)
+    let under: Option<EntityId> = .Some(vehicle)
     while under is .Some(id) {
         let .Some(e) = s.entities.get_view(id) else { return false }
         if id == rider || e.world != world { return false }
@@ -23,10 +23,12 @@ pub fn Server.mount(mut s: Server, rider: EntityId, vehicle: EntityId) -> bool {
 pub fn Server.dismount(mut s: Server, rider: EntityId) {
     let .Some(e) = s.entities.get_view(rider) else { return }
     let .Some(vehicle) = e.vehicle else { return }
+    let pos = e.pos
     let to = s.riding(vehicle, rider)
     let _ = s.entities.modify(rider) { e => e.vehicle = .None }
     let _ = s.entities.modify(vehicle) { e => e.passengers.retain { p => p != rider } }
     s.post(to, .Unride { vehicle, rider })
+    if s.players.contains(rider) { s.teleport(rider, pos) }
 }
 
 /// Who has to know that something gets on or off.
@@ -38,7 +40,7 @@ priv fn Server.riding(s: Server, vehicle: EntityId, rider: EntityId) -> Vec<Enti
 
 /// Leads something by a rope held by an entity, or lets it go.
 pub fn Server.leash(mut s: Server, id: EntityId, holder: Option<EntityId>) {
-    if s.entities.modify(id) { e => e.leash = holder } { s.post(s.viewers(id), .Leash { entity: id }) }
+    if (s.entities.modify(id) { e => e.leash = holder }) { s.post(s.viewers(id), .Leash { entity: id }) }
 }
 
 /// Where a rider's feet are above those of what it sits on.

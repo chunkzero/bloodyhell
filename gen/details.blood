@@ -360,7 +360,7 @@ fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, s
     for k in kinds {
         starts.push("${bases.len()}")
         let .Some(e) = entities.get_view(k) else { continue }
-        seats.push("(${height(e, "PASSENGER")}, ${height(e, "VEHICLE")})")
+        seats.push("(${height(e, "PASSENGER", float(e, "height"))}, ${height(e, "VEHICLE", "0.0")})")
         let .Some(own) = e.get_view("defaultAttributes") else { continue }
         for i in 0..ids.len() {
             let .Some(a) = attributes.get_view(ids[i]) else { continue }
@@ -404,9 +404,10 @@ fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, s
     save("data/generated", "living", o)?
 }
 
-priv fn height(e: std.json.Value, side: str) -> str {
-    let .Some(all) = e.get_view("attachments") else { return "0.0" }
-    let .Some(of) = all.get_view(side) else { return "0.0" }
-    let .Some(first) = of.at_view(0) else { return "0.0" }
-    if first.at_view(1) is .Some(y) { std.text.show(y.as_f64() ?? 0.0) } else { "0.0" }
+/// Where a kind has its first seat, or `usual` if it doesn't say.
+priv fn height(e: std.json.Value, side: str, usual: str) -> str {
+    let .Some(all) = e.get_view("attachments") else { return usual.clone() }
+    let .Some(of) = all.get_view(side) else { return usual.clone() }
+    let .Some(first) = of.at_view(0) else { return usual.clone() }
+    if first.at_view(1) is .Some(y) { std.text.show(y.as_f64() ?? 0.0) } else { usual.clone() }
 }

@@ -61,22 +61,15 @@ pub struct Damage {
     pub from: Option<mc.Vec3> = .None
 }
 
-/// Things an entity can be seen doing. Those marked are for Java only.
+/// Things an entity can be seen doing. Bedrock doesn't show those marked.
 @derive(Copy, Eq)
 pub enum Act {
     Totem, TamingSmoke, TamingHearts, LoveHearts, ShakeOffWater, EatGrass, GolemAttack, GolemOfferFlower, GolemHideFlower
     VillagerHearts, VillagerAngry, VillagerHappy, WitchMagic, ZombieCured, FireworkExplode, RabbitJump, FinishUsing
     /// Java only.
-    ShieldBreak
-    /// Java only.
     Poof
     /// Java only.
     GuardianAttackSound
-}
-
-pub fn mc.EntityKind.is_living(k: mc.EntityKind) -> bool {
-    let c = mc.data.CLASS[k.id]
-    c >= mc.data.LIVING.0 && c <= mc.data.LIVING.1
 }
 
 /// What an attribute comes to, within its limits.
@@ -120,7 +113,7 @@ pub fn Server.remove_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, n
 priv fn Server.edit_attribute(mut s: Server, id: EntityId, kind: mc.Attribute, f: (mut Attribute) -> ()) {
     let less = false
     let found = s.entities.modify(id) { e =>
-        if e.life.attributes.position { a => a.kind == kind }.is_none() { e.life.attributes.push(Attribute { kind }) }
+        if !e.life.attributes.any({ a => a.kind == kind }) { e.life.attributes.push(Attribute { kind }) }
         for a in mut e.life.attributes { if a.kind == kind { f(mut a) } }
         let max = e.attribute(mc.attribute.MAX_HEALTH).to_f32()
         less = e.life.health > max
@@ -164,7 +157,7 @@ pub fn Server.set_health(mut s: Server, id: EntityId, health: f32) {
 }
 
 pub fn Server.set_absorption(mut s: Server, id: EntityId, absorption: f32) {
-    if s.entities.modify(id) { e => e.life.absorption = std.num.max(absorption, 0.0) } { s.post(s.viewers(id, true), .Health { entity: id }) }
+    if (s.entities.modify(id) { e => e.life.absorption = std.num.max(absorption, 0.0) }) { s.post(s.viewers(id, true), .Health { entity: id }) }
 }
 
 /// `saturation` is what is used up before `food` is.
@@ -312,10 +305,11 @@ fn Server.live<G: Game>(mut s: Server, mut g: G) {
     let all = s.entities.values_view_mut()
     for e in mut all {
         if e.life.dead && e.kind != mc.entity.PLAYER && now >= e.life.died + 20 { gone.push(e.id) }
+        let id = e.id
         for x in mut e.life.effects {
             let .Some(left) = x.ticks else { continue }
             x.ticks = .Some(left.saturating_sub(1))
-            if left <= 1 { over.push((e.id, x.effect)) }
+            if left <= 1 { over.push((id, x.effect)) }
         }
     }
     for (id, effect) in over { if s.remove_effect(id, effect) { let _ = g.on(mut s, .EffectOver { entity: id, effect }) } }

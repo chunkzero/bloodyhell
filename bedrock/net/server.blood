@@ -74,9 +74,14 @@ pub fn Server.close(s: Server) needs { std.sys.Net } {
 
 priv fn Server.accept(mut s: Server, now: u64) needs { std.sys.Net } {
     let tcp = std.os.from_raw(s.tcp)
-    while s.connections.len() < MAX_CONNECTIONS {
-        let fd = std.sys.Net.accept_nonblocking(tcp) catch { _ => break }
+    for _ in 0..MAX_CONNECTIONS {
+        let fd = std.sys.Net.accept_nonblocking(tcp) catch { std.sys.IoError { .. } => break }
         s.connections.push(Connection { fd: std.os.into_raw(move fd), since: now, input: std.bytes.Bytes.new(), output: std.bytes.Bytes.new() })
+        // An honest request takes no time, so whoever waits longest gives way.
+        if s.connections.len() > MAX_CONNECTIONS {
+            std.sys.Net.close_quiet(std.os.from_raw(s.connections[0].fd))
+            s.connections.drop_front(1)
+        }
     }
     s.tcp = std.os.into_raw(move tcp)
 }

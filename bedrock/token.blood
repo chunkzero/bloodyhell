@@ -2,7 +2,7 @@
 /// signed itself.
 namespace bedrock
 
-struct Who { name: str, uuid: std.Uuid, skin: bedrock.wire.Skin }
+struct Who { name: str, language: str, uuid: std.Uuid, skin: bedrock.wire.Skin }
 
 /// A login's chain of tokens, then the token with the client's own data, each after its length.
 fn read_login(request: [u8]) -> Option<Who> {
@@ -13,13 +13,19 @@ fn read_login(request: [u8]) -> Option<Who> {
     if !token.is_empty() {
         let c = claims(token)?
         let id = text(c, "leguuid")
-        return .Some(Who { name: text(c, "xname"), uuid: uuid(if id.is_empty() { text(c, "xid") } else { id }), skin: skin(client) })
+        return .Some(Who { name: text(c, "xname"), language: language(client), uuid: uuid(if id.is_empty() { text(c, "xid") } else { id }), skin: skin(client) })
     }
     let chain = json(std.bytes.of_str(text(head, "Certificate")))?
     let links = chain.get_view("chain")?
     let last = claims(links.at_view(links.len().saturating_sub(1))?.as_str()?)?
     let who = last.get_view("extraData")?
-    .Some(Who { name: text(who, "displayName"), uuid: uuid(text(who, "identity")), skin: skin(client) })
+    .Some(Who { name: text(who, "displayName"), language: language(client), uuid: uuid(text(who, "identity")), skin: skin(client) })
+}
+
+/// As Java clients write it, `en_us`.
+priv fn language(client: std.json.Value) -> str {
+    let code = std.text.ascii_lower_str(text(client, "LanguageCode"))
+    if code.is_empty() || code.len() > 16 { "en_us" } else { code }
 }
 
 priv fn sized(mut r: std.bytes.Reader) -> Option<Vec<u8>> {
@@ -37,11 +43,7 @@ priv fn claims(token: str) -> Option<std.json.Value> {
 }
 
 priv fn uuid(s: str) -> std.Uuid {
-    if (try std.Uuid.parse(s)).ok() is .Some(id) { return id }
-    let h = std.crypto.md5("bedrock:$s")
-    let r = std.bytes.Reader.new(h)
-    let hi = r.u64_be() ?? 0
-    std.Uuid { hi: hi & ~0xf000 | 0x3000, lo: (r.u64_be() ?? 0) & 0x3fff_ffff_ffff_ffff | 0x8000_0000_0000_0000 }
+    (try std.Uuid.parse(s)).ok() ?? mc.name_uuid("bedrock:$s")
 }
 
 priv fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
