@@ -218,10 +218,16 @@ pub fn Server.gear(s: Server, id: EntityId) -> Gear {
 /// Shows an entity, and who rides or leads it.
 fn Server.appear(mut s: Server, to: [EntityId], id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
-    let (at, leashed) = (e.seen, e.leash.is_some())
-    let riding: Option<EntityId> = if e.passengers.is_empty() { e.vehicle } else { .Some(id) }
-    s.post(to, .Show { entity: id, at })
-    if riding is .Some(v) { s.post(to, .Ride { vehicle: v }) }
+    s.post(to, .Show { entity: id, at: e.seen })
+    s.tie(to, id)
+}
+
+/// Shows what an entity rides, who rides it and who leads it.
+fn Server.tie(mut s: Server, to: [EntityId], id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (under, carries, leashed) = (e.vehicle, !e.passengers.is_empty(), e.leash.is_some())
+    if under is .Some(vehicle) { s.post(to, .Ride { vehicle }) }
+    if carries { s.post(to, .Ride { vehicle: id }) }
     if leashed { s.post(to, .Leash { entity: id }) }
 }
 

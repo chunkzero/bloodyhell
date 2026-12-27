@@ -65,3 +65,14 @@ test "a rope is let go when who held it is gone or in another world" {
     k.turn()
     assert k.server.entities.get(one)?.leash.is_none()
 }
+
+test "one who sits between two others is shown on what carries it" {
+    let (k, a, _) = hall()
+    let (low, mid, top) = (pig(mut k, 2.0), pig(mut k, 2.0), pig(mut k, 2.0))
+    assert k.server.mount(mid, low) && k.server.mount(top, mid)
+    k.server.show_to(mid, .Except([a]))
+    let _ = k.got(a)
+    k.server.show_to(mid, .Everyone)
+    let seen = k.got(a)
+    for v in [low, mid] { assert seen.any { u => u is .Ride { vehicle } && vehicle == v } }
+}
