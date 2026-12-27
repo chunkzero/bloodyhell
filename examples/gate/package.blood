@@ -1,0 +1,9 @@
+Package {
+    name: "gate",
+    entry: "gate.main",
+    deps: [
+        Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java", caps: [.Net, .Random] },
+        Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }, Dep { name: "java.wire" }, Dep { name: "bedrock.wire" },
+        Dep { name: "web", caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler] },
+    ],
+}

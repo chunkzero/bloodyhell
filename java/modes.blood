@@ -68,13 +68,13 @@ fn Link.agree(mut l: Link, options: Options, key: [u8], signature: [u8]) -> bool
 pub fn Front.take_asks(mut f: Front) -> Vec<(u64, str)> { std.mem.take(mut f.asks) }
 
 /// What came of one of `take_asks`.
-pub fn Front.answer(mut f: Front, id: u64, body: Option<[u8]>) {
+pub fn Front.answer(mut f: Front, id: u64, body: Option<Vec<u8>>) {
     for i in 0..f.links.len() {
         if f.links[i].id == id && !f.links[i].closing && f.links[i].step is .Account { f.links[i].account(body) }
     }
 }
 
-priv fn Link.account(mut l: Link, body: Option<[u8]>) {
+priv fn Link.account(mut l: Link, body: Option<Vec<u8>>) {
     let profile: Option<java.wire.Profile> = if body is .Some(b) { read_profile(b) } else { .None }
     let .Some(p) = profile else { return l.refuse_login(mc.Text.of("Your account could not be checked. Try again, or restart the game")) }
     let .Some(keys) = std.mem.take(mut l.keys) else { return }

@@ -1,6 +1,7 @@
 namespace bloodyhell
 
 /// What a front end's part of the last turn cost.
+@derive(Copy)
 pub struct Timing {
     /// Nanoseconds spent reading what clients sent and acting on it.
     pub receive: u64 = 0

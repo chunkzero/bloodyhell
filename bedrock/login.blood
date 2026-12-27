@@ -27,6 +27,8 @@ struct Link {
     /// It got the packets that start the game.
     entered: bool = false
     spawned: bool = false
+    /// How far it asked to see this turn.
+    radius: Option<i32> = .None
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
     /// Packets to send this turn.
@@ -59,6 +61,7 @@ fn Link.work<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, accounts: 
     }
     l.inbox.drop_front(done)
     if l.closing { return }
+    l.resize(mut s)
     if l.stage is .Account { l.check(options, accounts, unix, mut s, mut g) }
     if l.stage is .Game { l.settle(s) }
     if l.player is .None && l.age > options.limits.login { l.closing = true }

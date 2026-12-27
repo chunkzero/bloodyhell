@@ -6,13 +6,7 @@ const EYES: f64 = 1.62
 
 fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, p: bedrock.wire.packet.Any) {
     match p {
-        .RequestChunkRadius(r) => {
-            s.set_view(id, r.radius)
-            let .Some(p) = s.players.get_view(id) else { return }
-            l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
-            if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
-            l.spawned = true
-        }
+        .RequestChunkRadius(r) => l.radius = .Some(r.radius),
         .PlayerAuthInput(i) => {
             l.moved(mut s, id, i)
             s.posed(id, i.inputs.contains(.Sneaking), i.inputs.contains(.Sprinting))
@@ -30,6 +24,17 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) },
         _ => (),
     }
+}
+
+/// Answers the last of this turn's requests, because each costs a new look at all chunks around.
+fn Link.resize(mut l: Link, mut s: bloodyhell.Server) {
+    let .Some(id) = l.player else { return }
+    let .Some(radius) = std.mem.take(mut l.radius) else { return }
+    s.set_view(id, radius)
+    let .Some(p) = s.players.get_view(id) else { return }
+    l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
+    if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
+    l.spawned = true
 }
 
 priv fn Link.moved(mut l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, i: bedrock.wire.packet.PlayerAuthInput) {

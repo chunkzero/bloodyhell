@@ -128,7 +128,7 @@ priv fn Front.part<G: bloodyhell.Game>(mut f: Front, mut l: Link, mut s: bloodyh
 pub fn Front.take_asks(mut f: Front) -> Vec<(u64, str)> { std.mem.take(mut f.asks) }
 
 /// What came of one of `take_asks`.
-pub fn Front.answer(mut f: Front, id: u64, body: Option<[u8]>) { f.accounts.answer(id, body, mut f.asks) }
+pub fn Front.answer(mut f: Front, id: u64, body: Option<Vec<u8>>) { f.accounts.answer(id, body, mut f.asks) }
 
 /// Sends everyone their updates.
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net, std.sys.Clock } {

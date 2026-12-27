@@ -34,7 +34,7 @@ fn Accounts.refresh(mut a: Accounts, issuer: str, wanted: bool, now: u64, mut as
 }
 
 /// The service first says where its keys are.
-fn Accounts.answer(mut a: Accounts, id: u64, body: Option<[u8]>, mut asks: Vec<(u64, str)>) {
+fn Accounts.answer(mut a: Accounts, id: u64, body: Option<Vec<u8>>, mut asks: Vec<(u64, str)>) {
     let .Some(body) = body else { return }
     let .Some(v) = json(body) else { return }
     if id == 1 { asks.push((2, text(v, "jwks_uri"))) }

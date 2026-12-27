@@ -1,0 +1,1 @@
+Package { name: "bloodyhell.kit", caps: [], deps: [Dep { name: "bloodyhell" }], test_deps: [Dep { name: "mc" }, Dep { name: "mc.data" }] }
