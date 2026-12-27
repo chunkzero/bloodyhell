@@ -34,7 +34,7 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
             s.set_chunk(world, at, c)
         }
-        .Message { player, channel, data } if channel == "gate:echo" => s.message([player], channel, data),
+        .Message { player, channel, data } => s.message([player], channel, data),
         .Command { player, line } => {
             match line {
                 "again" => if java.player(s, player) is .Some(p) { java.reconfigure(mut s, p) },
