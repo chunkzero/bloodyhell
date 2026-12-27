@@ -177,7 +177,7 @@ None of these needs a client, so there is nothing to mark. A dash says that nobo
 | Minestom has | Here |
 |---|---|
 | Points, positions, vectors | `mc.Vec3`, `mc.Pos`, `mc.BlockPos`, `mc.ChunkPos`, `mc.Face` |
-| Areas | `bloodyhell.Bounds`, with `Server.blocks_in`; `Batch` for changing one |
+| Areas | `bloodyhell.Bounds`, with `Server.blocks_in`; `Server.set_blocks` for changing many at once |
 | Block iterators, ray casts | `Server.ray`, `hit_block`, `hit_entity`, `sees` |
 | Chunk ranges | `ChunkPos.distance` and two loops |
 | Entity finder | `Server.near`, `nearest`, `of_kind`; the selectors in commands |
