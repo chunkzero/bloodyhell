@@ -233,8 +233,8 @@ pub fn Server.damage<G: Game>(mut s: Server, mut g: G, id: EntityId, d: Damage) 
 pub fn Server.hurt<G: Game>(mut s: Server, mut g: G, id: EntityId, d: Damage) {
     let until = s.ticks + s.immunity.to_u64()
     let gone = false
+    if s.entities.get_view(id) is .Some(e) && e.life.dead { return }
     let found = s.entities.modify(id) { e =>
-        if e.life.dead { return }
         let amount = std.num.max(d.amount, 0.0)
         let soaked = std.num.min(amount, e.life.absorption)
         e.life.absorption -= soaked
@@ -269,13 +269,13 @@ pub fn Server.die(mut s: Server, id: EntityId, message: mc.Text) {
     let .Some(e) = s.entities.get_view(id) else { return }
     if e.life.dead { return }
     let now = s.ticks
+    for effect in [x.effect for x in e.life.effects] { let _ = s.remove_effect(id, effect) }
     s.dismount(id)
     s.stop_digging(id)
     let _ = s.entities.modify(id) { e =>
         e.life.health = 0.0
         e.life.dead = true
         e.life.died = now
-        e.life.effects.clear()
     }
     let _ = s.players.modify(id) { p => p.using = .None }
     s.post(s.viewers(id, true), .Die { entity: id, message: message.clone() })

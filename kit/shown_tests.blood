@@ -212,3 +212,13 @@ test "who changes worlds or comes back has nothing open or in hidden slots" {
         assert resumes || k.got(a).any { u => u is .Close { .. } }
     }
 }
+
+test "the dead aren't hurt again, and lose their effects for everyone" {
+    let (k, a, b) = hall()
+    k.server.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.SPEED })
+    let _ = k.got(b)
+    k.server.kill(mut k.game, a)
+    assert k.got(b).any { u => u is .Effect { .. } }
+    k.server.hurt(mut k.game, a, bloodyhell.Damage { amount: 1.0 })
+    assert k.got(b).is_empty()
+}
