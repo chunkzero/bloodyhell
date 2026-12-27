@@ -35,14 +35,13 @@ const OWN_BIOMES: i32 = 30000
 fn put_biomes(mut o: std.bytes.Bytes, s: bloodyhell.Section) {
     if s.uniform_biome() is .Some(b) { return put_layer(mut o, [biome_id(b)], []) }
     let ids: Vec<i32> = []
-    let quarts: Vec<u16> = []
-    for i in 0..64u64 {
-        let id = biome_id(s.biome_at((i & 3).to_i32() * 4, (i >> 4).to_i32() * 4, (i >> 2 & 3).to_i32() * 4))
+    let places: Vec<u16> = []
+    for b in s.biome_ids() {
+        let id = biome_id(mc.Biome { id: b })
         if !ids.contains(id) { ids.push(id) }
-        quarts.push((ids.index_of(id) ?? 0).to_u16())
+        places.push((ids.index_of(id) ?? 0).to_u16())
     }
-    // Bedrock has a biome for every block.
-    put_layer(mut o, ids, if ids.len() == 1 { [] } else { Vec.from_fn(4096) { i => quarts[i >> 10 << 4 | (i >> 6 & 3) << 2 | (i >> 2 & 3)] } })
+    put_layer(mut o, ids, if ids.len() == 1 { [] } else { places })
 }
 
 /// Biomes and blocks are packed the same way. `places` is empty when everything is `ids[0]`.
