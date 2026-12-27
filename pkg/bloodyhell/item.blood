@@ -83,6 +83,8 @@ pub struct Extra {
     pub song: Option<mc.Song> = .None
     /// Leaves these out of what is shown while pointing at it, such as `mc.component.ENCHANTMENTS`.
     pub hide: Vec<mc.Component> = []
+    /// Takes away what the item has by itself. Java's anvils ask no levels for an item without `mc.component.ENCHANTMENTS`.
+    pub without: Vec<mc.Component> = []
     /// Any other of Java's components, made by `java.component`. They don't outlive an update of Minecraft, or
     /// a creative player moving the item.
     pub java: Vec<Vec<u8>> = []

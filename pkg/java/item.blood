@@ -93,7 +93,7 @@ fn wire_stack(s: bloodyhell.Stack) -> java.wire.Stack {
         let r = std.bytes.Reader.new(raw)
         if java.wire.Component.get(mut r) is .Some(own) { c.push(own) }
     }
-    java.wire.Stack { components: c, ..o }
+    java.wire.Stack { components: c, removed: [w.id.to_i32() for w in x.without], ..o }
 }
 
 /// One of Java's components, for `Extra.java`: `java.component(.Rarity(.Epic))`.
@@ -144,8 +144,9 @@ priv fn core_stack(s: java.wire.Stack) -> bloodyhell.Stack {
     let .Some(item) = mc.Item.from_id(s.item.to_i64()) else { return bloodyhell.Stack {} }
     if s.count <= 0 { return bloodyhell.Stack {} }
     let o = bloodyhell.Stack.of(item, std.num.min(s.count, 99).to_u8())
-    if s.components.is_empty() { return o }
+    if s.components.is_empty() && s.removed.is_empty() { return o }
     let x = bloodyhell.Extra {}
+    for id in s.removed { if mc.Component.from_id(id.to_i64()) is .Some(w) { x.without.push(w) } }
     for c in s.components { match c {
         .CustomData(d) => x.data = .Some(d.clone()),
         .MaxStackSize(n) => x.limit = .Some(std.num.clamp(n, 1, 99).to_u8()),
@@ -275,6 +276,7 @@ test "stacks go both ways" {
         x.instrument = .Some(mc.instrument.SING_GOAT_HORN)
         x.song = .Some(mc.song.PIGSTEP)
         x.hide = [mc.component.ENCHANTMENTS]
+        x.without = [mc.component.REPAIR_COST]
         x.java = [component(.Rarity(.Epic))]
         x.data = .Some(.Compound([("owner", .Int(3))]))
     }
