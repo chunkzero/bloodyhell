@@ -10,7 +10,7 @@ impl bloodyhell.Game for Room {
             .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5)),
             .NeedChunk { world, at } => {
                 g.asked += 1
-                let c = bloodyhell.World {}.blank()
+                let c = bloodyhell.Chunk.blank()
                 for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
                 s.set_chunk(world, at, c)
             }
@@ -57,7 +57,7 @@ test "players see each other join, move between chunks and leave" {
     assert g.asked == 17 * 17
     let b = s.join(mut g, .Bedrock, "b", std.Uuid.nil()) ?? NOBODY
     assert seen(s, a) == ["list", "show"]
-    assert seen(s, b).slice(0, 3) == ["list", "enter", "list"]
+    assert seen(s, b).slice(0, 3) == ["enter", "list", "list"]
     load(mut s, mut g)
     s.moved(b, mc.Pos.new(3.0, 1.0, 0.5), true)
     s.tick(mut g)

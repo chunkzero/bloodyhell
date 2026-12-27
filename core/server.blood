@@ -17,7 +17,11 @@ pub struct Server {
     pub worlds: Map<WorldId, World>
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
+    /// The farthest a player can see, in chunks.
+    pub max_view: i32 = 12
     next: u32
+    /// When the next tick should start, in nanoseconds.
+    due: u64 = 0
 }
 
 pub fn Server.new() -> Server {
@@ -58,7 +62,7 @@ pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
     if to.len() == 0 { return }
     let at = s.updates.len().to_u32()
     s.updates.push(u)
-    for id in to { let _ = s.players.modify(id) { p => p.mail.push(at) } }
+    for id in to { let _ = s.players.modify(id) { p => if p.entered { p.mail.push(at) } } }
 }
 
 /// Forgets what was sent. Call it once the front ends have.
@@ -75,4 +79,12 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     let _ = g.on(mut s, .Tick)
     s.settle(mut g)
     s.stream(mut g)
+}
+
+/// How long to sleep before the next turn. A server that fell behind by more than a second doesn't catch up.
+pub fn Server.rest(mut s: Server) -> std.time.Duration {
+    let now = std.perf.now_ns()
+    s.due += 50_000_000
+    if s.due + 1_000_000_000 < now { s.due = now }
+    std.time.nanos(if s.due > now { s.due - now } else { 0 })
 }

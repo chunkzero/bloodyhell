@@ -14,6 +14,10 @@ pub struct Player {
     /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then the off hand.
     pub slots: Vec<Stack>
     pub held: u32 = 0
+    /// Whether they are in a world. Nothing is sent to them before.
+    pub entered: bool = false
+    /// Why they can't join, if someone kicked them before they were in.
+    refused: mc.Text = mc.Text { text: "Disconnected" }
     /// How far they see, in chunks.
     pub view: i32 = 8
     /// Chunks they have yet to get, the nearest last.
@@ -31,16 +35,19 @@ pub struct Stack { pub item: mc.Item = mc.item.AIR, pub count: u8 = 0 }
 
 pub fn Stack.is_empty(s: Stack) -> bool { s.count == 0 || s.item == mc.item.AIR }
 
-/// Front ends call this when someone has logged in. `None` means they were refused.
-pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> Option<EntityId> {
+pub struct Refused { pub why: mc.Text }
+
+/// Front ends call this when someone has logged in.
+pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> EntityId fails { Refused } {
     let id = EntityId { raw: s.next }
     s.next += 1
     s.players.insert(id, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })
     if g.on(mut s, .Join { player: id }) is .Deny || !s.entities.contains(id) {
+        let why = if s.players.get_view(id) is .Some(p) { p.refused.clone() } else { mc.Text {} }
         s.leave(mut g, id)
-        return .None
+        fail Refused { why }
     }
-    .Some(id)
+    id
 }
 
 /// Front ends call this when a connection is gone.
@@ -61,14 +68,16 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
     let first = !s.entities.contains(id)
-    if first {
-        for other in s.everyone() { if s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
-    } else {
+    if !first {
         s.forget_view(id)
         s.remove_entity(id)
     }
+    let _ = s.players.modify(id) { p => p.entered = true }
     s.post([id], .Enter { world, at })
-    if first { s.post(s.everyone(), .ListAdd { player: id }) }
+    if first {
+        for other in s.everyone() { if other != id && s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
+        s.post(s.everyone(), .ListAdd { player: id })
+    }
     s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at })
     s.look_from(id, at.at.block().chunk())
 }
@@ -76,7 +85,10 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
 pub fn Server.say(mut s: Server, to: [EntityId], text: mc.Text) { s.post(to, .Say { text: text.clone() }) }
 
 /// The player is told why, and the front end then ends the connection.
-pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) { s.post([id], .Kick { why: why.clone() }) }
+pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) {
+    let _ = s.players.modify(id) { p => p.refused = why.clone() }
+    s.post([id], .Kick { why: why.clone() })
+}
 
 pub fn Server.set_mode(mut s: Server, id: EntityId, mode: GameMode) {
     let _ = s.players.modify(id) { p => p.mode = mode }
@@ -92,6 +104,21 @@ pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
     }
     s.post([id], .Slot { index })
     if worn { s.post(s.viewers(id), .Worn { entity: id }) }
+}
+
+/// Changes how far a player sees. The server's `max_view` is the limit.
+pub fn Server.set_view(mut s: Server, id: EntityId, view: i32) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let (center, old, new) = (p.center, p.view, std.num.clamp(view, 2, s.max_view))
+    if old == new { return }
+    let _ = s.players.modify(id) { p => p.view = new }
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let world = e.world
+    for x in -old..=old { for z in -old..=old {
+        let at = mc.ChunkPos { x: center.x + x, z: center.z + z }
+        if at.distance(center) > new { s.unwatch(id, world, at) }
+    } }
+    s.look_from(id, center)
 }
 
 pub fn Player.holding(p: Player) -> Stack { p.slots[p.held] }

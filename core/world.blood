@@ -73,8 +73,8 @@ pub fn Section.palette(s: Section, mut known: Vec<u16>) -> Palette {
     p
 }
 
-/// An empty chunk that fits a world.
-pub fn World.blank(w: World) -> Chunk { Chunk { sections: Vec.from_fn(w.sections.to_u64()) { _ => Section.filled(mc.block.AIR) } } }
+/// A chunk of air. It has to be as high as its world.
+pub fn Chunk.blank(sections: u32 = 24) -> Chunk { Chunk { sections: Vec.from_fn(sections.to_u64()) { _ => Section.filled(mc.block.AIR) } } }
 
 pub fn Chunk.set(mut c: Chunk, x: i32, layer: i32, z: i32, block: mc.Block) {
     if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() { c.sections[(layer >> 4).to_u64()].set(x, layer, z, block) }
