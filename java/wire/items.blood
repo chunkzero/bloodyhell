@@ -15,11 +15,11 @@ pub struct Stack {
 }
 
 pub fn Slot.put(s: Slot, mut o: std.bytes.Bytes) {
-    let .Of(s) = s else { return mc.put_varint(mut o, 0) }
-    mc.put_varint(mut o, s.count)
-    if s.count <= 0 { return }
-    mc.put_varint(mut o, s.item)
-    s.put_components(mut o)
+    let .Of(stack) = s else { return mc.put_varint(mut o, 0) }
+    mc.put_varint(mut o, stack.count)
+    if stack.count <= 0 { return }
+    mc.put_varint(mut o, stack.item)
+    stack.put_components(mut o)
 }
 
 pub fn Slot.get(mut r: std.bytes.Reader, depth: u32 = 0) -> Option<Slot> {
@@ -70,19 +70,19 @@ priv fn get_counts(mut r: std.bytes.Reader) -> Option<(u64, u64)> {
 
 /// The form that creative clients send, where the size of each component comes before its value.
 pub fn put_creative_slot(mut o: std.bytes.Bytes, s: Slot) {
-    let .Of(s) = s else { return mc.put_varint(mut o, 0) }
-    mc.put_varint(mut o, s.count)
-    if s.count <= 0 { return }
-    mc.put_varint(mut o, s.item)
-    s.put_counts(mut o)
-    for c in s.components {
+    let .Of(stack) = s else { return mc.put_varint(mut o, 0) }
+    mc.put_varint(mut o, stack.count)
+    if stack.count <= 0 { return }
+    mc.put_varint(mut o, stack.item)
+    stack.put_counts(mut o)
+    for c in stack.components {
         let raw = std.bytes.Bytes.new()
         c.put(mut raw)
         let value = std.bytes.Reader.new(raw)
         if mc.get_varint(mut value) is .Some(id) { mc.put_varint(mut o, id) }
         if mc.get_rest(mut value) is .Some(rest) { mc.put_bytes(mut o, rest) }
     }
-    for id in s.removed { mc.put_varint(mut o, id) }
+    for id in stack.removed { mc.put_varint(mut o, id) }
 }
 
 pub fn get_creative_slot(mut r: std.bytes.Reader) -> Option<Slot> {

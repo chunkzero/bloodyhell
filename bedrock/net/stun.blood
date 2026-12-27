@@ -5,6 +5,7 @@ const STUN_MAGIC: u32 = 0x2112a442
 const FINGERPRINT_XOR: u32 = 0x5354554e
 
 /// A binding request whose sender isn't proven yet.
+@derive(Copy)
 struct Binding {
     user: [u8]
     txid: [u8]
@@ -15,7 +16,7 @@ struct Binding {
 
 fn Binding.parse(d: [u8]) -> Option<Binding> {
     let r = std.bytes.Reader.new(d)
-    if r.u16_be()? != 1 || r.u16_be()?.to_u64() != d.len() - 4 - 16 || r.u32_be()? != STUN_MAGIC { return .None }
+    if r.u16_be()? != 1 || r.u16_be()?.to_u64() + 20 != d.len() || r.u32_be()? != STUN_MAGIC { return .None }
     r.skip(12)?
     let user: [u8] = d[0..0]
     let nominated = false

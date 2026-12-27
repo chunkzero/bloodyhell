@@ -10,7 +10,8 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             s.set_view(id, r.radius)
             let .Some(p) = s.players.get_view(id) else { return }
             l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
-            l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+            if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
+            l.spawned = true
         }
         .PlayerAuthInput(i) => {
             l.moved(mut s, id, i)

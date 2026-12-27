@@ -37,11 +37,7 @@ priv fn claims(token: str) -> Option<std.json.Value> {
 }
 
 priv fn uuid(s: str) -> std.Uuid {
-    if (try std.Uuid.parse(s)).ok() is .Some(id) { return id }
-    let h = std.crypto.md5("bedrock:$s")
-    let r = std.bytes.Reader.new(h)
-    let hi = r.u64_be() ?? 0
-    std.Uuid { hi: hi & ~0xf000 | 0x3000, lo: (r.u64_be() ?? 0) & 0x3fff_ffff_ffff_ffff | 0x8000_0000_0000_0000 }
+    (try std.Uuid.parse(s)).ok() ?? mc.name_uuid("bedrock:$s")
 }
 
 priv fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }

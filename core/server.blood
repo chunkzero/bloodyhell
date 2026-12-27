@@ -73,7 +73,10 @@ pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
 pub fn Server.clear(mut s: Server) {
     s.updates.clear()
     let ps = s.players.values_view_mut()
-    for p in mut ps { p.mail.clear() }
+    for p in mut ps {
+        p.mail.clear()
+        p.sent = false
+    }
 }
 
 pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }

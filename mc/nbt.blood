@@ -178,12 +178,17 @@ priv fn get_nbt_len(mut r: std.bytes.Reader, form: NbtForm) -> Option<u64> {
     get_count(r, n.to_i64())
 }
 
+/// One character takes up to 6 bytes more.
+const LONGEST_STRING: u64 = 65529
+
 /// Java writes "modified UTF-8", which differs from UTF-8 only for NUL and characters past U+FFFF.
+/// The length has 16 bits, and what doesn't fit is cut off.
 priv fn put_nbt_str(mut o: std.bytes.Bytes, s: str, form: NbtForm) {
     match form {
         .Big => {
             let raw = std.bytes.Bytes.new()
             for c in s.chars() {
+                if raw.len() > LONGEST_STRING { break }
                 if c == 0 {
                     raw.push_byte(0xc0)
                     raw.push_byte(0x80)
@@ -200,8 +205,13 @@ priv fn put_nbt_str(mut o: std.bytes.Bytes, s: str, form: NbtForm) {
             o.push_bytes(raw)
         }
         .Little => {
-            o.push_u16_le(s.len().to_u16())
-            o.push_str(s)
+            let raw = std.bytes.Bytes.new()
+            for c in s.chars() {
+                if raw.len() > LONGEST_STRING { break }
+                let _ = raw.push_scalar(c)
+            }
+            o.push_u16_le(raw.len().to_u16())
+            o.push_bytes(raw)
         }
         .Var => put_string(mut o, s),
     }

@@ -1,9 +1,37 @@
 namespace java_wire_test
 
+/// `samples`, `check [rounds]` or `serve port`. See README.md.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let lines = samples()
-        std.sys.Stdio.write_out("${std.text.join(lines, "\n")}\n") catch { _ => return 1 }
+        let faults: Vec<str> = try { run(std.os.args())? } catch {
+            std.sys.IoError { kind, .. } => ["input or output failed: $kind"],
+            std.Malformed { .. } => ["not a number or not UTF-8"],
+            std.Overflow { .. } => ["the number has to fit 16 bits"],
+        }
+        for f in faults { std.sys.Stdio.eprintln(f) }
+        if faults.len() > 0 { 1 } else { 0 }
     }
-    0
+}
+
+/// Returns what is wrong with our readers and writers.
+priv fn run(args: Vec<str>) -> Vec<str>
+    needs { std.sys.Net, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let mode = if args.len() > 0 { args[0].clone() } else { "samples" }
+    let number = if args.len() > 1 { std.num.parse_u16(args[1])? } else { 200 }
+    let lines: Vec<str> = if mode == "serve" {
+        let tags = std.text.from_utf8(std.slice.to_vec(std.sys.Stdio.read_all_bytes(1 << 20)?))?
+        serve(number, tags)?
+    } else { samples() }
+    let faults: Vec<str> = []
+    if mode != "samples" {
+        for line in lines { if fault(line) is .Some(f) { faults.push(f) } }
+    }
+    if mode == "check" {
+        if nesting() is .Some(f) { faults.push(f) }
+        std.sys.Stdio.eprintln("${lines.len()} samples read, ${fuzz(lines, number.to_u64(), 1)}")
+    } else {
+        std.sys.Stdio.write_out("${std.text.join(lines, "\n")}\n")?
+    }
+    faults
 }

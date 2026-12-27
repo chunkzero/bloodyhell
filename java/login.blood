@@ -9,7 +9,9 @@ fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloody
             let .Some(p) = java.wire.handshake.client.Any.get(mut r) else { return false }
             let .Intention(i) = p
             l.stage = if i.next is .Status { .Status } else { .Login }
-            true
+            let fits = l.stage is .Status || i.protocol == PROTOCOL
+            if !fits { l.send_login(java.wire.login.server.LoginDisconnect { reason: mc.Text.of("This server needs Minecraft $VERSION") }) }
+            fits
         }
         .Status => status(mut l, options, s, java.wire.status.client.Any.get(mut r)),
         .Login => login(mut l, java.wire.login.client.Any.get(mut r)),
@@ -75,7 +77,8 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, 
     match p {
         // It has the same data pack, so it only needs to hear in which order things are numbered.
         .Some(.SelectKnownPacks(have)) => {
-            if have.packs.is_empty() { return false }
+            if have.packs.is_empty() || l.configured { return false }
+            l.configured = true
             for i in 0..java.registry.SYNCED.len() {
                 let entries = [java.wire.RegistryEntry { id: "minecraft:$e" } for e in java.registry.SYNCED[i].entries.split(" ")]
                 l.send_config(java.wire.config.server.RegistryData { registry: "minecraft:${java.registry.SYNCED[i].name}", entries })
@@ -86,19 +89,19 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, 
             true
         }
         .Some(.FinishConfiguration(_)) => {
+            if !l.configured { return false }
             l.stage = .Play
-            for p in s.players.values_view() { if p.uuid == l.uuid { return false } }
             l.player = .Some(s.join(mut g, .Java, l.name, l.uuid) catch {
                 bloodyhell.Refused { why } => {
                     l.send(java.wire.server.Disconnect { reason: why })
                     return false
                 }
             })
-            if l.player is .Some(id) { s.set_view(id, l.view) }
             true
         }
         .Some(.ClientInformation(c)) => {
             l.view = c.info.view_distance.to_i32()
+            l.resized = true
             true
         }
         .Some(_) => true,
@@ -116,12 +119,7 @@ priv fn is_name(name: str) -> bool {
 }
 
 /// The id vanilla gives a player it hasn't checked with Mojang.
-pub fn offline_uuid(name: str) -> std.Uuid {
-    let h = std.crypto.md5("OfflinePlayer:$name")
-    let r = std.bytes.Reader.new(h)
-    let (hi, lo) = (r.u64_be() ?? 0, r.u64_be() ?? 0)
-    std.Uuid { hi: hi & ~0xf000 | 0x3000, lo: lo & 0x3fff_ffff_ffff_ffff | 0x8000_0000_0000_0000 }
-}
+pub fn offline_uuid(name: str) -> std.Uuid { mc.name_uuid("OfflinePlayer:$name") }
 
 test "offline ids match vanilla" {
     assert offline_uuid("Notch").text() == "b50ad385-829d-3141-a216-7e7d7539ba7f"

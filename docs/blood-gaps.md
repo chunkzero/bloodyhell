@@ -11,3 +11,7 @@ Things this project had to work around. Nothing here has been reported to Blood.
 | 0.0.25 | An edit inside an `impl` makes the next build stage the whole program again (`fallback_full_stage` in `--self-profile`, 0.4 s here). The same edit in a plain function doesn't | A game's `on` calls a plain function |
 | 0.0.25 | Workspaces refuse `../` members and symlinks, so two of them can't share a package | `gen` and the packet tests copy what they need to `.cache` |
 | 0.0.25 | No range patterns in `match`, array lengths can't be constants, and an enum's number can't be read | Written out where needed |
+| 0.0.25 | `std.sys.Net` can't tell the address of an accepted socket or its own, and can't set the receive buffer size | The answer to a client lists configured addresses; raise `net.core.rmem_default` on a busy server |
+| 0.0.25 | `std.VecDeque` gives no mutable access to its elements | A `Vec` where elements change |
+| 0.0.25 | `x()??` before another match arm is read as the `??` operator, and the error points at the next arm | A `let` first |
+| 0.0.25 | A struct field default whose type leads back to the struct is refused (`unsupported construct: field_default`) | Plain lists on the struct |

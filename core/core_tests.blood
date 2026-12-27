@@ -15,7 +15,10 @@ impl bloodyhell.Game for Room {
                 s.set_chunk(world, at, c)
             }
             .Break { .. } => what = "break",
-            .Move { .. } => what = "move",
+            .Move { player, .. } => {
+                what = "move"
+                if g.deny == "respawn" { s.spawn(player, g.world, mc.Pos.new(40.5, 1.0, 0.5)) }
+            }
             _ => (),
         }
         if !what.is_empty() && what == g.deny { .Deny } else { .Allow }
@@ -52,10 +55,10 @@ priv fn load(mut s: bloodyhell.Server, mut g: Room) {
 test "players see each other join, move between chunks and leave" {
     let s = bloodyhell.Server.new()
     let g = start(mut s)
-    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
     load(mut s, mut g)
     assert g.asked == 17 * 17
-    let b = s.join(mut g, .Bedrock, "b", std.Uuid.nil()) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
     assert seen(s, a) == ["list", "show"]
     assert seen(s, b).slice(0, 3) == ["enter", "list", "list"]
     load(mut s, mut g)
@@ -79,8 +82,8 @@ test "players see each other join, move between chunks and leave" {
 test "breaking and placing reach both, and a refusal only the one who tried" {
     let s = bloodyhell.Server.new()
     let g = start(mut s)
-    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
-    let b = s.join(mut g, .Bedrock, "b", std.Uuid.nil()) ?? NOBODY
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
     load(mut s, mut g)
     let floor = mc.BlockPos.new(2, 0, 2)
     s.dig(mut g, a, floor)
@@ -101,14 +104,19 @@ test "breaking and placing reach both, and a refusal only the one who tried" {
     assert seen(s, a) == ["stone"] && seen(s, b).is_empty()
     s.clear()
     s.dig(mut g, a, mc.BlockPos.new(2147483647, -2147483648, 90))
-    s.dig(mut g, a, mc.BlockPos.new(90, 0, 90))
     assert seen(s, a).is_empty()
+    s.dig(mut g, a, mc.BlockPos.new(90, 0, 90))
+    assert seen(s, a) == ["stone"]
+    s.clear()
+    s.set_mode(a, .Spectator)
+    s.dig(mut g, a, mc.BlockPos.new(3, 0, 2))
+    assert s.block(g.world, mc.BlockPos.new(3, 0, 2)) == mc.block.STONE
 }
 
 test "a refused step puts the player back" {
     let s = bloodyhell.Server.new()
     let g = start(mut s)
-    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
     load(mut s, mut g)
     g.deny = "move"
     s.moved(a, mc.Pos.new(5.0, 1.0, 0.5), true)
@@ -117,4 +125,43 @@ test "a refused step puts the player back" {
     s.moved(a, mc.Pos.new(0.0 / 0.0, 1.0, 0.5), true)
     let e = s.entities.get(a)?
     assert e.pos == mc.Pos.new(0.5, 1.0, 0.5)
+}
+
+test "a new place wins over moves from the old one" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
+    load(mut s, mut g)
+    s.teleport(a, mc.Pos.new(9.0, 1.0, 0.5))
+    s.moved(a, mc.Pos.new(1.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    s.clear()
+    assert s.entities.get(a)?.pos == mc.Pos.new(9.0, 1.0, 0.5)
+    g.deny = "respawn"
+    s.moved(a, mc.Pos.new(8.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    assert seen(s, b) == ["hide", "show"]
+    s.clear()
+    g.deny = ""
+    load(mut s, mut g)
+    let late = s.join(mut g, .Java, "c", mc.name_uuid("c")) ?? NOBODY
+    let shown: u64 = 0
+    for _ in 0..40u64 {
+        s.tick(mut g)
+        shown += seen(s, late).count { x => x == "show" }
+        s.clear()
+    }
+    assert shown == 2
+}
+
+test "nobody plays twice at once, and nobody writes novels" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
+    assert (try s.join(mut g, .Bedrock, "a", mc.name_uuid("b"))).ok().is_none()
+    load(mut s, mut g)
+    s.chat(mut g, a, "hi")
+    s.chat(mut g, a, "x".repeat(257))
+    assert seen(s, a) == ["<a> hi"]
 }

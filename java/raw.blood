@@ -14,18 +14,14 @@ pub fn player(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Option<Player> {
 
 /// The Java players among these, such as `s.viewers(entity)`.
 pub fn among(s: bloodyhell.Server, ids: [bloodyhell.EntityId]) -> Vec<Player> {
-    let out: Vec<Player> = []
-    for id in ids { if player(s, id) is .Some(p) { out.push(p) } }
-    out
+    [Player { id } for id in ids if player(s, id).is_some()]
 }
 
 /// Sends a packet in order with everything else these players get.
 pub fn send<P: java.wire.server.Packet>(mut s: bloodyhell.Server, to: [Player], p: P) {
-    let ids: Vec<bloodyhell.EntityId> = []
-    for t in to { ids.push(t.id) }
     let o = std.bytes.Bytes.new()
     p.encode(mut o)
-    s.post(ids, .Raw { edition: .Java, bytes: o.into_vec() })
+    s.post([t.id for t in to], .Raw { edition: .Java, bytes: o.into_vec() })
 }
 
 /// Lets a game see, change and stop single packets. `impl java.Tap for Game {}` does nothing.
@@ -34,7 +30,7 @@ pub trait Tap {
     fn incoming(mut g: Self, mut s: bloodyhell.Server, from: Player, mut p: java.wire.client.Any) -> bloodyhell.Reply { .Allow }
 
     /// Just before it goes out, for players `watches` picks. Packets have to be read again for this, which costs time.
-    fn outgoing(mut g: Self, mut s: bloodyhell.Server, to: Player, mut p: java.wire.server.Any) -> bloodyhell.Reply { .Allow }
+    fn outgoing(mut g: Self, s: bloodyhell.Server, to: Player, mut p: java.wire.server.Any) -> bloodyhell.Reply { .Allow }
 
     fn watches(g: Self, to: Player) -> bool { false }
 }
