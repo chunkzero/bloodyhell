@@ -6,7 +6,7 @@ gen:
     mkdir -p .cache/gen/mc
     cp -u tools/gen/*.blood tools/gen/package.lock .cache/gen/
     cp -u pkg/mc/*.blood .cache/gen/mc/
-    cd .cache/gen && {{blood}} build gen.main -o ../bloodyhell-gen
+    cd .cache/gen && {{blood}} pkg fetch && {{blood}} build gen.main -o ../bloodyhell-gen
     .cache/bloodyhell-gen
 
 # Points a second worktree at this checkout's downloads. Servers built here stay apart, or worktrees would run each other's.
