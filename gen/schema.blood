@@ -222,9 +222,7 @@ priv fn put(s: Schema, ty: str, v: str, depth: u64, mut o: str) fails { Bad } {
 
 /// An expression that reads one, returning `None` from the function when it can't.
 priv fn get(s: Schema, ty: str) -> str fails { Bad } {
-    if ty.starts_with("?") { return "{
-        let x: ${blood(s, ty)?} = if mc.get_bool(mut r)? { .Some(${get(s, ty[1..].clone())?}) } else { .None }
-        x
+    if ty.starts_with("?") { return "{\n        let x: ${blood(s, ty)?} = if mc.get_bool(mut r)? { .Some(${get(s, ty[1..].clone())?}) } else { .None }\n        x
     }" }
     if ty.starts_with("[") {
         let (count, of) = cut(ty[1..].clone(), "]")

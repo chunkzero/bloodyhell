@@ -8,3 +8,8 @@ gen:
     cp -u mc/*.blood .cache/gen/mc/
     cd .cache/gen && {{blood}} build gen.main -o ../bloodyhell-gen
     .cache/bloodyhell-gen
+
+# Points a second worktree at this checkout's downloads.
+share from:
+    mkdir -p .cache
+    for f in {{from}}/.cache/*; do case "$f" in */gen|*/bloodyhell-gen) ;; *) ln -sfn "$f" .cache/ ;; esac; done
