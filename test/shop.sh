@@ -80,7 +80,11 @@ act java 'command open furnace';        expect java '"window_data","property":2,
 act bedrock 'command open furnace';     expect bedrock '"window_data".*"value":200'
 act bedrock 'command close';            expect bedrock '"byServer":true,"event":"closed"'
 act java 'command open enchantment';    expect java '"window_data","property":7,"value":1'
+# Closing the furnace too late leaves this one open. The same one again, as for a new title, closes.
+act java 'close_late'
 act java 'button 0';                    expect java 'Button 0'
+act java 'command open enchantment';    expect java '"opened".*"enchantment"'
+act java 'close_late';                  expect java '"event":"closed"'
 act java 'command open anvil';          expect java '"opened".*"anvil"'
 act java 'rename Tooth';                expect java 'Name Tooth'
 act java 'command open merchant';       expect java '"trades".*2 minecraft:emerald for 1 minecraft:leather_chestplate'

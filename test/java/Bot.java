@@ -655,6 +655,7 @@ final class Bot extends Link {
                 }
                 case "pick" -> send(window.pick(Integer.parseInt(args[0]), Integer.parseInt(args[1])));
                 case "close" -> send(window.close());
+                case "close_late" -> send(window.closeLate());
                 case "window" -> window.report();
                 case "button" -> send(window.button(Integer.parseInt(args[0])));
                 case "rename" -> send(new ServerboundRenameItemPacket(rest));

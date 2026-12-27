@@ -78,10 +78,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         }
         .SetCreativeModeSlot(c) => l.create(mut s, mut g, id, c),
         .ContainerClick(c) => l.click(mut s, mut g, id, c),
-        .ContainerClose(_) => {
-            l.window.turn()
-            s.closed(mut g, id)
-        }
+        .ContainerClose(c) => l.closed(mut s, mut g, id, c.container),
         .PickItemFromBlock(p) => s.pick(mut g, id, block_pos(p.pos), p.include_data),
         .ChunkBatchReceived(b) => {
             l.batches = l.batches.saturating_sub(1)
@@ -89,7 +86,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             l.max_batches = 10
             l.pace = if b.chunks_per_tick > 0.0 { std.num.clamp(b.chunks_per_tick, 0.05, 64.0) } else { 0.05 }
         }
-        .ContainerButtonClick(b) => if b.container == l.window.id { s.input(mut g, id, .Button { index: b.button }) },
+        .ContainerButtonClick(b) => if l.window.is_open(b.container) { s.input(mut g, id, .Button { index: b.button }) },
         .RenameItem(r) => if r.name.len() <= 200 { s.input(mut g, id, .Rename { name: r.name.clone() }) },
         .SelectTrade(t) => s.input(mut g, id, .Trade { index: t.trade }),
         .SetBeacon(b) => s.input(mut g, id, .Beacon { primary: effect(b.primary), secondary: effect(b.secondary) }),
