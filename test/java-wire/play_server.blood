@@ -1,0 +1,236 @@
+namespace java.wire.server
+
+pub fn samples() -> Vec<Any> {
+    let id = java.wire.sample_id()
+    let pos = java.wire.sample_pos()
+    let text = java.wire.sample_text()
+    let nbt = java.wire.sample_nbt()
+    let signature: Vec<u8> = [i.to_u8() for i in 0..256u64]
+    let spot = java.wire.Vec3 { x: 1.5, y: -2.25, z: 1000.125 }
+    let spawn = java.wire.SpawnInfo {
+        dimension: 0, world: "minecraft:overworld", game_mode: .Creative, previous_game_mode: .Some(2), flat: true,
+        death: .Some(java.wire.WorldPos { world: "minecraft:the_nether", pos }), portal_cooldown: 4,
+    }
+    let light = java.wire.Light { sky_mask: [2], block_mask: [4], empty_sky_mask: [1], empty_block_mask: [3], sky: [[0x11u8; 2048].to_vec()], block: [[0x22u8; 2048].to_vec()] }
+    let link = java.wire.ServerLink { label: .Known(.Announcements), url: "http://localhost" }
+    let team = java.wire.Team { name: text.clone(), prefix: mc.Text.of("["), suffix: mc.Text.of("]"), name_tags: .HideForOwnTeam, collision: .PushOtherTeams, color: .Some(.LightPurple), flags: java.wire.TeamFlags { see_invisible_friends: true } }
+    let goal = java.wire.Objective { name: text.clone(), kind: .Hearts, format: .Some(.Styled(.Compound([("color", .Str("red"))]))) }
+    let chat = java.wire.ChatType {
+        chat: java.wire.ChatDecoration { translation_key: "chat.type.text", parameters: [.Sender, .Content], style: .Compound([("color", .Str("red"))]) },
+        narration: java.wire.ChatDecoration { translation_key: "chat.type.text.narrate", parameters: [.Target, .Content] },
+    }
+    let delta = java.wire.Delta { x: 100, y: -200, z: 300 }
+    let steps = java.wire.Movement { on_ground: false, steps: [java.wire.Step { ticks: 2, by: delta }, java.wire.Step { by: java.wire.Delta { x: 5 } }], start_immediately: true }
+    let book = java.wire.BookState { open: true }
+    let out: Vec<Any> = [
+        .BundleDelimiter(BundleDelimiter {}),
+        .AddEntity(AddEntity { id: 5, uuid: id, kind: 3, x: 1.5, y: 64.0, z: -3.25, velocity: java.wire.Vec3 { x: 0.5, y: -0.25, z: 3.0 }, pitch: 45.0, yaw: 90.0, head_yaw: -90.0, data: 7 }),
+        .AddEntityMotion(AddEntityMotion { id: 5, impulse: java.wire.Vec3 { x: 100.0, y: -20.0, z: 0.5 } }),
+        .Animate(Animate { id: 5, action: 1 }),
+        .AwardStats(AwardStats { stats: [java.wire.Stat { kind: .Mined, id: 5, value: 9 }, java.wire.Stat { kind: .Killed, id: 4, value: 2 }, java.wire.Stat { kind: .Custom, id: 1, value: 100 }] }),
+        .BlockChangedAck(BlockChangedAck { sequence: 4 }),
+        .BlockDestruction(BlockDestruction { breaker: 5, pos, stage: 7 }),
+        .BlockEntityData(BlockEntityData { pos, kind: 7, data: nbt.clone() }),
+        .BlockEvent(BlockEvent { pos, action: 1, value: 2, block: 80 }),
+        .BlockUpdate(BlockUpdate { pos, state: 30 }),
+        .ChangeDifficulty(ChangeDifficulty { difficulty: .Hard, locked: true }),
+        .ChunkBatchFinished(ChunkBatchFinished { chunks: 9 }),
+        .ChunkBatchStart(ChunkBatchStart {}),
+        .ChunksBiomes(ChunksBiomes { chunks: [java.wire.ChunkBiomes { z: 1, x: -2, data: [0, 1, 0] }] }),
+        .ClearTitles(ClearTitles { reset_times: true }),
+        .CommandSuggestions(CommandSuggestions { id: 4, start: 5, length: 6, suggestions: [java.wire.Suggestion { text: "stone", tooltip: .Some(text.clone()) }] }),
+        .Commands(Commands { nodes: java.wire.sample_commands() }),
+        .ContainerClose(ContainerClose { container: 3 }),
+        .ContainerSetContent(ContainerSetContent { container: 3, state: 4, items: [.Empty, .Of(java.wire.sample_stack())], carried: .Of(java.wire.Stack { item: 6 }) }),
+        .ContainerSetData(ContainerSetData { container: 3, property: 1, value: -5 }),
+        .ContainerSetSlot(ContainerSetSlot { container: 3, state: 4, slot: 5, item: .Of(java.wire.sample_stack()) }),
+        .CookieRequest(CookieRequest { key: "bloody:c" }),
+        .Cooldown(Cooldown { group: "bloody:group", ticks: 20 }),
+        .CustomChatCompletions(CustomChatCompletions { action: .Set, entries: ["a", "b"] }),
+        .CustomPayload(CustomPayload { channel: "minecraft:brand", data: [2, 104, 105] }),
+        .DamageEvent(DamageEvent { entity: 5, kind: 3, cause: .Some(6), pos: .Some(spot) }),
+        .DebugSample(DebugSample { sample: [1, 2, 3, 4] }),
+        .DeleteChat(DeleteChat { signature: .Id(5) }),
+        .DeleteChat(DeleteChat { signature: .Inline(signature.clone()) }),
+        .Disconnect(Disconnect { reason: text.clone() }),
+        .DisguisedChat(DisguisedChat { message: text.clone(), kind: .Id(1), sender: mc.Text.of("Alice"), target: .Some(mc.Text.of("Bob")) }),
+        .DisguisedChat(DisguisedChat { message: text.clone(), kind: .Inline(chat.clone()), sender: mc.Text.of("Alice") }),
+        .EntityEvent(EntityEvent { entity: 5, event: 35 }),
+        .EntityPositionSync(EntityPositionSync { id: 5, position: .Linear(spot), yaw: 90.0, pitch: 45.0, head_yaw: 30.0, on_ground: false }),
+        .EntityPositionSync(EntityPositionSync { id: 5, position: .Stepped { steps: [java.wire.PathStep { pos: spot, ticks: 3 }], start_immediately: true } }),
+        .Explode(Explode { center: spot, radius: 4.0, blocks: 12, particle: .Some(.ExplosionEmitter), sound: .Some(java.wire.sample_sound()), block_particles: [java.wire.BlockParticle { weight: 3, particle: .Poof, scaling: 0.5, speed: 2.0 }] }),
+        .AddTransientBlock(AddTransientBlock { pos, state: 5 }),
+        .ForgetLevelChunk(ForgetLevelChunk { z: 2, x: -1 }),
+        .GameEvent(GameEvent { event: .RainLevel, value: 0.5 }),
+        .GameEvent(GameEvent { event: .LevelChunksLoadStart }),
+        .GameRuleValues(GameRuleValues { values: [java.wire.Pair { key: "minecraft:keep_inventory", value: "true" }] }),
+        .GameTestHighlightPos(GameTestHighlightPos { absolute: pos, relative: java.wire.BlockPos { x: 1, y: 2, z: 3 } }),
+        .MountScreenOpen(MountScreenOpen { container: 2, columns: 5, entity: 7 }),
+        .HurtAnimation(HurtAnimation { id: 5, yaw: 90.0 }),
+        .InitializeBorder(InitializeBorder { x: 1.0, z: 2.0, old_size: 100.0, new_size: 200.0, lerp_ticks: 5000, max_size: 1000, warning_blocks: 6, warning_time: 7 }),
+        .KeepAlive(KeepAlive { id: 6 }),
+        .LevelChunkWithLight(LevelChunkWithLight {
+            x: -3, z: 4, heightmaps: [java.wire.Heightmap { kind: .MotionBlocking, data: [5i64; 37].to_vec() }, java.wire.Heightmap { kind: .WorldSurface, data: [6i64; 37].to_vec() }],
+            sections: [0, 0, 0, 0, 0, 0, 0, 0], block_entities: [java.wire.BlockEntity { xz: 0x21, y: -60, kind: 2, data: nbt.clone() }, java.wire.BlockEntity { xz: 0x34, y: 70, kind: 3 }], light: light.clone(),
+        }),
+        .LevelEvent(LevelEvent { event: 2001, pos, data: 5, global: true }),
+        .LightUpdate(LightUpdate { x: 1, z: -2, light }),
+        .Login(Login { entity: 5, hardcore: true, worlds: ["minecraft:overworld", "minecraft:the_end"], max_players: 50, view_distance: 12, simulation_distance: 8, reduced_debug_info: true, respawn_screen: false, limited_crafting: true, spawn: spawn.clone(), online_mode: true, enforces_secure_chat: false }),
+        .LowDiskSpaceWarning(LowDiskSpaceWarning {}),
+        .MapItemData(MapItemData { map: 4, scale: 2, locked: true, icons: .Some([java.wire.MapIcon { kind: 1, x: 5, z: -6, rotation: 7, name: .Some(text.clone()) }]), patch: .Some(java.wire.MapPatch { width: 2, height: 1, x: 3, y: 4, colors: [5, 6] }) }),
+        .MapItemData(MapItemData { map: 4 }),
+        .MerchantOffers(MerchantOffers {
+            container: 3, level: 2, xp: 5, can_restock: true,
+            offers: [
+                java.wire.Trade { cost: java.wire.TradeCost { item: 5, count: 2, components: [.Damage(3)] }, result: .Of(java.wire.sample_stack()), extra_cost: .Some(java.wire.TradeCost { item: 6 }), uses: 1, max_uses: 3, xp: 4, special_price: -5, price_multiplier: 0.05, demand: 6 },
+                java.wire.Trade { cost: java.wire.TradeCost { item: 7 }, result: .Of(java.wire.Stack { item: 8 }), out_of_stock: true, uses: 12 },
+            ],
+        }),
+        .MoveEntityPos(MoveEntityPos { id: 5, movement: java.wire.Movement { by: delta } }),
+        .MoveEntityPos(MoveEntityPos { id: 5, movement: steps.clone() }),
+        .MoveEntityPosRot(MoveEntityPosRot { id: 5, movement: java.wire.Movement { on_ground: false, by: delta }, yaw: 90.0, pitch: -45.0 }),
+        .MoveEntityPosRot(MoveEntityPosRot { id: 5, movement: steps, yaw: 90.0, pitch: -45.0 }),
+        .MoveMinecartAlongTrack(MoveMinecartAlongTrack { id: 5, steps: [java.wire.MinecartStep { pos: spot, velocity: java.wire.Vec3 { x: 0.5 }, yaw: 90.0, pitch: 45.0, weight: 0.5 }] }),
+        .MoveEntityRot(MoveEntityRot { id: 5, yaw: 90.0, pitch: -45.0 }),
+        .MoveVehicle(MoveVehicle { x: 1.0, y: 2.0, z: 3.0, yaw: 90.0, pitch: 45.0 }),
+        .OpenBook(OpenBook { hand: .Off }),
+        .OpenScreen(OpenScreen { container: 3, kind: 2, title: text.clone() }),
+        .OpenSignEditor(OpenSignEditor { pos, side: .Back }),
+        .Ping(Ping { id: 9 }),
+        .PongResponse(PongResponse { time: 9 }),
+        .PlayerAbilities(PlayerAbilities { abilities: java.wire.Abilities { can_fly: true, flying: true } }),
+        .PlayerChat(PlayerChat {
+            global_index: 1, sender: id, index: 2, signature: .Some(signature.clone()), body: java.wire.MessageBody { content: "hi", time: 5, salt: 6, last_seen: [.Id(3), .Inline(signature)] },
+            unsigned: .Some(text.clone()), filter: .PartiallyFiltered([5]), kind: .Id(0), name: mc.Text.of("Alice"), target: .Some(mc.Text.of("Bob")),
+        }),
+        .PlayerChat(PlayerChat { global_index: 1, sender: id, index: 2, body: java.wire.MessageBody { content: "hi", time: 5 }, filter: .FullyFiltered, kind: .Inline(chat), name: mc.Text.of("Alice") }),
+        .PlayerCombatEnd(PlayerCombatEnd { ticks: 40 }),
+        .PlayerCombatEnter(PlayerCombatEnter {}),
+        .PlayerCombatKill(PlayerCombatKill { player: 5, message: text.clone() }),
+        .PlayerInfoRemove(PlayerInfoRemove { players: [id] }),
+        .PlayerInfoUpdate(PlayerInfoUpdate { info: java.wire.PlayerInfo {
+            parts: java.wire.PlayerParts { added: true, chat: true, game_mode: true, listed: true, latency: true, display_name: true, list_order: true, hat: true },
+            players: [
+                java.wire.Player { id, name: "Alice", properties: java.wire.sample_profile().properties, chat: .Some(java.wire.sample_session()), game_mode: .Spectator, latency: 50, display_name: .Some(text.clone()), list_order: 3 },
+                java.wire.Player { id: std.Uuid.nil(), name: "Bob", hat: false },
+            ],
+        } }),
+        .PlayerInfoUpdate(PlayerInfoUpdate { info: java.wire.PlayerInfo { parts: java.wire.PlayerParts { game_mode: true, latency: true }, players: [java.wire.Player { id, game_mode: .Adventure, latency: 7 }] } }),
+        .PlayerLookAt(PlayerLookAt { x: 1.0, y: 2.0, z: 3.0, entity: .Some(java.wire.LookTarget { entity: 5, anchor: .Feet }) }),
+        .PlayerPosition(PlayerPosition { teleport: 4, x: 1.0, y: 2.0, z: 3.0, velocity: spot, yaw: 90.0, pitch: 45.0, relative: java.wire.Relative { yaw: true, pitch: true, rotate_velocity: true } }),
+        .PlayerRotation(PlayerRotation { yaw: 90.0, relative_yaw: true, pitch: 45.0 }),
+        .RecipeBookRemove(RecipeBookRemove { recipes: [4, 5] }),
+        .RecipeBookSettings(RecipeBookSettings { crafting: book, furnace: java.wire.BookState {}, blast_furnace: java.wire.BookState { filtering: true }, smoker: java.wire.BookState {} }),
+        .RemoveEntities(RemoveEntities { ids: [5, 6] }),
+        .RemoveMobEffect(RemoveMobEffect { entity: 5, effect: 3 }),
+        .ResetScore(ResetScore { owner: "Alice", objective: .Some("kills") }),
+        .ResourcePackPop(ResourcePackPop {}),
+        .ResourcePackPush(ResourcePackPush { id, url: "http://localhost/pack.zip", prompt: .Some(text.clone()) }),
+        .PostEffects(PostEffects { effects: ["minecraft:creeper"] }),
+        .Respawn(Respawn { spawn, keep: java.wire.KeptData { metadata: true } }),
+        .RotateHead(RotateHead { id: 5, yaw: 90.0 }),
+        .SectionBlocksUpdate(SectionBlocksUpdate { section: 4398048608257, blocks: [5 << 12 | 0x123, 6 << 12 | 0x456] }),
+        .SelectAdvancementsTab(SelectAdvancementsTab { tab: .Some("minecraft:story/root") }),
+        .ServerData(ServerData { motd: text.clone(), icon: .Some([1, 2, 3]) }),
+        .SetActionBarText(SetActionBarText { text: text.clone() }),
+        .SetBorderCenter(SetBorderCenter { x: 1.0, z: 2.0 }),
+        .SetBorderLerpSize(SetBorderLerpSize { old_size: 1.0, new_size: 2.0, ticks: 300 }),
+        .SetBorderSize(SetBorderSize { size: 100.0 }),
+        .SetBorderWarningDelay(SetBorderWarningDelay { seconds: 5 }),
+        .SetBorderWarningDistance(SetBorderWarningDistance { blocks: 6 }),
+        .SetCamera(SetCamera { entity: 5 }),
+        .SetChunkCacheCenter(SetChunkCacheCenter { x: -1, z: 2 }),
+        .SetChunkCacheRadius(SetChunkCacheRadius { radius: 8 }),
+        .SetCursorItem(SetCursorItem { item: .Of(java.wire.sample_stack()) }),
+        .SetDefaultSpawnPosition(SetDefaultSpawnPosition { spawn: java.wire.WorldPos { world: "minecraft:overworld", pos }, yaw: 90.0, pitch: 45.0 }),
+        .SetDisplayObjective(SetDisplayObjective { slot: .TeamAqua, objective: "kills" }),
+        .SetEntityLink(SetEntityLink { entity: 5, holder: 6 }),
+        .SetEntityMotion(SetEntityMotion { id: 5, velocity: java.wire.Vec3 { x: 0.1, y: 0.2, z: -0.3 } }),
+        .SetEntityMotion(SetEntityMotion { id: 5, velocity: java.wire.Vec3 {} }),
+        .SetEquipment(SetEquipment { id: 5, items: [java.wire.Equipment { slot: .MainHand, item: .Of(java.wire.sample_stack()) }, java.wire.Equipment { slot: .Saddle, item: .Empty }, java.wire.Equipment { slot: .Head, item: .Of(java.wire.Stack { item: 7 }) }] }),
+        .SetExperience(SetExperience { progress: 0.5, level: 3, total: 40 }),
+        .SetHealth(SetHealth { health: 5.0, food: 6, saturation: 1.0 }),
+        .SetHeldSlot(SetHeldSlot { slot: 3 }),
+        .SetObjective(SetObjective { name: "kills", action: .Create(goal.clone()) }),
+        .SetObjective(SetObjective { name: "kills", action: .Remove }),
+        .SetObjective(SetObjective { name: "kills", action: .Update(goal) }),
+        .SetPassengers(SetPassengers { vehicle: 5, passengers: [6, 7] }),
+        .SetPlayerInventory(SetPlayerInventory { slot: 3, item: .Of(java.wire.sample_stack()) }),
+        .SetPlayerTeam(SetPlayerTeam { name: "red", action: .Create { team: team.clone(), members: ["Alice", "Bob"] } }),
+        .SetPlayerTeam(SetPlayerTeam { name: "red", action: .Remove }),
+        .SetPlayerTeam(SetPlayerTeam { name: "red", action: .Update(team) }),
+        .SetPlayerTeam(SetPlayerTeam { name: "red", action: .AddMembers(["Alice"]) }),
+        .SetPlayerTeam(SetPlayerTeam { name: "red", action: .RemoveMembers(["Alice"]) }),
+        .SetScore(SetScore { owner: "Alice", objective: "kills", score: 4, name: .Some(text.clone()), format: .Some(.Blank) }),
+        .SetScore(SetScore { owner: "Alice", objective: "kills", score: 4, format: .Some(.Fixed(text.clone())) }),
+        .SetSimulationDistance(SetSimulationDistance { chunks: 6 }),
+        .SetSubtitleText(SetSubtitleText { text: text.clone() }),
+        .SetTime(SetTime { game_time: 100, clocks: [java.wire.ClockUpdate { clock: 0, ticks: 6000, partial_tick: 0.5, rate: 2.0 }] }),
+        .SetTitleText(SetTitleText { text: text.clone() }),
+        .SetTitlesAnimation(SetTitlesAnimation { fade_in: 1, stay: 2, fade_out: 3 }),
+        .SoundEntity(SoundEntity { sound: .Id(5), source: .Players, entity: 6, volume: 0.5, pitch: 1.5, seed: 7 }),
+        .Sound(Sound { sound: java.wire.sample_sound(), source: .Ui, x8: 8, y8: 512, z8: -16, volume: 0.5, pitch: 1.5, seed: 7 }),
+        .StartConfiguration(StartConfiguration {}),
+        .StopSound(StopSound {}),
+        .StopSound(StopSound { only: java.wire.SoundFilter { source: .Some(.Records) } }),
+        .StopSound(StopSound { only: java.wire.SoundFilter { name: .Some("minecraft:music.game") } }),
+        .StopSound(StopSound { only: java.wire.SoundFilter { source: .Some(.Voice), name: .Some("minecraft:music.game") } }),
+        .StoreCookie(StoreCookie { key: "bloody:c", value: [1, 2] }),
+        .SwingAnimation(SwingAnimation { entity: 5, hand: .Off, animation: java.wire.Swing { kind: .Stab, ticks: 4 } }),
+        .SystemChat(SystemChat { text: text.clone(), overlay: true }),
+        .TabList(TabList { header: text.clone(), footer: mc.Text.of("bye") }),
+        .TagQuery(TagQuery { id: 4, data: nbt }),
+        .TakeItemEntity(TakeItemEntity { item: 5, collector: 6, count: 7 }),
+        .TeleportEntity(TeleportEntity { id: 5, x: 1.0, y: 2.0, z: 3.0, velocity: spot, yaw: 90.0, pitch: 45.0, relative: java.wire.Relative { x: true, velocity_z: true }, on_ground: false }),
+        .TestInstanceBlockStatus(TestInstanceBlockStatus { status: text.clone(), size: .Some(java.wire.Vec3i { x: 1, y: 2, z: 3 }) }),
+        .TickingState(TickingState { rate: 10.0, frozen: true }),
+        .TickingStep(TickingStep { ticks: 5 }),
+        .Transfer(Transfer { host: "localhost", port: 25570 }),
+        .UpdateAdvancements(UpdateAdvancements {
+            reset: true, removed: ["bloody:old"], show: false,
+            progress: [java.wire.AdvancementProgress { id: "bloody:root", criteria: [java.wire.CriterionProgress { criterion: "a", achieved: .Some(1000) }, java.wire.CriterionProgress { criterion: "b" }] }],
+            added: [
+                java.wire.AdvancementEntry { id: "bloody:root", advancement: java.wire.Advancement {
+                    display: .Some(java.wire.AdvancementDisplay { title: text.clone(), description: mc.Text.of("d"), icon: java.wire.sample_stack(), frame: .Goal, look: java.wire.AdvancementLook { background: .Some("minecraft:block/dirt"), hidden: true } }),
+                    requirements: [["a", "b"], ["c"]], telemetry: true,
+                }, x: 1.0, y: 2.0 },
+                java.wire.AdvancementEntry { id: "bloody:child", advancement: java.wire.Advancement { parent: .Some("bloody:root"), requirements: [["a"]] } },
+            ],
+        }),
+        .UpdateAttributes(UpdateAttributes { entity: 5, attributes: [java.wire.EntityAttribute { attribute: 2, base: 20.0, modifiers: [java.wire.AttributeModifier { id: "bloody:m", amount: 1.5, operation: .AddMultipliedTotal }] }] }),
+        .UpdateMobEffect(UpdateMobEffect { entity: 5, effect: 3, amplifier: 2, duration: 600 }),
+        .UpdateRecipes(UpdateRecipes { properties: [java.wire.RecipeProperty { name: "minecraft:furnace_input", items: [5, 6] }], stonecutter: [java.wire.StonecutterRecipe { input: .Ids([5]), result: .Item(6) }] }),
+        .UpdateTags(UpdateTags { registries: [java.wire.TagRegistry { registry: "minecraft:item", tags: [java.wire.Tag { name: "bloody:t", ids: [5, 6] }] }] }),
+        .ProjectilePower(ProjectilePower { id: 5, power: 1.5 }),
+        .CustomReportDetails(CustomReportDetails { details: [java.wire.Pair { key: "a", value: "b" }] }),
+        .ServerLinks(ServerLinks { links: [link] }),
+        .Waypoint(Waypoint { operation: .Track, id: .Name("spawn"), color: .Some(java.wire.Rgb { red: 1, green: 2, blue: 3 }), target: .Position(java.wire.Vec3i { x: 1, y: 2, z: 3 }) }),
+        .Waypoint(Waypoint { operation: .Update, id: .Entity(id), style: "minecraft:bowtie", target: .Chunk { x: 4, z: -5 } }),
+        .Waypoint(Waypoint { operation: .Track, id: .Entity(id), target: .Azimuth(1.5) }),
+        .Waypoint(Waypoint { operation: .Untrack, id: .Entity(id), target: .Empty }),
+        .ClearDialog(ClearDialog {}),
+        .ShowDialog(ShowDialog { dialog: .Id(0) }),
+        .ShowDialog(ShowDialog { dialog: .Inline(java_wire_test.notice()) }),
+    ]
+    let bosses: Vec<java.wire.BossAction> = [
+        .Add { title: text.clone(), health: 0.5, color: .Yellow, overlay: .Notched12, flags: java.wire.BossFlags { darken_sky: true, fog: true } }, .Remove, .Health(0.25), .Title(text),
+        .Style { color: .White, overlay: .Notched6 }, .Flags(java.wire.BossFlags { music: true }),
+    ]
+    for action in bosses { out.push(.BossEvent(BossEvent { id, action: action.clone() })) }
+    for c in java.wire.sample_components() { out.push(.SetCursorItem(SetCursorItem { item: .Of(java.wire.Stack { item: 5, components: [c.clone()] }) })) }
+    for particle in java.wire.sample_particles() {
+        out.push(.LevelParticles(LevelParticles { particle: particle.clone(), override_limiter: true, always_show: true, x: 1.0, y: 2.0, z: 3.0, spread_x: 4.0, spread_y: 5.0, spread_z: 6.0, speed_x: 7.0, speed_y: 8.0, speed_z: 9.0, count: 10, randomization: .AlternativeWithSpeed }))
+    }
+    for value in java.wire.sample_metadata() { out.push(.SetEntityData(SetEntityData { id: 5, data: [java.wire.Meta { index: 9, value: value.clone() }] })) }
+    for recipe in java.wire.sample_recipes() {
+        out.push(.PlaceGhostRecipe(PlaceGhostRecipe { container: 3, recipe: recipe.clone() }))
+        out.push(.RecipeBookAdd(RecipeBookAdd { recipes: [java.wire.RecipeEntry { id: 4, display: recipe.clone(), group: .Some(5), category: 2, ingredients: .Some([.Ids([1, 2]), .Tag("minecraft:planks")]), flags: java.wire.RecipeFlags { highlight: true } }], replace: true }))
+    }
+    for event in java.wire.sample_debug_events() { out.push(.DebugEvent(DebugEvent { event: event.clone() })) }
+    for value in java.wire.sample_debug_values() {
+        out.push(.DebugBlockValue(DebugBlockValue { pos, value: value.clone() }))
+        out.push(.DebugChunkValue(DebugChunkValue { z: 1, x: 2, value: value.clone() }))
+        out.push(.DebugEntityValue(DebugEntityValue { entity: 5, value: value.clone() }))
+    }
+    out
+}

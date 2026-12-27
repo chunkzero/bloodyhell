@@ -1,0 +1,5 @@
+Package {
+    name: "java_wire_test",
+    entry: "java_wire_test.main",
+    deps: [Dep { name: "mc" }, Dep { name: "java.wire" }],
+}

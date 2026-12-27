@@ -1,0 +1,211 @@
+namespace java.wire
+
+pub fn sample_text() -> mc.Text { mc.Text.translated("block.minecraft.stone").colored(0x336699).bolded() }
+
+pub fn sample_id() -> std.Uuid { std.Uuid { hi: 0x0123456789ab4def, lo: 0x8123456789abcdef } }
+
+pub fn sample_pos() -> BlockPos { BlockPos { x: -12345, y: -60, z: 23456 } }
+
+pub fn sample_nbt() -> mc.Nbt { .Compound([("a", .Int(5)), ("b", .List([.Str("x"), .Str("y")]))]) }
+
+pub fn sample_sound() -> Holder<Sound> { .Inline(Sound { name: "bloody:hell", range: .Some(24.0) }) }
+
+pub fn sample_stack() -> Stack { Stack { item: 877, count: 3, components: [.CustomName(sample_text()), .Damage(4)], removed: [12] } }
+
+pub fn sample_profile() -> Profile {
+    Profile { id: sample_id(), name: "Alice", properties: [Property { name: "textures", value: "abc", signature: .Some("def") }] }
+}
+
+/// An RSA key made for this test.
+const RSA_KEY: str = "30819f300d06092a864886f70d010101050003818d0030818902818100801ee5bf8b87653fd33f233b4bf4bfca724cbc2721dc30deba374dbb75e21b6810d14c4fa464e47983414ea06a5fb884a40bc4c507c855d9ea9185d95d8dd0c71c92b6c1b2bdf3e72a057dcae412bd3e9cc54c7aac104de6920e4fabb8ff9e53a9ac194d7aa261a98219d015a7758784974057b1e70f4269679a82cee34c16470203010001"
+
+pub fn unhex(s: str) -> Vec<u8> { std.enc.hex_decode_vec(s) catch { _ => [] } }
+
+pub fn sample_session() -> ChatSession {
+    ChatSession { id: sample_id(), key: ChatKey { expires: 5000, key: unhex(RSA_KEY), signature: [1, 2, 3] } }
+}
+
+pub fn sample_effect() -> Effect {
+    Effect { id: 3, settings: EffectSettings { amplifier: 2, duration: 600, ambient: true, particles: false, icon: true, hidden: .Some(Box.new(EffectSettings { duration: 1200 })) } }
+}
+
+pub fn sample_firework() -> FireworkExplosion {
+    FireworkExplosion { shape: .Creeper, colors: [0xff0000, 0x00ff00], fade_colors: [0x0000ff], trail: true, twinkle: false }
+}
+
+priv fn sample_sign() -> SignText {
+    SignText { lines: [mc.Text.of("one"), mc.Text.of("two"), sample_text(), mc.Text.of("")], filtered: .Some([mc.Text.of("1"), mc.Text.of("2"), mc.Text.of("3"), mc.Text.of("4")]), color: .Red, glowing: true }
+}
+
+priv fn sample_predicate() -> BlockPredicate {
+    BlockPredicate {
+        blocks: .Some(.Tag("minecraft:logs")),
+        state: .Some([StateMatcher { name: "axis", value: .Exact("x") }, StateMatcher { name: "age", value: .Range(StringRange { min: .Some("1") }) }]),
+        nbt: .Some(sample_nbt()),
+        components: [.Damage(1)],
+        predicates: [ComponentPredicate { of: .Component(3), value: .Compound([]) }],
+    }
+}
+
+/// Every component with values that no default has.
+pub fn sample_components() -> Vec<Component> {
+    [
+        .CustomData(sample_nbt()), .MaxStackSize(16), .MaxDamage(100), .Damage(7), .Unbreakable,
+        .UseEffects { can_sprint: true, vibrations: false, speed_multiplier: 0.5 },
+        .CustomName(sample_text()), .MinimumAttackCharge(0.5), .DamageType(2), .ItemName(sample_text()), .ItemModel("minecraft:stone"),
+        .Lore([sample_text(), mc.Text.of("two")]), .Rarity(.Epic),
+        .Enchantments([Enchantment { id: 1, level: 3 }, Enchantment { id: 2 }]),
+        .CanPlaceOn([sample_predicate()]), .CanBreak([BlockPredicate { blocks: .Some(.Ids([1, 2])) }]),
+        .AttributeModifiers([
+            ItemAttribute { attribute: 1, modifier: AttributeModifier { id: "bloody:a", amount: 1.5, operation: .AddMultipliedBase }, slot: .Armor, display: .Hidden },
+            ItemAttribute { attribute: 2, modifier: AttributeModifier { id: "bloody:b", amount: -2.0 } },
+            ItemAttribute { attribute: 3, modifier: AttributeModifier { id: "bloody:c", amount: 0.1, operation: .AddMultipliedTotal }, slot: .Saddle, display: .Override(sample_text()) },
+        ]),
+        .CustomModelData { floats: [1.5], flags: [true, false], strings: ["a"], colors: [0x112233] },
+        .TooltipDisplay { split_lines: false, hide_tooltip: true, hidden_components: [3, 13] },
+        .RepairCost(4), .CreativeSlotLock, .EnchantmentGlintOverride(true), .IntangibleProjectile,
+        .Food { nutrition: 4, saturation: 2.5, can_always_eat: true },
+        .Consumable {
+            seconds: 2.0, animation: .Drink, sound: .Some(sample_sound()), particles: false,
+            effects: [
+                .ApplyEffects { effects: [sample_effect()], probability: 0.5 }, .RemoveEffects(.Ids([1, 4])), .ClearAllEffects,
+                .TeleportRandomly { diameter: 8.0, directional_particles: false }, .PlaySound(.Id(7)),
+            ],
+        },
+        .UseRemainder(Box.new(sample_stack())), .UseCooldown { seconds: 1.5, group: .Some("bloody:group") }, .DamageResistant(.Tag("minecraft:is_fire")),
+        .Tool { rules: [ToolRule { blocks: .Ids([5]), speed: .Some(8.0), correct_for_drops: .Some(true) }, ToolRule { blocks: .Tag("minecraft:logs") }], default_mining_speed: 1.5, damage_per_block: 2, breaks_blocks_in_creative: false },
+        .Weapon { damage_per_attack: 2, disable_blocking_seconds: 5.0 },
+        .AttackRange { min: 1.0, max: 4.0, creative_min: 1.5, creative_max: 6.0, hitbox_margin: 0.25, mob_factor: 0.5 },
+        .Enchantable(15),
+        .Equippable { slot: .Head, equip_sound: .Some(sample_sound()), asset: .Some("minecraft:diamond"), camera_overlay: .Some("minecraft:misc/pumpkinblur"), allowed_entities: .Some(.Ids([4])), dispensable: false, swappable: true, damage_on_hurt: false, equip_on_interact: true, can_be_sheared: true, shearing_sound: .Some(.Id(9)) },
+        .Repairable(.Tag("minecraft:planks")), .Glider, .TooltipStyle("bloody:style"), .DeathProtection([.ClearAllEffects]),
+        .BlocksAttacks { delay_seconds: 0.25, disable_cooldown_scale: 2.0, reductions: [DamageReduction { angle: 120.0, types: .Some(.Ids([1])), base: 1.0, factor: 0.5 }], item_damage: ItemDamage { threshold: 1.0, base: 2.0, factor: 3.0 }, bypassed_by: .Some(.Tag("minecraft:bypasses_shield")), block_sound: .Some(sample_sound()), disable_sound: .Some(.Id(3)) },
+        .PiercingWeapon { knockback: false, dismounts: true, sound: .Some(sample_sound()), hit_sound: .None },
+        .KineticWeapon { contact_cooldown_ticks: 5, delay_ticks: 6, dismount: .Some(KineticCondition { max_ticks: 7, min_speed: 1.0, min_relative_speed: 2.0 }), knockback: .None, damage: .Some(KineticCondition { max_ticks: 8 }), forward_movement: 0.5, damage_multiplier: 1.5, sound: .None, hit_sound: .Some(sample_sound()) },
+        .AttackAnimation(Swing { kind: .Stab, ticks: 9 }), .InteractAnimation(Swing { kind: .None, ticks: 3 }), .AdditionalTradeCost(5), .BlockTransformer(0), .VillagerFood(4),
+        .DispenseBehavior(.List([])),
+        .StoredEnchantments([Enchantment { id: 5, level: 2 }]), .Dye(.Lime), .DyedColor(0x123456), .MapId(9),
+        .MapDecorations(.Compound([("x", .Compound([("type", .Str("minecraft:player")), ("x", .Double(1.5)), ("z", .Double(2.5)), ("rotation", .Float(90.0))]))])),
+        .MapPostProcessing(.Scale), .ChargedProjectiles([Stack { item: 5 }]), .BundleContents([sample_stack(), Stack { item: 7, count: 2 }]),
+        .PotionContents { potion: .Some(4), color: .Some(0xabcdef), effects: [Effect { id: 3, settings: EffectSettings { amplifier: 1, duration: 9 } }], name: .Some("swiftness") },
+        .PotionDurationScale(0.25), .SuspiciousStewEffects([StewEffect { effect: 2, ticks: 80 }]),
+        .WritableBookContent([FilteredString { raw: "page", filtered: .Some("p") }]),
+        .WrittenBookContent { title: FilteredString { raw: "Title" }, author: "Alice", generation: 1, pages: [FilteredText { raw: sample_text(), filtered: .Some(mc.Text.of("f")) }], resolved: false },
+        .Trim { material: .Id(1), pattern: .Id(2) },
+        .Trim { material: .Inline(TrimMaterial { palette: "minecraft:gold", description: sample_text() }), pattern: .Inline(TrimPattern { asset: "minecraft:coast", description: sample_text(), decal: true }) },
+        .DebugStickState(.Compound([("minecraft:oak_log", .Str("axis"))])),
+        .EntityData { entity: 5, data: sample_nbt() }, .BucketEntityData(sample_nbt()), .BlockEntityData { block_entity: 2, data: sample_nbt() },
+        .Instrument(.Id(2)), .Instrument(.Inline(Instrument { sound: sample_sound(), use_duration: 7.0, range: 256.0, durability_damage: 2, description: sample_text() })),
+        .ProvidesTrimMaterial(.Id(1)), .OminousBottleAmplifier(2), .JukeboxPlayable(.Id(1)),
+        .JukeboxPlayable(.Inline(JukeboxSong { sound: .Id(4), description: sample_text(), seconds: 60.0, comparator_output: 7 })),
+        .ProvidesBannerPatterns(.Tag("minecraft:pattern_item/flower")), .Recipes(.List([.Str("minecraft:stick")])),
+        .LodestoneTracker { target: .Some(WorldPos { world: "minecraft:overworld", pos: sample_pos() }), tracked: false },
+        .FireworkExplosion(sample_firework()), .Fireworks { flight: 2, explosions: [sample_firework()] },
+        .Profile(PlayerHead { profile: .Full(sample_profile()) }),
+        .Profile(PlayerHead { profile: .Partial(PartialProfile { name: .Some("Bob") }), body: .Some("minecraft:entity/a"), cape: .Some("minecraft:entity/b"), elytra: .Some("minecraft:entity/c"), slim: .Some(true) }),
+        .NoteBlockSound("minecraft:block.note_block.bell"),
+        .BannerPatterns([BannerLayer { pattern: .Id(3), color: .Blue }, BannerLayer { pattern: .Inline(BannerPattern { asset: "bloody:p", translation_key: "bloody.p" }), color: .Pink }]),
+        .BaseColor(.Cyan), .PotDecorations { back: .Some(Box.new(Stack { item: 5 })), left: .None, right: .Some(Box.new(Stack { item: 6 })), front: .None },
+        .Container([.Some(Stack { item: 5 }), .None, .Some(sample_stack())]), .BlockState([BlockProperty { name: "axis", value: "x" }]),
+        .Bees([Bee { entity: 5, data: sample_nbt(), ticks_in_hive: 10, min_ticks_in_hive: 20 }]), .SulfurCubeContent(Box.new(Stack { item: 5 })),
+        .Lock(.Compound([("count", .Int(2))])), .ContainerLoot(.Compound([("loot_table", .Str("minecraft:chests/simple_dungeon")), ("seed", .Long(5))])), .BreakSound(sample_sound()),
+        .Compostable(.Value(3)), .Compostable(.Rule("bloody:rule")), .CookingFuel { burn_ticks: .Value(200), speed_multiplier: .Rule("bloody:speed") }, .BrewingFuel { uses: .Rule("bloody:uses"), speed_multiplier: .Value(2.0) },
+        .MobVisibility { entities: .Ids([3]), visibility: 0.5 },
+        .VillagerVariant(1), .WolfVariant(1), .WolfSoundVariant(1), .WolfCollar(.Red), .FoxVariant(.Snow), .SalmonSize(.Large), .ParrotVariant(.Gray), .TropicalFishPattern(.Clayfish),
+        .TropicalFishBaseColor(.Yellow), .TropicalFishPatternColor(.Purple), .MooshroomVariant(.Brown), .RabbitVariant(.KillerBunny), .PigVariant(1), .PigSoundVariant(1), .CowVariant(1), .CowSoundVariant(1),
+        .ChickenVariant(1), .ChickenSoundVariant(1), .ZombieNautilusVariant(1), .FrogVariant(1), .HorseVariant(.DarkBrown), .PaintingVariant(.Id(3)), .LlamaVariant(.Gray), .AxolotlVariant(.Blue),
+        .CatVariant(1), .CatSoundVariant(1), .CatCollar(.Red), .SheepColor(.Black), .ShulkerColor(.Orange), .ProvidesPotteryPattern(1),
+        .SignTextFront(sample_sign()), .SignTextBack(sample_sign()), .Waxed, .CushionColor(.Magenta),
+    ]
+}
+
+pub fn sample_particles() -> Vec<Particle> {
+    [
+        .AngryVillager, .Block(5), .BlockMarker(6), .Bubble, .SulfurBubbles, .NoxiousGas, .NoxiousGasCloud, .Geyser { water_blocks: 2 },
+        .GeyserBase { water_blocks: 3, burst_impulse: 0.5 }, .GeyserPoof { water_blocks: 4, burst_impulse: 1.5 }, .GeyserPlume { water_blocks: 5 }, .Cloud, .CopperFireFlame, .Crit,
+        .DamageIndicator, .DragonBreath { power: 2.0 }, .DrippingLava, .FallingLava, .LandingLava, .DrippingWater, .FallingWater, .Dust { color: 0x112233, scale: 2.0 },
+        .DustColorTransition { from: 0x112233, to: 0x445566, scale: 1.5 }, .Effect { color: 0x778899, power: 0.5 }, .ElderGuardian, .EnchantedHit, .Enchant, .EndRod,
+        .EntityEffect { color: 0x7f112233 }, .ExplosionEmitter, .Explosion, .Freezing, .Gust, .SmallGust, .GustEmitterLarge, .GustEmitterSmall, .SonicBoom, .FallingDust(7), .Firework,
+        .Fishing, .Flame, .Infested, .CherryLeaves, .PaleOakLeaves, .RedPoplarLeaves, .OrangePoplarLeaves, .YellowPoplarLeaves, .TintedLeaves { color: 0x7f445566 }, .SculkSoul,
+        .SculkCharge { roll: 1.5 }, .SculkChargePop, .SoulFireFlame, .Soul, .Flash { color: 0x7f665544 }, .HappyVillager, .Composter, .Heart, .InstantEffect { color: 0x010203, power: 1.5 },
+        .Item(sample_stack()), .Vibration(.Block { pos: sample_pos(), ticks: 20 }), .Vibration(.Entity { id: 9, eye_height: 1.5, ticks: 30 }),
+        .Trail { target: Vec3 { x: 1.5, y: 2.5, z: -3.5 }, color: 0x112233, ticks: 40 }, .PauseMobGrowth, .ResetMobGrowth, .ItemSlime, .ItemCobweb, .LargeSmoke, .Lava, .Mycelium, .Note,
+        .Poof, .Portal, .Rain, .Smoke, .WhiteSmoke, .Sneeze, .Spit, .SquidInk, .SweepAttack, .TotemOfUndying, .Underwater, .Splash, .Witch, .BubblePop, .CurrentDown { speed: 0.5 },
+        .BubbleColumnUp { speed: 0.75 }, .Nautilus, .Dolphin, .CampfireCosySmoke, .CampfireSignalSmoke, .DrippingHoney, .FallingHoney, .LandingHoney, .FallingNectar, .FallingSporeBlossom,
+        .Ash, .CrimsonSpore, .WarpedSpore, .SporeBlossomAir, .DrippingObsidianTear, .FallingObsidianTear, .LandingObsidianTear, .ReversePortal, .WhiteAsh, .SmallFlame, .Snowflake,
+        .DrippingDripstoneLava, .FallingDripstoneLava, .DrippingDripstoneWater, .FallingDripstoneWater, .GlowSquidInk, .Glow, .WaxOn, .WaxOff, .ElectricSpark, .Scrape, .Shriek { delay: 5 },
+        .EggCrack, .DustPlume, .TrialSpawnerDetection, .TrialSpawnerDetectionOminous, .VaultConnection, .DustPillar(8), .OminousSpawning, .RaidOmen, .TrialOmen, .BlockCrumble(9), .Firefly, .SulfurCubeGoo,
+    ]
+}
+
+pub fn sample_metadata() -> Vec<MetaValue> {
+    [
+        .Byte(-2), .Int(300), .Long(5000000000), .Float(1.5), .String("s"), .Text(sample_text()), .OptionalText(.Some(sample_text())), .OptionalText(.None), .Item(.Of(sample_stack())), .Item(.Empty),
+        .Bool(true), .Rotation(Vec3f { x: 1.0, y: 2.0, z: 3.0 }), .Pos(sample_pos()), .OptionalPos(.Some(sample_pos())), .Face(.West), .OptionalUuid(.Some(sample_id())), .Block(5), .OptionalBlock(6),
+        .Particle(.Dust { color: 0x112233 }), .Particles([.EntityEffect { color: 0x7f112233 }, .Bubble]), .Villager { kind: 2, profession: 3, level: 4 }, .OptionalInt(.Some(0)), .OptionalInt(.None),
+        .Pose(.Inhaling), .CatVariant(1), .CatSound(1), .CowVariant(1), .CowSound(1), .WolfVariant(1), .WolfSound(1), .FrogVariant(1), .PigVariant(1), .PigSound(1), .ChickenVariant(1), .ChickenSound(1),
+        .ZombieNautilusVariant(1), .OptionalWorldPos(.Some(WorldPos { world: "minecraft:the_nether", pos: sample_pos() })), .PaintingVariant(.Id(2)),
+        .PaintingVariant(.Inline(PaintingVariant { width: 2, height: 3, asset: "bloody:p", title: .Some(sample_text()), author: .None })),
+        .SnifferState(.Digging), .ArmadilloState(.Scared), .CopperGolemState(.DroppingItem), .Weathering(.Oxidized), .Vector(Vec3f { x: 4.0, y: 5.0, z: 6.0 }), .Quaternion(Quaternion { x: 0.5, y: 0.25, z: 0.125, w: 1.0 }),
+        .Profile(PlayerHead { profile: .Partial(PartialProfile { id: .Some(sample_id()) }) }), .MainHand(.Left), .Dye(.Green),
+    ]
+}
+
+pub fn sample_displays() -> Vec<SlotDisplay> {
+    [
+        .Empty, .AnyFuel, .WithAnyPotion(Box.new(.Item(5))), .OnlyWithComponent { display: Box.new(.Item(5)), component: 3 }, .Item(6), .ItemStack(sample_stack()), .Tag(.Tag("minecraft:planks")),
+        .Dyed { dye: Box.new(.Item(5)), target: Box.new(.Item(7)) }, .SmithingTrim { base: Box.new(.Item(5)), material: Box.new(.Item(8)), pattern: .Id(2) }, .WithRemainder { input: Box.new(.Item(5)), remainder: Box.new(.Item(9)) },
+        .Composite([.Item(5), .Composite([.Tag(.Ids([4]))])]),
+    ]
+}
+
+pub fn sample_recipes() -> Vec<RecipeDisplay> {
+    [
+        .CraftingShapeless { ingredients: sample_displays(), result: .Item(5), station: .Item(6) },
+        .CraftingShaped { width: 2, height: 1, ingredients: [.Item(1), .Item(2)], result: .Item(5), station: .Item(6) },
+        .Furnace { ingredient: .Item(1), result: .Item(2), station: .Item(3), ticks: 100, xp: 0.5 },
+        .Stonecutter { ingredient: .Item(1), result: .Item(2), station: .Item(3) },
+        .Smithing { template: .Item(1), base: .Item(2), addition: .Item(3), result: .Item(4), station: .Item(5) },
+    ]
+}
+
+pub fn sample_commands() -> Vec<CommandNode> {
+    let parsers: Vec<Parser> = [
+        .Angle, .BlockPos, .BlockPredicate, .BlockState, .Bool, .ColumnPos, .Component, .ContextFloatProvider(.CommandComputeDefault), .ContextIntProvider(.CommandComputeEntity), .Dialog, .Dimension,
+        .Double(DoubleRange { min: .Some(1.5) }), .Entity(EntityArgument { single: true, players_only: true }), .EntityAnchor, .Feature, .Float(FloatRange { max: .Some(2.5) }), .FloatRange, .Function,
+        .GameProfile, .Gamemode, .GreedyString, .Heightmap, .HexColor, .IntRange, .Integer(IntRange { min: .Some(1), max: .Some(64) }), .ItemPredicate, .ItemSlot, .ItemSlots, .ItemStack,
+        .Long(LongRange { min: .Some(5) }), .LootModifier(.CommandModifier), .LootPredicate(.CommandPredicate), .LootTable(.HitBlock), .Message, .NbtCompoundTag, .NbtPath, .NbtTag, .Objective, .ObjectiveCriteria, .Operation, .Particle,
+        .Pattern { pattern: "[a-z]+", hint: .Some(sample_text()) }, .QuotedString, .Resource("minecraft:item"), .ResourceLocation, .ResourceOrTag("minecraft:block"), .ResourceSelector("minecraft:item"), .Rotation,
+        .ScoreHolder { many: true }, .ScoreboardSlot, .SlotSource(.CommandSlotSource), .Style, .SwingAnimation, .Swizzle, .Team, .TeamColor, .TemplateMirror, .TemplateRotation, .Time(IntRange { min: .Some(1) }), .Uuid,
+        .Vec2 { centered: false }, .Vec3 { centered: true }, .Word,
+    ]
+    let nodes = [CommandNode { kind: .Root, children: [1] }, CommandNode { kind: .Literal("give"), children: [i.to_i32() + 2 for i in 0..parsers.len()], redirect: .Some(0), restricted: true }]
+    for i in 0..parsers.len() {
+        let suggestions: Option<SuggestionSource> = if i == 0 { .Some(.AskServer) } else if i == 1 { .Some(.SummonableEntities) } else { .None }
+        nodes.push(CommandNode { kind: .Argument { name: "arg$i", parser: parsers[i].clone(), suggestions }, executable: true })
+    }
+    nodes
+}
+
+priv fn sample_node(x: i32) -> PathNode { PathNode { x, y: 2, z: 3, walked: 4.0, cost_malus: 5.0, closed: true, kind: 2, total_cost: 6.0 } }
+
+pub fn sample_debug_events() -> Vec<DebugEvent> {
+    let p = sample_pos()
+    let q = BlockPos { x: 1, y: 2, z: 3 }
+    let box = DebugBox { min: BlockPos { x: -5, y: -6, z: -7 }, max: q }
+    [
+        .Bees(DebugBee { hive: .Some(p), flower: .None, travel_ticks: 4, blacklisted: [q] }),
+        .Brains(DebugBrain { name: "n", profession: "p", xp: 1, health: 2.0, max_health: 3.0, inventory: "i", wants_golem: true, anger: 4, activities: ["a"], behaviors: ["b"], memories: ["c"], gossips: ["d"], pois: [p], potential_pois: [q] }),
+        .Breezes(DebugBreeze { target: .Some(5), jump_target: .Some(p) }), .GoalSelectors([DebugGoal { priority: 1, running: true, name: "g" }]),
+        .EntityPaths(DebugEntityPath { path: DebugPath { reached: true, next: 0, target: p, nodes: [sample_node(1)], targets: [sample_node(2)], open: [sample_node(3)], closed: [sample_node(4)] }, max_node_distance: 0.5, stuck_countdown: 3 }),
+        .EntityBlockIntersections(1), .BeeHives(DebugHive { block: 5, bees: 2, honey: 3, sedated: true }), .Pois(DebugPoi { pos: p, kind: 2, free_tickets: 3 }), .RedstoneWireOrientations(5), .VillageSections, .Raids([p, q]),
+        .Structures([DebugStructure { box: box.clone(), pieces: [DebugPiece { box, start: true }] }]), .GameEventListeners(16), .NeighborUpdates(p), .GameEvents(DebugGameEvent { event: 3, pos: Vec3 { x: 1.0, y: 2.0, z: 3.0 } }),
+    ]
+}
+
+pub fn sample_debug_values() -> Vec<DebugValue> {
+    [
+        .Bees(.None), .Brains(.None), .Breezes(.Some(DebugBreeze { target: .None, jump_target: .None })), .GoalSelectors(.Some([])), .EntityPaths(.None), .EntityBlockIntersections(.Some(2)),
+        .BeeHives(.None), .Pois(.None), .RedstoneWireOrientations(.Some(4)), .VillageSections, .Raids(.Some([sample_pos()])), .Structures(.None), .GameEventListeners(.Some(8)), .NeighborUpdates(.Some(sample_pos())), .GameEvents(.None),
+    ]
+}
