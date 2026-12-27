@@ -39,6 +39,11 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `place x y z face` | uses the held item on that face of the block |
 | `hold slot` | 0 to 8 |
 | `creative slot item[components] count` | container slot (hotbar is 36 to 44); count 0 clears it |
+| `click slot button kind`, `drag button slot...` | in the open window, with vanilla's kinds: `pickup`, `quick_move`, `swap`, `clone`, `throw`, `pickup_all`. Vanilla's own menus guess the outcome |
+| `pick slot index` | chooses an item in a bundle |
+| `button n`, `rename text`, `trade n` | what windows have besides slots |
+| `key action` | `swap_item_with_offhand`, `drop_item`, `drop_all_items` |
+| `window`, `close` | reports or closes the open window |
 | `click` | clicks the last chat line where it runs a command |
 | `swing`, `sneak on\|off`, `respawn` | |
 | `block x y z` | reports the block from the received chunks |
@@ -66,6 +71,10 @@ Events on stdout, one JSON object per line with an `event` field:
 | `chunk`, `chunk_unloaded` | `x z` |
 | `block_change` | `x y z state` |
 | `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |
+| `opened`, `closed`, `content` | `id kind title`, and `size` for the content |
+| `slot`, `cursor` | `item`, `before`: the server put a guess right or changed something. `slot_confirmed` if it changed nothing |
+| `window_data`, `trades` | `property value`, `offers` |
+| `window` | `id kind slots cursor`, the answer to `window` |
 | `sent`, `block_ack` | `sequence` ties a `break` or `place` to its answer |
 | `health`, `game_event`, `status` | |
 | `shown` | `type data`: titles, sounds, particles, boards, teams, tab list, time, border, packs and cookies, with every field |

@@ -9,7 +9,7 @@ gen:
     cd .cache/gen && {{blood}} build gen.main -o ../bloodyhell-gen
     .cache/bloodyhell-gen
 
-# Points a second worktree at this checkout's downloads.
+# Points a second worktree at this checkout's downloads. Servers built here stay apart, or worktrees would run each other's.
 share from:
     mkdir -p .cache
     for f in {{from}}/.cache/*; do case "$f" in */gen|*/copy|*/dev|*/bloodyhell-*) ;; *) ln -sfn "$f" .cache/ ;; esac; done

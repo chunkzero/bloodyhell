@@ -5,7 +5,7 @@
 | Input | Source | License | What we take |
 | --- | --- | --- | --- |
 | `server.jar` | Mojang, Java server 26.4.1 | [Minecraft EULA](https://www.minecraft.net/en-us/eula), not open | What its own data generator reports: registries, tags, packet ids |
-| `minestom-data.jar` | [MinestomDataGenerator](https://github.com/Minestom/MinestomDataGenerator) 26.4.1-rv1 | Apache-2.0 in the published package, MIT in the repository | Properties of blocks and their states, sizes of entities |
+| `minestom-data.jar` | [MinestomDataGenerator](https://github.com/Minestom/MinestomDataGenerator) 26.4.1-rv1 | Apache-2.0 in the published package, MIT in the repository | Properties of blocks and their states, sizes of entities, how items stack, wear out and are worn |
 | `geyser_blocks.nbt` | [GeyserMC/mappings](https://github.com/GeyserMC/mappings) `blocks.nbt` | MIT | The Bedrock block for each Java state |
 | `geyser_items.json` | GeyserMC/mappings `items.json` | MIT | The Bedrock item and damage value for each Java item |
 | `geyser_biomes.json` | GeyserMC/mappings `biomes.json` | MIT | The Bedrock id for each Java biome |
@@ -14,6 +14,7 @@
 | `bedrock_biomes.json` | GeyserMC/Geyser `stripped_biome_definitions.json` | MIT | Bedrock's biome definitions, without chunk generation |
 | `bedrock_blockStates.json` | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) `bedrock/1.26.70` | MIT | The order of Bedrock's block states |
 | `bedrock_items.nbt` | [df-mc/dragonfly](https://github.com/df-mc/dragonfly) `vanilla_items.nbt` | MIT | Bedrock's items: name, id, version and components |
+| `bedrock_creative.nbt` | df-mc/dragonfly `creative_items.nbt` | MIT | The items and groups of Bedrock's creative inventory |
 | `bedrock_vanilla_blocks.nbt` | df-mc/dragonfly `data_driven_blocks.nbt` | MIT | The vanilla blocks start_game has to describe |
 | `bedrock_voxel_shapes.nbt` | df-mc/dragonfly `voxel_shapes.nbt` | MIT | Bedrock's block shapes |
 | `geyser_sounds.json` | GeyserMC/mappings `sounds.json` | MIT | The Bedrock sound for each Java sound |

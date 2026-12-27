@@ -28,17 +28,27 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
             let soft = if s.entities.get_view(id) is .Some(e) { s.block(e.world, block_pos(a.pos)).kind().hardness == 0.0 } else { false }
             if a.action is .Finish || (a.action is .Start && (creative || soft)) { s.dig(mut g, id, block_pos(a.pos)) }
+            l.held_action(mut s, mut g, id, a.action)
             l.done = std.num.max(l.done, a.sequence)
         }
         .UseItemOn(u) => {
             if u.hand is .Main { s.use_block(mut g, id, block_pos(u.pos), face(u.face)) }
+            // The client has already taken one off.
+            if s.players.get_view(id) is .Some(p) { l.window.dirty.push(.Own(p.held)) }
             l.done = std.num.max(l.done, u.sequence)
         }
         .UseItem(u) => l.done = std.num.max(l.done, u.sequence),
-        .SetCreativeModeSlot(c) => {
-            let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
-            if creative && core_slot(c.slot.to_i32()) is .Some(i) { s.set_slot(id, i, stack(c.item)) }
+        .SetCreativeModeSlot(c) => l.create(mut s, mut g, id, c),
+        .ContainerClick(c) => l.click(mut s, mut g, id, c),
+        .ContainerClose(_) => {
+            l.window.turn()
+            s.closed(mut g, id)
         }
+        .ContainerButtonClick(b) => if b.container == l.window.id { s.input(mut g, id, .Button { index: b.button }) },
+        .RenameItem(r) => if r.name.len() <= 200 { s.input(mut g, id, .Rename { name: r.name.clone() }) },
+        .SelectTrade(t) => s.input(mut g, id, .Trade { index: t.trade }),
+        .SetBeacon(b) => s.input(mut g, id, .Beacon { primary: effect(b.primary), secondary: effect(b.secondary) }),
+        .BundleItemSelected(b) => l.window.picked = if b.item >= 0 && l.window.spot(b.slot) is .Some(at) { .Some((at, b.item.to_u32())) } else { .None },
         .KeepAlive(k) => l.kept(mut s, id, k.id),
         .ResourcePack(p) => s.pack_answered(mut g, id, p.id, match p.status {
             .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
@@ -65,28 +75,4 @@ priv fn Link.moved(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, a
 
 priv fn face(f: java.wire.Face) -> mc.Face {
     match f { .Down => .Down, .Up => .Up, .North => .North, .South => .South, .West => .West, .East => .East }
-}
-
-/// Java numbers a player's own window: armor from the helmet at 5, the inventory from 9, the hotbar at 36
-/// and the off hand at 45.
-fn core_slot(i: i32) -> Option<u32> {
-    let at = if i >= 36 && i < 45 { i - 36 } else if i >= 9 && i < 36 { i } else if i >= 5 && i < 9 { 44 - i } else if i == 45 { 40i32 } else { return .None }
-    .Some(at.to_u32())
-}
-
-fn window_slot(i: u32) -> i16 {
-    (if i < 9 { i + 36 } else if i < 36 { i } else if i < 40 { 44 - i } else { 45 }).to_i16()
-}
-
-fn stack(s: java.wire.Slot) -> bloodyhell.Stack {
-    let .Of(s) = s else { return bloodyhell.Stack {} }
-    match mc.Item.from_id(s.item.to_i64()) {
-        .Some(item) if s.count > 0 => bloodyhell.Stack { item, count: std.num.min(s.count, 99).to_u8() },
-        _ => bloodyhell.Stack {},
-    }
-}
-
-test "window slots go both ways" {
-    for i in 0..41u32 { assert core_slot(window_slot(i).to_i32()) == .Some(i) }
-    assert core_slot(5) == .Some(39) && core_slot(0) is .None && core_slot(-999) is .None
 }

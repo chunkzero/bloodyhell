@@ -112,13 +112,13 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Item stack | Immutable, builder, amount, custom tags, NBT | 1 | same, ids mapped |
-| Data components | 123 typed components: name, lore, model, food, tool, weapon, equippable, dyes, fireworks, books, maps... | 2 | some, as NBT or item definitions |
-| Inventories | Every window type, plus typed anvil, beacon, brewing, enchanting, furnace and villager | 1 | most |
-| Player inventory | Armor, offhand, crafting slots, cursor | 1 | same |
-| Clicks | All of them: left, right, shift, drag, double, number keys, drop, bundle; before and after events | 1 | differs: request system |
-| Transactions | Add, take or replace with all-or-nothing options | 1 | same |
-| Shared and custom inventories | Several viewers, titles, properties | 1 | same, no font-drawn menus |
+| ✅ Item stack | Immutable, builder, amount, custom tags, NBT | 1 | same, ids mapped |
+| Data components | 123 typed components: name, lore, model, food, tool, weapon, equippable, dyes, fireworks, books, maps... | 2 | name, lore, enchantments, damage, color and glint; no food, tool or attributes |
+| ✅ Inventories | Every window type, plus typed anvil, beacon, brewing, enchanting, furnace and villager | 1 | furnaces and brewing are real screens, the rest look like a chest |
+| ✅ Player inventory | Armor, offhand, crafting slots, cursor | 1 | same, without a crafting result |
+| ✅ Clicks | All of them: left, right, shift, drag, double, number keys, drop, bundle; before and after events | 1 | as requests of what moves where, without bundles |
+| ✅ Transactions | Add, take or replace with all-or-nothing options | 1 | same |
+| ✅ Shared and custom inventories | Several viewers, titles, properties | 1 | same, no font-drawn menus |
 | Enchantments, trims, patterns, instruments, songs | Custom ones through registries | 3 | differs |
 | Recipes | Recipe book and displays; you do the crafting | 3 | differs |
 

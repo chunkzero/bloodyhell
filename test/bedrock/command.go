@@ -76,7 +76,7 @@ func (b *bot) command(verb, rest string) error {
 			return errors.New("expected a slot from 0 to 8")
 		}
 		b.held = int(n[0])
-		item, slot := b.hotbar[b.held], byte(b.held)
+		item, slot := b.win.items[place{0, uint32(b.held)}], byte(b.held)
 		b.send(&packet.MobEquipment{EntityRuntimeID: b.self, NewItem: item, InventorySlot: slot, HotBarSlot: slot})
 		emit("held", fields{"slot": b.held, "item": b.items[item.Stack.NetworkID], "count": item.Stack.Count})
 	case "sneak":
@@ -135,6 +135,22 @@ func (b *bot) command(verb, rest string) error {
 			return errors.New("expected JSON, close or busy")
 		}
 		b.send(response)
+	case "request":
+		return b.ask(rest)
+	case "inventory":
+		b.send(&packet.Interact{ActionType: packet.InteractActionOpenInventory, TargetEntityRuntimeID: b.self})
+	case "close":
+		b.closeWindow()
+	case "window":
+		b.report()
+	case "throw":
+		n, err := numbers(rest, 1, 1)
+		if err != nil {
+			return err
+		}
+		b.throw(uint16(n[0]))
+	case "offhand":
+		b.send(&packet.PlayerAction{EntityRuntimeID: b.self, ActionType: protocol.PlayerActionSwapOffhand})
 	default:
 		return errors.New("unknown command")
 	}
@@ -220,7 +236,7 @@ func (b *bot) breakBlock(pos protocol.BlockPos, ticks int) {
 	}
 	finish := func(pk *packet.PlayerAuthInput) {
 		act(pk, protocol.PlayerActionPredictDestroyBlock)
-		item := b.hotbar[b.held]
+		item := b.win.items[place{0, uint32(b.held)}]
 		if item.Stack.Count == 0 {
 			return
 		}
@@ -269,7 +285,7 @@ func (b *bot) place(pos protocol.BlockPos, face int32) error {
 		b.swing(packet.AnimateSwingSourceBuild)
 		b.send(&packet.InventoryTransaction{TransactionData: &protocol.UseItemTransactionData{
 			ActionType: protocol.UseItemActionClickBlock, TriggerType: protocol.TriggerTypePlayerInput,
-			BlockPosition: pos, BlockFace: face, HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held],
+			BlockPosition: pos, BlockFace: face, HotBarSlot: int32(b.held), HeldItem: b.win.items[place{0, uint32(b.held)}],
 			Position: pk.Position, ClickedPosition: point, BlockRuntimeID: b.terrain.networkID(clicked),
 			ClientPrediction: protocol.ClientPredictionSuccess,
 		}})

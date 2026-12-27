@@ -1,0 +1,326 @@
+/// The window a Bedrock client has open, and its item stack requests.
+namespace bedrock
+
+struct Window {
+    /// Of an open inventory. 0 is the player's own.
+    id: u8 = 0
+    kind: bedrock.wire.ContainerKind = .Inventory
+    /// Names a screen that isn't tied to a block, or 0.
+    session: u64 = 0
+    /// Where the client was shown a block to go with the screen.
+    block: Option<mc.BlockPos> = .None
+    /// The client opened its own inventory. Opening it twice crashes it.
+    own: bool = false
+    /// The client still has to say that a screen the server ended is gone. The next one has to wait for that.
+    waiting: bool = false
+    shown: Map<bloodyhell.Slot, Shown> = Map.new()
+    dirty: Vec<bloodyhell.Slot> = []
+    /// Taken from the creative list, but not yet put anywhere.
+    created: bloodyhell.Stack = bloodyhell.Stack {}
+    sessions: u64 = 0
+    ids: i32 = 0
+}
+
+/// What the client has in a slot.
+struct Shown {
+    stack: bloodyhell.Stack
+    /// The server's name for it, or 0 for nothing.
+    id: i32 = 0
+    /// The request that last changed it. Until the client hears its outcome, it uses this as the name.
+    request: i32 = 0
+}
+
+const HAND: bloodyhell.Slot = .Own(bloodyhell.CURSOR)
+
+/// Bedrock counts a brewing stand's ingredient first.
+const BREWING: [u32; 5] = [3, 0, 1, 2, 4]
+
+priv fn Window.spot(w: Window, at: bedrock.wire.StackSlot) -> Option<bloodyhell.Slot> {
+    let i = at.slot.to_u32()
+    .Some(match at.container.slot {
+        .HotbarAndInventory | .Hotbar | .Inventory if i < 36 => .Own(i),
+        .Armor if i < 4 => .Own(39 - i),
+        .Offhand => .Own(bloodyhell.OFF_HAND),
+        .Cursor => HAND,
+        .CraftingInput if i >= 28 && i < 32 => .Own(bloodyhell.CRAFTING + i - 28),
+        .BrewingInput | .BrewingResult | .BrewingFuel if w.kind is .BrewingStand && i < 5 => .Window(BREWING[i]),
+        .VirtualContainer | .FurnaceFuel | .FurnaceIngredient | .FurnaceResult | .BlastFurnaceIngredient | .SmokerIngredient if w.id != 0 => .Window(i),
+        _ => return .None,
+    })
+}
+
+/// The window and slot of a spot. What a crafting grid gives isn't shown, as the client goes by recipes.
+priv fn Window.place(w: Window, at: bloodyhell.Slot) -> Option<(u32, u32)> {
+    match at {
+        .Own(i) => if i < 36 { .Some((0, i)) } else if i < 40 { .Some((120, 39 - i)) } else if i == bloodyhell.OFF_HAND { .Some((119, 0)) } else if i < bloodyhell.CRAFTED { .Some((124, i - bloodyhell.CRAFTING + 28)) } else if i == bloodyhell.CURSOR { .Some((124, 0)) } else { .None },
+        .Window(_) if w.id == 0 => .None,
+        .Window(i) => .Some((w.id.to_u32(), if w.kind is .BrewingStand { [1u32, 2, 3, 0, 4][i % 5] } else { i })),
+    }
+}
+
+priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Slot) -> bloodyhell.Stack {
+    let .Some(p) = s.players.get_view(id) else { return bloodyhell.Stack {} }
+    match at {
+        .Own(i) => p.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {},
+        .Window(i) => if p.open is .Some(open) && s.inventories.get_view(open) is .Some(w) { w.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {} } else { bloodyhell.Stack {} },
+    }
+}
+
+/// Notes what a slot is about to show and names it. A stack that only grew or shrank keeps its name.
+priv fn Window.name(mut w: Window, at: bloodyhell.Slot, stack: bloodyhell.Stack, request: i32 = 0) -> i32 {
+    let id: i32 = 0
+    if !stack.is_empty() {
+        if w.shown.get_view(at) is .Some(old) && old.stack.matches(stack) { id = old.id }
+        if id == 0 {
+            w.ids = w.ids % 2_000_000_000 + 1
+            id = w.ids
+        }
+    }
+    w.shown.insert(at, Shown { stack: stack.counted(stack.count), id, request })
+    id
+}
+
+/// The client may show something else there, so it is sent again.
+fn Window.forget(mut w: Window, at: bloodyhell.Slot) {
+    let _ = w.shown.remove(at)
+    w.dirty.push(at)
+}
+
+priv fn Link.content(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, spots: [bloodyhell.Slot]) -> Vec<bedrock.wire.Item> {
+    let out: Vec<bedrock.wire.Item> = []
+    for at in spots {
+        let stack = look(s, id, at)
+        out.push(item(stack, l.window.name(at, stack)))
+    }
+    out
+}
+
+fn Link.show_own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let all: Vec<(u32, Vec<bloodyhell.Slot>)> = [(0, [.Own(i) for i in 0..36u32]), (120, [.Own(39 - i) for i in 0..4u32]), (119, [.Own(bloodyhell.OFF_HAND)])]
+    for w in all { l.send(bedrock.wire.packet.InventoryContent { window: w.0, items: l.content(s, id, w.1) }) }
+}
+
+/// Sends the slots that changed, unless the client already shows them right.
+fn Link.show_slots(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    for at in std.mem.take(mut l.window.dirty) {
+        let now = look(s, id, at)
+        if l.window.shown.get_view(at) is .Some(old) && old.stack == now.counted(now.count) { continue }
+        let .Some((window, slot)) = l.window.place(at) else { continue }
+        l.send(bedrock.wire.packet.InventorySlot { window, slot, item: item(now, l.window.name(at, now)) })
+    }
+}
+
+fn Link.open_own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if l.window.own || l.window.waiting || l.window.id != 0 { return }
+    l.window.own = true
+    l.send(bedrock.wire.packet.ContainerOpen { window: 0, kind: .Inventory, pos: e.pos.at.block() })
+}
+
+/// Shows what the player has open now, once what was on the screen before is gone.
+fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    if l.window.id != 0 || l.window.own { l.close(s, id) }
+    if l.window.waiting { return }
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some(open) = p.open else { return }
+    let .Some(i) = s.inventories.get_view(open) else { return }
+    let .Some(e) = s.entities.get_view(id) else { return }
+    l.window.sessions += 1
+    let window = (l.window.sessions % 99).to_u8() + 1
+    l.window.id = window
+    let slots = i.slots.len().to_u32()
+    let block: Option<(mc.Block, bedrock.wire.ContainerKind, str)> = match i.kind.name() {
+        "furnace" => .Some((mc.block.FURNACE, .Furnace, "Furnace")),
+        "blast_furnace" => .Some((mc.block.BLAST_FURNACE, .BlastFurnace, "BlastFurnace")),
+        "smoker" => .Some((mc.block.SMOKER, .Smoker, "Smoker")),
+        "brewing_stand" => .Some((mc.block.BREWING_STAND, .BrewingStand, "BrewingStand")),
+        _ => .None,
+    }
+    let title = i.title.to_legacy()
+    let .Some((block, kind, name)) = block else {
+        if title.len() > 256 { title = title[..std.text.floor_char_boundary(title, 256)].clone() }
+        l.window.kind = .VirtualContainer
+        l.window.session = l.window.sessions
+        let items = l.content(s, id, [.Window(n) for n in 0..slots])
+        return l.send(bedrock.wire.packet.VirtualContainerOpen { window, session: l.window.session, title, items })
+    }
+    // These screens need their block, so the client is shown one above the player's head.
+    let at = e.pos.at.block()
+    let pos = mc.BlockPos.new(at.x, at.y + 3, at.z)
+    l.window.kind = kind
+    l.window.block = .Some(pos)
+    l.send(bedrock.wire.packet.UpdateBlock { pos, block: block_id(block).to_u32() })
+    l.send(bedrock.wire.packet.BlockActorData { pos, nbt: .Compound([
+        ("id", .Str(name)), ("x", .Int(pos.x)), ("y", .Int(pos.y)), ("z", .Int(pos.z)), ("CustomName", .Str(title)),
+    ]) })
+    l.send(bedrock.wire.packet.ContainerOpen { window, kind, pos })
+    let order: Vec<bloodyhell.Slot> = [.Window(if kind is .BrewingStand { BREWING[n] } else { n }) for n in 0..slots]
+    l.send(bedrock.wire.packet.InventoryContent { window: window.to_u32(), items: l.content(s, id, order) })
+    l.show_status(s, open)
+}
+
+/// Asks the client to end the screen it shows.
+fn Link.close(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    if l.window.id == 0 && !l.window.own { return }
+    if l.window.session != 0 { l.send(bedrock.wire.packet.VirtualContainerClose { session: l.window.session, kind: .Request, cause: .ServerRequested }) } else {
+        l.send(bedrock.wire.packet.ContainerClose { window: l.window.id, kind: l.window.kind, by_server: true })
+    }
+    l.window.waiting = true
+    l.end(s, id)
+}
+
+/// Forgets the screen and takes its block away.
+priv fn Link.end(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    if l.window.block is .Some(pos) && s.entities.get_view(id) is .Some(e) {
+        l.send(bedrock.wire.packet.UpdateBlock { pos, block: block_id(s.block(e.world, pos)).to_u32() })
+    }
+    l.window.id = 0
+    l.window.kind = .Inventory
+    l.window.session = 0
+    l.window.block = .None
+    l.window.own = false
+    l.window.dirty.retain { at => at is .Own(_) }
+    l.window.shown.retain { at, _ => at is .Own(_) }
+}
+
+/// The client says that a screen is gone: one the server ended, or one the player did.
+fn Link.closed<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, window: u8, kind: bedrock.wire.ContainerKind) {
+    if l.window.waiting { return l.ended(s, id) }
+    l.send(bedrock.wire.packet.ContainerClose { window, kind: if window == l.window.id { l.window.kind } else { kind } })
+    // 255 is for a screen that couldn't open.
+    if l.window.session != 0 || (window != l.window.id && window != 255) { return }
+    l.end(s, id)
+    s.closed(mut g, id)
+}
+
+fn Link.closed_virtual<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, session: u64) {
+    l.send(bedrock.wire.packet.VirtualContainerClose { session, kind: .Confirmed })
+    if l.window.waiting { return l.ended(s, id) }
+    if session == 0 || session != l.window.session { return }
+    l.end(s, id)
+    s.closed(mut g, id)
+}
+
+/// The next one may have been waiting.
+priv fn Link.ended(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    l.window.waiting = false
+    l.open(s, id)
+}
+
+fn Link.show_status(mut l: Link, s: bloodyhell.Server, inventory: bloodyhell.InventoryId) {
+    let .Some(i) = s.inventories.get_view(inventory) else { return }
+    if l.window.block.is_none() { return }
+    let values: Vec<i32> = match i.status {
+        // The client measures progress in the ticks that its own recipes take.
+        .Furnace { fuel, full_fuel, done, needed } => {
+            let whole = if l.window.kind is .Furnace { 200i32 } else { 100 }
+            [if needed > 0 { done.to_i32() * whole / needed.to_i32() } else { 0 }, fuel.to_i32(), full_fuel.to_i32()]
+        }
+        .Brewing { left, fuel } => [left.to_i32(), fuel.to_i32(), 20],
+        _ => [],
+    }
+    for n in 0..values.len() { l.send(bedrock.wire.packet.ContainerSetData { window: l.window.id, key: n.to_i32(), value: values[n] }) }
+}
+
+/// Does what a request asks for, step by step. If one is refused the client undoes them all, and is then sent the
+/// slots that were touched as they are.
+fn Link.request<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, r: bedrock.wire.StackRequest) {
+    let touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Slot)> = []
+    // What the client expects to see afterwards.
+    let guess: Map<bloodyhell.Slot, bloodyhell.Stack> = Map.new()
+    let ok = r.actions.len() <= 128
+    for a in r.actions { ok = ok && l.act(mut s, mut g, id, a, mut touched, mut guess) }
+    l.window.created = bloodyhell.Stack {}
+    if !ok {
+        for t in touched { l.window.forget(t.1) }
+        return l.send(bedrock.wire.packet.ItemStackResponse { results: [bedrock.wire.StackResult { status: .Error, request: r.id }] })
+    }
+    let containers: Vec<bedrock.wire.ContainerResult> = []
+    for t in touched {
+        let now = look(s, id, t.1)
+        let stack_id = l.window.name(t.1, now, r.id)
+        // The response has no place for what the stack is, only for how many.
+        if guess.get_cloned(t.1) != .Some(now.counted(now.count)) { l.window.forget(t.1) }
+        let slot = bedrock.wire.StackSlotResult {
+            slot: t.0.slot, hotbar_slot: t.0.slot, count: now.count, stack_id: if stack_id == 0 { .None } else { .Some(stack_id) },
+            durability_correction: now.more().damage.to_i32(),
+        }
+        containers.push(bedrock.wire.ContainerResult { container: t.0.container.clone(), slots: [slot] })
+    }
+    l.send(bedrock.wire.packet.ItemStackResponse { results: [bedrock.wire.StackResult { request: r.id, containers: .Some(containers) }] })
+}
+
+priv fn Link.act<G: bloodyhell.Game>(
+    mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.StackAction, mut touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Slot)>,
+    mut guess: Map<bloodyhell.Slot, bloodyhell.Stack>,
+) -> bool {
+    let creative = s.players.get_view(id) is .Some(p) && p.mode is .Creative
+    match a {
+        .CraftCreative { item, .. } => {
+            l.window.created = creative_stack(item)
+            return creative && !l.window.created.is_empty()
+        }
+        // Comes with every block broken, for tools to wear out.
+        .MineBlock { .. } | .ResultsDeprecated { .. } | .Consume { .. } => return true,
+        _ => (),
+    }
+    let (from, to, count): (bedrock.wire.StackSlot, Option<bedrock.wire.StackSlot>, u8) = match a {
+        .Take { count, from, to } | .Place { count, from, to } => (from.clone(), .Some(to.clone()), count),
+        .Swap { from, to } => (from.clone(), .Some(to.clone()), 0),
+        .Drop { count, from, .. } | .Destroy { count, from } => (from.clone(), .None, count),
+        _ => return false,
+    }
+    let made = from.container.slot is .CreatedOutput
+    let spots: Vec<bloodyhell.Slot> = []
+    let slots: Vec<bedrock.wire.StackSlot> = [from.clone()]
+    if to is .Some(to) { slots.push(to.clone()) }
+    for slot in slots {
+        if made && slot.container.slot is .CreatedOutput { continue }
+        let .Some(at) = l.window.spot(slot) else { return false }
+        spots.push(at)
+        if guess.contains(at) { continue }
+        let known = if l.window.shown.get_view(at) is .Some(x) { slot.stack_id == x.id || (slot.stack_id < 0 && slot.stack_id == x.request) } else { slot.stack_id == 0 && look(s, id, at).is_empty() }
+        touched.push((slot.clone(), at))
+        guess.insert(at, look(s, id, at))
+        if !known { return false }
+    }
+    let at = spots[0]
+    let there = guess.get_cloned(at) ?? bloodyhell.Stack {}
+    if made {
+        // Creative players make as many as they like.
+        if to.is_none() || l.window.created.is_empty() || !(there.is_empty() || there.matches(l.window.created)) { return false }
+        let n = std.num.min(there.count.to_u32() + count.to_u32(), l.window.created.limit().to_u32()).to_u8()
+        let stack = l.window.created.counted(n)
+        guess.insert(at, stack.clone())
+        return s.click(mut g, id, .Create { at, stack })
+    }
+    let less = there.counted(there.count - std.num.min(there.count, count))
+    let click: bloodyhell.Click = match a {
+        .Drop { .. } => .Drop { at, count },
+        .Destroy { .. } => .Destroy { at, count },
+        .Swap { .. } => .Swap { at, with: spots[1] },
+        _ => .Move { from: at, to: spots[1], count },
+    }
+    if a is .Swap { .. } {
+        guess.insert(at, guess.get_cloned(spots[1]) ?? bloodyhell.Stack {})
+        guess.insert(spots[1], there)
+    } else {
+        guess.insert(at, less)
+        if spots.len() > 1 {
+            let had = guess.get_cloned(spots[1]) ?? bloodyhell.Stack {}
+            guess.insert(spots[1], there.counted(std.num.min(had.count.to_u32() + count.to_u32(), 255).to_u8()))
+        }
+    }
+    s.click(mut g, id, click)
+}
+
+/// The key that throws out what is held is told as two changes: one of the slot, one of the world.
+fn Link.throw<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, actions: [bedrock.wire.InventoryAction]) {
+    let (at, count): (Option<u32>, u16) = (.None, 0)
+    for a in actions {
+        if a.source is .World { count = a.after.count } else if a.window == .Some(0) && a.slot < 36 { at = .Some(a.slot) }
+    }
+    let .Some(i) = at else { return }
+    if actions.len() == 2 && count > 0 { let _ = s.click(mut g, id, .Drop { at: .Own(i), count: std.num.min(count, 255).to_u8() }) }
+    l.window.forget(.Own(i))
+}

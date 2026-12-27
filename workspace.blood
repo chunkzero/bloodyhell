@@ -2,6 +2,7 @@ Workspace {
     members: [
         "mc", "data", "core", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "dev",
         "examples/room",
+        "examples/shop",
         "examples/mobs",
         "examples/commands",
         "examples/show",

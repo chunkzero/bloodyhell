@@ -8,7 +8,7 @@ struct Input { file: str, sha256: str, url: str }
 
 const JAVA: str = "26.4.1"
 
-const INPUTS: [Input; 17] = [
+const INPUTS: [Input; 18] = [
     Input {
         file: "server.jar",
         sha256: "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
@@ -38,6 +38,11 @@ const INPUTS: [Input; 17] = [
         file: "bedrock_items.nbt",
         sha256: "266ebcc21dc1a211e60ebff442edd76d194fa9ac51a4fce3ad937959d01905d0",
         url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/world/vanilla_items.nbt",
+    },
+    Input {
+        file: "bedrock_creative.nbt",
+        sha256: "3b237f08287e8c0a15cc3ba6e3ae929f118463ab16bbe404594942ae96196e5b",
+        url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/item/creative/creative_items.nbt",
     },
     Input {
         file: "bedrock_vanilla_blocks.nbt",

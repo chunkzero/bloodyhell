@@ -23,6 +23,7 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<
         if watched { tap(mut l, s, mut g, id, cache.bytes.view_range(from, to)) } else { l.output.push_bytes(cache.bytes.view_range(from, to)) }
         own(mut l, s, id, s.updates[i])
     }
+    l.show_slots(s, id)
     if l.done >= 0 {
         l.send(java.wire.server.BlockChangedAck { sequence: l.done })
         l.done = -1
@@ -64,9 +65,8 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             }
             l.send(java.wire.server.PlayerAbilities { abilities: abilities(p.mode) })
             l.send(java.wire.server.SetDefaultSpawnPosition { spawn: java.wire.WorldPos { world: "bloodyhell:${world.raw}", pos: wire_pos(at.at.block()) } })
-            let items: Vec<java.wire.Slot> = Vec.from_fn(46) { _ => .Empty }
-            for i in 0..p.slots.len() { items[window_slot(i.to_u32()).to_u64()] = slot(p.slots[i]) }
-            l.send(java.wire.server.ContainerSetContent { items })
+            l.window = Window {}
+            l.show_window(s, id)
             l.send(java.wire.server.SetHeldSlot { slot: p.held.to_i32() })
             l.teleport(at)
             // The client leaves the loading screen once it has this and the chunks around it.
@@ -77,10 +77,11 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send(java.wire.server.GameEvent { event: .ChangeGameMode, value: mode_id(m) })
             l.send(java.wire.server.PlayerAbilities { abilities: abilities(m) })
         }
-        .Slot { index } => {
-            let .Some(p) = s.players.get_view(id) else { return }
-            l.send(java.wire.server.ContainerSetSlot { slot: window_slot(index), item: slot(p.slots[index]) })
-        }
+        .Slot { index } => l.window.dirty.push(.Own(index)),
+        .Item { index, .. } => l.window.dirty.push(.Window(index)),
+        .Open { inventory } => l.open(s, id, inventory),
+        .Close { .. } => l.close(),
+        .Status { inventory } => l.show_status(s, inventory),
         .Kick { .. } => l.closing = true,
         _ => (),
     }
@@ -116,7 +117,7 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .CloseForm => put(mut o, java.wire.server.ClearDialog {}),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
-        .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } => (),
+        .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } => (),
     }
 }
 
@@ -203,8 +204,6 @@ fn synced_id(registry: str, entry: str) -> i32 {
 priv fn dimension(d: bloodyhell.Dimension) -> i32 {
     synced_id("dimension_type", match d { .Overworld => "overworld", .Nether => "the_nether", .End => "the_end" })
 }
-
-fn slot(s: bloodyhell.Stack) -> java.wire.Slot { if s.is_empty() { .Empty } else { .Of(java.wire.Stack { item: s.item.id.to_i32(), count: s.count.to_i32() }) } }
 
 fn mode(m: bloodyhell.GameMode) -> java.wire.GameMode {
     match m { .Survival => .Survival, .Creative => .Creative, .Adventure => .Adventure, .Spectator => .Spectator }

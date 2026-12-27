@@ -13,6 +13,7 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 | `blood check`, `blood test PACKAGE` | |
 | `just dev room` | runs `examples/room` and reloads it on save |
 | `test/room.sh` | a Java and a Bedrock client play in the room, across a reload. About 15 s |
+| `test/shop.sh` | the same two buy in a shop and click in shared windows, in `examples/shop` |
 | `test/java/run.sh`, `test/bedrock/run.sh` | the independent clients and packet decoders behind it |
 
 ## Modules

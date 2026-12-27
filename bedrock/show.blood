@@ -27,6 +27,7 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
         }
         l.tag(s, id, s.updates[i])
     }
+    l.show_slots(s, id)
 }
 
 /// What only this player gets, because it depends on them.
@@ -48,14 +49,13 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send_ready(162, bedrock.data.ITEM_REGISTRY)
             l.send_ready(122, bedrock.data.BIOMES)
             l.send_ready(119, bedrock.data.ACTORS)
-            l.send(bedrock.wire.packet.CreativeContent {})
+            l.send(creative_content())
             l.send(abilities(id, p.mode))
             l.send(bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [
                 attribute("minecraft:health", 20.0, 20.0), attribute("minecraft:player.hunger", 20.0, 20.0), attribute("minecraft:movement", 0.1, 1.0),
             ] })
             l.send(bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id) })
-            l.send(bedrock.wire.packet.InventoryContent { window: 0, items: [item(x) for x in p.slots[0..36]] })
-            for i in 36..41u32 { l.slot(p, i) }
+            l.show_own(s, id)
         }
         .Teleport { at } => l.teleport(id, at),
         // We send a square of chunks and this is a circle, so it goes around the corners.
@@ -64,17 +64,16 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send(bedrock.wire.packet.SetPlayerGameType { mode: mode(m) })
             l.send(abilities(id, m))
         }
-        .Slot { index } => l.slot(p, index),
+        .Slot { index } => l.window.dirty.push(.Own(index)),
+        .Item { index, .. } => l.window.dirty.push(.Window(index)),
+        .Open { .. } => l.open(s, id),
+        .Close { .. } => l.close(s, id),
+        .Status { inventory } => l.show_status(s, inventory),
         .Display(d) => own_display(mut l, s, id, d),
         .Answer { text, ok } => l.answer(text, ok),
         .Kick { why } => l.refuse(why),
         _ => (),
     }
-}
-
-priv fn Link.slot(mut l: Link, p: bloodyhell.Player, index: u32) {
-    let (window, slot): (u32, u32) = if index < 36 { (0, index) } else if index < 40 { (120, 39 - index) } else { (119, 0) }
-    l.send(bedrock.wire.packet.InventorySlot { window, slot, item: item(p.slots[index]) })
 }
 
 priv fn Link.teleport(mut l: Link, id: bloodyhell.EntityId, to: mc.Pos) {
@@ -116,7 +115,8 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
-        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } => (),
+        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. } | .Item { .. }
+        | .Status { .. } => (),
     }
 }
 
@@ -196,12 +196,6 @@ priv fn eyes(at: mc.Vec3) -> mc.Vec3 { mc.Vec3.new(at.x, at.y + EYES, at.z) }
 
 /// What Bedrock shows in the second layer of a block's place.
 priv fn water(b: mc.Block) -> mc.Block { if is_soaked(b) { mc.block.WATER } else { mc.block.AIR } }
-
-fn item(s: bloodyhell.Stack) -> bedrock.wire.Item {
-    if s.is_empty() { return bedrock.wire.Item {} }
-    let block = if mc.Block.find(s.item.name()) is .Some(b) { block_id(b).to_u32() } else { 0 }
-    bedrock.wire.Item { id: bedrock.data.ITEM[s.item.id].to_i32(), count: s.count.to_u16(), meta: bedrock.data.ITEM_DATA[s.item.id].to_u32(), block }
-}
 
 priv fn attribute(name: str, value: f32, max: f32) -> bedrock.wire.Attribute {
     bedrock.wire.Attribute { name: name.clone(), value, max, default: value, default_max: max }

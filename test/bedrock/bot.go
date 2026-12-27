@@ -60,7 +60,7 @@ type bot struct {
 	tick     uint64
 	flags    []int                           // Input flags for the next tick only.
 	queue    []func(*packet.PlayerAuthInput) // One action per tick.
-	hotbar   [9]protocol.ItemInstance
+	win      windows
 	held     int
 	request  int32
 	items    map[int32]string
@@ -92,6 +92,7 @@ func runBot(network, address, name string, radius int32, record string) int {
 	b := &bot{
 		name: name, radius: radius, pool: packet.NewServerPool(), exit: make(chan int, 1), terrain: newTerrain(),
 		items: map[int32]string{}, entities: map[uint64]*entity{}, listed: map[uuid.UUID]bool{}, request: 1,
+		win: windows{items: map[place]protocol.ItemInstance{}, undo: map[int32]map[place]protocol.ItemInstance{}},
 	}
 	if record != "" {
 		file, err := os.Create(record)
@@ -332,14 +333,6 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.CorrectPlayerMovePrediction:
 		b.move(b.self, pk.Position, pk.Rotation[1], pk.Rotation[0], pk.Rotation[1], "corrected")
 
-	case *packet.InventoryContent:
-		if pk.WindowID == protocol.WindowIDInventory {
-			copy(b.hotbar[:], pk.Content)
-		}
-	case *packet.InventorySlot:
-		if pk.WindowID == protocol.WindowIDInventory && pk.Slot < 9 {
-			b.hotbar[pk.Slot] = pk.NewItem
-		}
 	case *packet.SetPlayerGameType:
 		b.gameMode = pk.GameType
 		emit("game_mode", fields{"gameMode": pk.GameType})
@@ -386,6 +379,9 @@ func (b *bot) handle(pk packet.Packet) error {
 		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged:
 		emit("shown", fields{"type": nameOf(pk), "data": nameOf(pk) + fmt.Sprintf("%+v", reflect.ValueOf(pk).Elem())})
 	default:
+		if b.window(pk) {
+			return nil
+		}
 		emit("packet", fields{"type": nameOf(pk), "id": pk.ID()})
 	}
 	return nil

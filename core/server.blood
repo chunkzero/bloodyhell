@@ -17,6 +17,7 @@ pub struct Server {
     pub worlds: Map<WorldId, World>
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
+    pub inventories: Map<InventoryId, Inventory>
     pub bars: Map<BarId, BossBar> = Map.new()
     pub boards: Map<BoardId, Board> = Map.new()
     pub teams: Map<TeamId, Team> = Map.new()
@@ -34,7 +35,7 @@ pub struct Server {
 }
 
 pub fn Server.new() -> Server {
-    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), next: 1 }
+    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), inventories: Map.new(), next: 1 }
 }
 
 /// Something one or more players should see. Front ends turn it into packets of their edition.
@@ -60,6 +61,11 @@ pub enum Update {
     /// What it holds or wears changed.
     Worn { entity: EntityId }
     Slot { index: u32 }
+    Open { inventory: InventoryId }
+    Close { inventory: InventoryId }
+    /// A slot of the inventory they have open.
+    Item { inventory: InventoryId, index: u32 }
+    Status { inventory: InventoryId }
     Mode { mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }

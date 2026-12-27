@@ -24,3 +24,4 @@ Things this project had to work around. Nothing here has been reported to Blood.
 | 0.0.25 | `priv` functions of the same name in two files of a namespace are refused | Different names |
 | 0.0.25 | Slices have no `filter` or `contains` | Copy to a `Vec`, or a loop |
 | 0.0.25 | A closure can't move a captured value into a call | `.clone()` |
+| 0.0.25 | A function that calls itself from inside a closure it passes on gets through `blood check`, but building fails (`[solve] unsupported link: bad_callback`) | No closure on that path |
