@@ -232,6 +232,7 @@ fn climates(kind: str) -> bedrock.wire.packet.SyncActorProperty {
 }
 
 fn properties(e: bloodyhell.Entity) -> bedrock.wire.Properties {
+    if !CLIMATES.any({ k => k == bedrock.data.ACTOR[e.kind.id] }) { return bedrock.wire.Properties {} }
     for d in e.details { if d is .Cow(mc.CowVariant { id }) | .Pig(mc.PigVariant { id }) | .Chicken(mc.ChickenVariant { id }) {
         // Java's order is cold, temperate, warm.
         return bedrock.wire.Properties { ints: [bedrock.wire.IntProperty { index: 0, value: (id.to_i32() + 2) % 3 }] }
