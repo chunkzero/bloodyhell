@@ -1,0 +1,129 @@
+namespace java.wire
+
+/// A slot of an inventory.
+pub enum Slot {
+    Empty
+    Of(Stack)
+}
+
+/// `components` replace those that the item has by itself. `removed` has ids from the `data_component_type` registry.
+pub struct Stack {
+    pub item: i32
+    pub count: i32 = 1
+    pub components: Vec<Component> = []
+    pub removed: Vec<i32> = []
+}
+
+pub fn Slot.put(s: Slot, mut o: std.bytes.Bytes) {
+    let .Of(s) = s else { return mc.put_varint(mut o, 0) }
+    mc.put_varint(mut o, s.count)
+    if s.count <= 0 { return }
+    mc.put_varint(mut o, s.item)
+    s.put_components(mut o)
+}
+
+pub fn Slot.get(mut r: std.bytes.Reader, depth: u32 = 0) -> Option<Slot> {
+    let count = mc.get_varint(mut r)?
+    if count <= 0 { return .Some(.Empty) }
+    let s = Stack { item: mc.get_varint(mut r)?, count }
+    s.get_components(mut r, depth + 1)?
+    .Some(.Of(s))
+}
+
+/// The form without an empty case, as components and particles use it.
+pub fn Stack.put(s: Stack, mut o: std.bytes.Bytes) {
+    mc.put_varint(mut o, s.item)
+    mc.put_varint(mut o, s.count)
+    s.put_components(mut o)
+}
+
+pub fn Stack.get(mut r: std.bytes.Reader, depth: u32 = 0) -> Option<Stack> {
+    let item = mc.get_varint(mut r)?
+    let s = Stack { item, count: mc.get_varint(mut r)? }
+    s.get_components(mut r, depth + 1)?
+    .Some(s)
+}
+
+priv fn Stack.put_components(s: Stack, mut o: std.bytes.Bytes) {
+    s.put_counts(mut o)
+    for c in s.components { c.put(mut o) }
+    for id in s.removed { mc.put_varint(mut o, id) }
+}
+
+priv fn Stack.get_components(mut s: Stack, mut r: std.bytes.Reader, depth: u32) -> Option<()> {
+    let (set, removed) = get_counts(mut r)?
+    for _ in 0..set { s.components.push(Component.get(mut r, depth)?) }
+    for _ in 0..removed { s.removed.push(mc.get_varint(mut r)?) }
+    .Some(())
+}
+
+priv fn Stack.put_counts(s: Stack, mut o: std.bytes.Bytes) {
+    mc.put_varint(mut o, s.components.len().to_i32())
+    mc.put_varint(mut o, s.removed.len().to_i32())
+}
+
+priv fn get_counts(mut r: std.bytes.Reader) -> Option<(u64, u64)> {
+    let set = mc.get_varint(mut r)?
+    let removed = mc.get_varint(mut r)?
+    .Some((mc.get_count(r, set.to_i64())?, mc.get_count(r, removed.to_i64())?))
+}
+
+/// The form that creative clients send, where the size of each component comes before its value.
+pub fn put_creative_slot(mut o: std.bytes.Bytes, s: Slot) {
+    let .Of(s) = s else { return mc.put_varint(mut o, 0) }
+    mc.put_varint(mut o, s.count)
+    if s.count <= 0 { return }
+    mc.put_varint(mut o, s.item)
+    s.put_counts(mut o)
+    for c in s.components {
+        let raw = std.bytes.Bytes.new()
+        c.put(mut raw)
+        let value = std.bytes.Reader.new(raw)
+        if mc.get_varint(mut value) is .Some(id) { mc.put_varint(mut o, id) }
+        if mc.get_rest(mut value) is .Some(rest) { mc.put_bytes(mut o, rest) }
+    }
+    for id in s.removed { mc.put_varint(mut o, id) }
+}
+
+pub fn get_creative_slot(mut r: std.bytes.Reader) -> Option<Slot> {
+    let count = mc.get_varint(mut r)?
+    if count <= 0 { return .Some(.Empty) }
+    let s = Stack { item: mc.get_varint(mut r)?, count }
+    let (set, removed) = get_counts(mut r)?
+    for _ in 0..set {
+        let raw = std.bytes.Bytes.new()
+        mc.put_varint(mut raw, mc.get_varint(mut r)?)
+        raw.push_bytes(mc.get_bytes(mut r)?)
+        let whole = std.bytes.Reader.new(raw)
+        s.components.push(Component.get(mut whole)?)
+        if !whole.is_empty() { return .None }
+    }
+    for _ in 0..removed { s.removed.push(mc.get_varint(mut r)?) }
+    .Some(.Of(s))
+}
+
+/// What an entity wears in one place.
+pub struct Equipment {
+    pub slot: WornSlot
+    pub item: Slot
+}
+
+/// The high bit of a slot says that another one follows, so the list can't be empty.
+pub fn put_equipment(mut o: std.bytes.Bytes, items: Vec<Equipment>) {
+    for i in 0..items.len() {
+        let slot = std.bytes.Bytes.new()
+        items[i].slot.put(mut slot)
+        o.push_byte(if i + 1 < items.len() { slot.byte(0) | 0x80 } else { slot.byte(0) })
+        items[i].item.put(mut o)
+    }
+}
+
+pub fn get_equipment(mut r: std.bytes.Reader) -> Option<Vec<Equipment>> {
+    let items: Vec<Equipment> = []
+    loop {
+        let b = r.u8()?
+        let slot = std.bytes.Reader.new([b & 0x7f])
+        items.push(Equipment { slot: WornSlot.get(mut slot)?, item: Slot.get(mut r)? })
+        if b < 0x80 { return .Some(items) }
+    }
+}

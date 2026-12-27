@@ -1,0 +1,91 @@
+namespace java_wire_test
+
+priv fn add<T>(what: str, packets: Vec<T>, mut lines: Vec<str>, encode: fn(T, mut std.bytes.Bytes) -> ()) {
+    for p in packets {
+        let o = std.bytes.Bytes.new()
+        encode(p, mut o)
+        lines.push("$what ${std.enc.hex_str(o)}")
+    }
+}
+
+/// Every packet as `<state> <direction> <hex>`.
+pub fn samples() -> Vec<str> {
+    let id = java.wire.sample_id()
+    let text = java.wire.sample_text()
+    let nbt = java.wire.sample_nbt()
+    let lines: Vec<str> = []
+    // An X25519 key: the fixed start of its encoding, then the key itself.
+    let key = java.wire.unhex("302a300506032b656e032100${"07".repeat(32)}")
+    let handshake: Vec<java.wire.handshake.client.Any> = [.Intention(java.wire.handshake.client.Intention { host: "localhost", next: .Login })]
+    let status_out: Vec<java.wire.status.server.Any> = [
+        .StatusResponse(java.wire.status.server.StatusResponse { json: "{\"description\":\"hi\",\"players\":{\"max\":20,\"online\":3},\"version\":{\"name\":\"26.4.1\",\"protocol\":779}}" }),
+        .PongResponse(java.wire.status.server.PongResponse { time: 5 }),
+    ]
+    let status_in: Vec<java.wire.status.client.Any> = [.StatusRequest(java.wire.status.client.StatusRequest {}), .PingRequest(java.wire.status.client.PingRequest { time: 5 })]
+    let login_out: Vec<java.wire.login.server.Any> = [
+        .LoginDisconnect(java.wire.login.server.LoginDisconnect { reason: text.clone() }),
+        .LoginFinished(java.wire.login.server.LoginFinished { profile: java.wire.sample_profile(), session: id, options: java.wire.ConnectionOptions { compression: true } }),
+        .Key(java.wire.login.server.Key { salt: 4, public_key: key.clone(), authenticate: false }),
+        .SetupCompression(java.wire.login.server.SetupCompression {}),
+        .CustomQuery(java.wire.login.server.CustomQuery { id: 4, channel: "bloody:q" }),
+        .CookieRequest(java.wire.login.server.CookieRequest { key: "bloody:c" }),
+        .ApplyOptions(java.wire.login.server.ApplyOptions { options: java.wire.ConnectionOptions { encryption: true, compression: true } }),
+    ]
+    let login_in: Vec<java.wire.login.client.Any> = [
+        .Hello(java.wire.login.client.Hello { name: "Alice", id }),
+        .Key(java.wire.login.client.Key { public_key: key, signature: [9u8; 32].to_vec() }),
+        .CustomQueryAnswer(java.wire.login.client.CustomQueryAnswer { id: 4, data: .Some([]) }),
+        .LoginAcknowledged(java.wire.login.client.LoginAcknowledged {}),
+        .CookieResponse(java.wire.login.client.CookieResponse { key: "bloody:c", value: .Some([1, 2, 3]) }),
+        .OptionsApplied(java.wire.login.client.OptionsApplied {}),
+    ]
+    let config_out: Vec<java.wire.config.server.Any> = [
+        .FinishConfiguration(java.wire.config.server.FinishConfiguration {}),
+        .CookieRequest(java.wire.config.server.CookieRequest { key: "bloody:c" }),
+        .CustomPayload(java.wire.config.server.CustomPayload { channel: "minecraft:brand", data: [6, 98, 108, 111, 111, 100, 121] }),
+        .Disconnect(java.wire.config.server.Disconnect { reason: text.clone() }),
+        .KeepAlive(java.wire.config.server.KeepAlive { id: 6 }),
+        .Ping(java.wire.config.server.Ping { id: 7 }),
+        .ResetChat(java.wire.config.server.ResetChat {}),
+        .ResourcePackPop(java.wire.config.server.ResourcePackPop { id: .Some(id) }),
+        .ResourcePackPush(java.wire.config.server.ResourcePackPush { id, url: "http://localhost/pack.zip", sha1: "0123456789012345678901234567890123456789", required: true, prompt: .Some(text.clone()) }),
+        .UpdateTags(java.wire.config.server.UpdateTags { registries: [java.wire.TagRegistry { registry: "minecraft:item", tags: [java.wire.Tag { name: "bloody:t", ids: [5, 6] }] }] }),
+        .RegistryData(java.wire.config.server.RegistryData { registry: "minecraft:chat_type", entries: [java.wire.RegistryEntry { id: "minecraft:chat" }, java.wire.RegistryEntry { id: "bloody:x", data: .Some(nbt.clone()) }] }),
+        .PostEffects(java.wire.config.server.PostEffects { effects: ["minecraft:creeper"] }),
+        .StoreCookie(java.wire.config.server.StoreCookie { key: "bloody:c", value: [1, 2] }),
+        .Transfer(java.wire.config.server.Transfer { host: "localhost", port: 25570, properties: [java.wire.Pair { key: "a", value: "b" }] }),
+        .UpdateEnabledFeatures(java.wire.config.server.UpdateEnabledFeatures {}),
+        .SelectKnownPacks(java.wire.config.server.SelectKnownPacks { packs: [java.wire.Pack { owner: "minecraft", id: "core", version: "26.4.1" }] }),
+        .CustomReportDetails(java.wire.config.server.CustomReportDetails { details: [java.wire.Pair { key: "a", value: "b" }] }),
+        .ServerLinks(java.wire.config.server.ServerLinks { links: [java.wire.ServerLink { label: .Known(.Status), url: "http://localhost" }, java.wire.ServerLink { label: .Text(text.clone()), url: "http://localhost/2" }] }),
+        .ClearDialog(java.wire.config.server.ClearDialog {}),
+        .ShowDialog(java.wire.config.server.ShowDialog { dialog: notice() }),
+        .CodeOfConduct(java.wire.config.server.CodeOfConduct { text: "Be nice" }),
+        .Commands(java.wire.config.server.Commands { nodes: [java.wire.CommandNode { kind: .Root, children: [1] }, java.wire.CommandNode { kind: .Literal("hi"), executable: true }] }),
+    ]
+    let config_in: Vec<java.wire.config.client.Any> = [
+        .ClientInformation(java.wire.config.client.ClientInformation { info: java.wire.ClientInfo { locale: "de_de", view_distance: 12, chat: .System, chat_colors: false, skin: java.wire.SkinParts { cape: true, hat: true }, main_hand: .Left, text_filtering: true, listed: false, particles: .Minimal } }),
+        .CookieResponse(java.wire.config.client.CookieResponse { key: "bloody:c" }),
+        .CustomPayload(java.wire.config.client.CustomPayload { channel: "minecraft:brand", data: [1, 97] }),
+        .FinishConfiguration(java.wire.config.client.FinishConfiguration {}),
+        .KeepAlive(java.wire.config.client.KeepAlive { id: -6 }),
+        .Pong(java.wire.config.client.Pong { id: 7 }),
+        .ResourcePack(java.wire.config.client.ResourcePack { id, status: .Discarded }),
+        .SelectKnownPacks(java.wire.config.client.SelectKnownPacks { packs: [java.wire.Pack { owner: "minecraft", id: "core", version: "26.4.1" }] }),
+        .CustomClickAction(java.wire.config.client.CustomClickAction { id: "bloody:click", payload: nbt.clone() }),
+        .CustomClickAction(java.wire.config.client.CustomClickAction { id: "bloody:click" }),
+        .AcceptCodeOfConduct(java.wire.config.client.AcceptCodeOfConduct {}),
+    ]
+    add("handshake serverbound", handshake, mut lines) { p, mut o => p.encode(mut o) }
+    add("status clientbound", status_out, mut lines) { p, mut o => p.encode(mut o) }
+    add("status serverbound", status_in, mut lines) { p, mut o => p.encode(mut o) }
+    add("login clientbound", login_out, mut lines) { p, mut o => p.encode(mut o) }
+    add("login serverbound", login_in, mut lines) { p, mut o => p.encode(mut o) }
+    add("configuration clientbound", config_out, mut lines) { p, mut o => p.encode(mut o) }
+    add("configuration serverbound", config_in, mut lines) { p, mut o => p.encode(mut o) }
+    add("play clientbound", java.wire.server.samples(), mut lines) { p, mut o => p.encode(mut o) }
+    add("play serverbound", java.wire.client.samples(), mut lines) { p, mut o => p.encode(mut o) }
+    lines
+}
+
+pub fn notice() -> mc.Nbt { .Compound([("type", .Str("minecraft:notice")), ("title", .Str("Hello"))]) }

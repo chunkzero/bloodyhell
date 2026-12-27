@@ -1,0 +1,88 @@
+namespace java.wire
+
+/// A rectangle of a map, with one color per pixel, row by row.
+pub struct MapPatch {
+    pub width: u8
+    pub height: u8
+    pub x: u8 = 0
+    pub y: u8 = 0
+    pub colors: Vec<u8>
+}
+
+/// A width of zero is no patch.
+pub fn put_map_patch(mut o: std.bytes.Bytes, p: Option<MapPatch>) {
+    let .Some(p) = p else { return o.push_byte(0) }
+    for b in [p.width, p.height, p.x, p.y] { o.push_byte(b) }
+    mc.put_bytes(mut o, p.colors)
+}
+
+pub fn get_map_patch(mut r: std.bytes.Reader) -> Option<Option<MapPatch>> {
+    let width = r.u8()?
+    if width == 0 { return .Some(.None) }
+    let height = r.u8()?
+    let x = r.u8()?
+    let y = r.u8()?
+    .Some(.Some(MapPatch { width, height, x, y, colors: mc.get_bytes(mut r)? }))
+}
+
+/// A word of a command. `children` and `redirect` are places in the packet's list of nodes.
+pub struct CommandNode {
+    pub kind: NodeKind
+    pub children: Vec<i32> = []
+    /// Whether the command can end here.
+    pub executable: bool = false
+    /// Goes on with the children of another node.
+    pub redirect: Option<i32> = .None
+    /// The client asks before it runs this from a click.
+    pub restricted: bool = false
+}
+
+pub enum NodeKind {
+    Root
+    Literal(str)
+    Argument { name: str, parser: Parser, suggestions: Option<SuggestionSource> = .None }
+}
+
+pub fn CommandNode.put(n: CommandNode, mut o: std.bytes.Bytes) {
+    let bits: u8 = match n.kind {
+        .Root => 0,
+        .Literal(_) => 1,
+        .Argument { suggestions, .. } => if suggestions.is_some() { 0x12 } else { 2 },
+    }
+    if n.executable { bits |= 4 }
+    if n.redirect.is_some() { bits |= 8 }
+    if n.restricted { bits |= 0x20 }
+    o.push_byte(bits)
+    mc.put_varint(mut o, n.children.len().to_i32())
+    for c in n.children { mc.put_varint(mut o, c) }
+    if n.redirect is .Some(to) { mc.put_varint(mut o, to) }
+    match n.kind {
+        .Root => (),
+        .Literal(name) => mc.put_string(mut o, name),
+        .Argument { name, parser, suggestions } => {
+            mc.put_string(mut o, name)
+            parser.put(mut o)
+            if suggestions is .Some(s) { s.put(mut o) }
+        }
+    }
+}
+
+pub fn CommandNode.get(mut r: std.bytes.Reader) -> Option<CommandNode> {
+    let bits = r.u8()?
+    let children: Vec<i32> = []
+    let n = mc.get_varint(mut r)?
+    for _ in 0..mc.get_count(r, n.to_i64())? { children.push(mc.get_varint(mut r)?) }
+    let redirect: Option<i32> = if bits & 8 != 0 { .Some(mc.get_varint(mut r)?) } else { .None }
+    let kind: NodeKind = match bits & 3 {
+        0 => .Root,
+        1 => .Literal(mc.get_string(mut r)?),
+        2 => {
+            let name = mc.get_string(mut r)?
+            let parser = Parser.get(mut r)?
+            let suggestions: Option<SuggestionSource> = if bits & 0x10 != 0 { .Some(SuggestionSource.get(mut r)?) } else { .None }
+            .Argument { name, parser, suggestions }
+        }
+        _ => return .None,
+    }
+    .Some(CommandNode { kind, children, executable: bits & 4 != 0, redirect, restricted: bits & 0x20 != 0 })
+}

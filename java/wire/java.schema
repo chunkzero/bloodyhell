@@ -1,21 +1,1025 @@
-namespace java.wire be
+namespace java.wire be 48
 prim mc varint=i32 varlong=i64 string=str bool=bool bytes=Vec<u8> rest=Vec<u8> nbt=mc.Nbt
-prim java.wire text=mc.Text
+prim java.wire uuid=std.Uuid pos=java.wire.BlockPos angle=f32 velocity=java.wire.Vec3 opt_varint=Option<i32>
+prim java.wire text=mc.Text json_text=mc.Text sized_nbt=mc.Nbt creative_slot=java.wire.Slot
+prim java.wire metadata=Vec<java.wire.Meta> equipment=Vec<java.wire.Equipment> map_patch=Option<java.wire.MapPatch>
 
-type Property name:string value:string signature:?string
+# Basics
+
+type Vec3 x:f64=0.0 y:f64=0.0 z:f64=0.0
+type Vec3f x:f32=0.0 y:f32=0.0 z:f32=0.0
+type Vec3i x:varint=0 y:varint=0 z:varint=0
+type Quaternion x:f32=0.0 y:f32=0.0 z:f32=0.0 w:f32=1.0
+type Vec3b x:i8=0 y:i8=0 z:i8=0
+type WorldPos world:string pos:pos
+type Property name:string value:string signature:?string=.None
+type Profile id:uuid name:string properties:[]Property=[]
+type Pair key:string value:string
+type Pack owner:string id:string version:string
+
+enum Intent varint status=1 login transfer
+enum GameMode varint survival creative adventure spectator
+enum Difficulty varint peaceful easy normal hard
+enum Hand varint main off
+enum MainHand varint left right
+enum Face varint down up north south west east
+enum FaceByte u8 down up north south west east
+enum Dye varint white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black
+enum EquipmentSlot varint main_hand feet legs chest head off_hand body saddle
+enum WornSlot u8 main_hand off_hand feet legs chest head body saddle
+enum SoundSource varint master music records weather blocks hostile neutral players ambient voice ui
+enum SignSide varint back front
+enum AttributeOperation varint add_value add_multiplied_base add_multiplied_total
+
+type Sound name:string range:?f32=.None
+type AttributeModifier id:string amount:f64 operation:AttributeOperation=.AddValue
+type Tag name:string ids:[]varint
+type RegistryEntry id:string data:?nbt=.None
+type TagRegistry registry:string tags:[]Tag
+
+# Registry entries that can be sent whole in place of an id
+
+type TrimMaterial palette:string description:text
+type TrimPattern asset:string description:text decal:bool=false
+type BannerPattern asset:string translation_key:string
+type Instrument sound:@Sound use_duration:f32 range:f32 durability_damage:varint=1 description:text
+type PaintingVariant width:varint height:varint asset:string title:?text=.None author:?text=.None
+type JukeboxSong sound:@Sound description:text seconds:f32 comparator_output:varint
+enum ChatParameter varint sender target content
+type ChatDecoration translation_key:string parameters:[]ChatParameter style:nbt=.Compound([])
+type ChatType chat:ChatDecoration narration:ChatDecoration
+
+# Items
+
+type HashedComponent id:varint hash:i32
+type HashedStack item:varint count:varint added:[]HashedComponent=[] removed:[]varint=[]
+type HashedSlot slot:i16 item:?HashedStack
+
+type Enchantment id:varint level:varint=1
+type EffectSettings amplifier:varint=0 duration:varint=0 ambient:bool=false particles:bool=true icon:bool=true hidden:?*EffectSettings=.None
+type Effect id:varint settings:EffectSettings=java.wire.EffectSettings{}
+enum Rarity varint common uncommon rare epic
+enum SlotGroup varint any main_hand off_hand hand feet legs chest head armor body saddle
+union AttributeDisplay varint
+  default
+  hidden
+  override :text
+type ItemAttribute attribute:varint modifier:AttributeModifier slot:SlotGroup=.Any display:AttributeDisplay=.Default
+type StringRange min:?string=.None max:?string=.None
+union StateMatch u8
+  range :StringRange
+  exact :string
+type StateMatcher name:string value:StateMatch
+union ComponentPredicateType u8
+  component :varint
+  predicate :varint
+type ComponentPredicate of:ComponentPredicateType value:nbt
+type BlockPredicate blocks:?IdSet=.None state:?[]StateMatcher=.None nbt:?nbt=.None components:[]Component=[] predicates:[]ComponentPredicate=[]
+enum ItemAnimation varint none eat drink block bow trident crossbow spyglass toot_horn brush bundle spear
+union ConsumeEffect varint
+  apply_effects effects:[]Effect probability:f32=1.0
+  remove_effects :IdSet
+  clear_all_effects
+  teleport_randomly diameter:f32=16.0 directional_particles:bool=true
+  play_sound :@Sound
+type ToolRule blocks:IdSet speed:?f32=.None correct_for_drops:?bool=.None
+type DamageReduction angle:f32=90.0 types:?IdSet=.None base:f32 factor:f32
+type ItemDamage threshold:f32 base:f32 factor:f32
+type KineticCondition max_ticks:varint min_speed:f32=0.0 min_relative_speed:f32=0.0
+enum SwingKind varint none whack stab
+type Swing kind:SwingKind=.Whack ticks:varint=6
+enum MapPostProcessing varint lock scale
+type FilteredString raw:string filtered:?string=.None
+type FilteredText raw:text filtered:?text=.None
+type StewEffect effect:varint ticks:varint=160
+enum FireworkShape varint small_ball large_ball star creeper burst
+type FireworkExplosion shape:FireworkShape=.SmallBall colors:[]i32=[] fade_colors:[]i32=[] trail:bool=false twinkle:bool=false
+type PartialProfile name:?string=.None id:?uuid=.None properties:[]Property=[]
+union ProfileSource u8
+  partial :PartialProfile
+  full :Profile
+type PlayerHead profile:ProfileSource body:?string=.None cape:?string=.None elytra:?string=.None slim:?bool=.None
+type BannerLayer pattern:@BannerPattern color:Dye
+type BlockProperty name:string value:string
+type Bee entity:varint data:nbt ticks_in_hive:varint min_ticks_in_hive:varint
+type SignText lines:[4]text filtered:?[4]text=.None color:Dye=.Black glowing:bool=false
+union IntOrRule u8
+  rule :string
+  value :i32
+union FloatOrRule u8
+  rule :string
+  value :f32
+
+enum FoxVariant varint red snow
+enum SalmonSize varint small medium large
+enum ParrotVariant varint red_blue blue green yellow_blue gray
+enum TropicalFishPattern varint kob sunstreak=256 snooper=512 dasher=768 brinely=1024 spotty=1280 \
+  flopper=1 stripey=257 glitter=513 blockfish=769 betty=1025 clayfish=1281
+enum MooshroomVariant varint red brown
+enum RabbitVariant varint brown white black black_and_white gold salt_and_pepper killer_bunny=99
+enum HorseVariant varint white creamy chestnut brown black gray dark_brown
+enum LlamaVariant varint creamy white brown gray
+enum AxolotlVariant varint lucy wild gold cyan blue
+
+# In the order of the data_component_type registry
+union Component varint
+  custom_data :nbt
+  max_stack_size :varint
+  max_damage :varint
+  damage :varint
+  unbreakable
+  use_effects can_sprint:bool=false vibrations:bool=true speed_multiplier:f32=0.2
+  custom_name :text
+  minimum_attack_charge :f32
+  damage_type :varint
+  item_name :text
+  item_model :string
+  lore :[]text
+  rarity :Rarity
+  enchantments :[]Enchantment
+  can_place_on :[]BlockPredicate
+  can_break :[]BlockPredicate
+  attribute_modifiers :[]ItemAttribute
+  custom_model_data floats:[]f32=[] flags:[]bool=[] strings:[]string=[] colors:[]i32=[]
+  tooltip_display split_lines:bool=true hide_tooltip:bool=false hidden_components:[]varint=[]
+  repair_cost :varint
+  creative_slot_lock
+  enchantment_glint_override :bool
+  intangible_projectile _value:nbt=.Compound([])
+  food nutrition:varint saturation:f32 can_always_eat:bool=false
+  consumable seconds:f32=1.6 animation:ItemAnimation=.Eat sound:?@Sound=.None particles:bool=true effects:[]ConsumeEffect=[]
+  use_remainder :*Stack
+  use_cooldown seconds:f32 group:?string=.None
+  damage_resistant :IdSet
+  tool rules:[]ToolRule=[] default_mining_speed:f32=1.0 damage_per_block:varint=1 breaks_blocks_in_creative:bool=true
+  weapon damage_per_attack:varint=1 disable_blocking_seconds:f32=0.0
+  attack_range min:f32=0.0 max:f32=3.0 creative_min:f32=0.0 creative_max:f32=5.0 hitbox_margin:f32=0.3 mob_factor:f32=1.0
+  enchantable :varint
+  equippable slot:EquipmentSlot equip_sound:?@Sound=.None asset:?string=.None camera_overlay:?string=.None allowed_entities:?IdSet=.None \
+    dispensable:bool=true swappable:bool=true damage_on_hurt:bool=true equip_on_interact:bool=false can_be_sheared:bool=false shearing_sound:?@Sound=.None
+  repairable :IdSet
+  glider
+  tooltip_style :string
+  death_protection :[]ConsumeEffect
+  blocks_attacks delay_seconds:f32=0.0 disable_cooldown_scale:f32=1.0 reductions:[]DamageReduction=[] item_damage:ItemDamage \
+    bypassed_by:?IdSet=.None block_sound:?@Sound=.None disable_sound:?@Sound=.None
+  piercing_weapon knockback:bool=true dismounts:bool=false sound:?@Sound=.None hit_sound:?@Sound=.None
+  kinetic_weapon contact_cooldown_ticks:varint=10 delay_ticks:varint=0 dismount:?KineticCondition=.None knockback:?KineticCondition=.None \
+    damage:?KineticCondition=.None forward_movement:f32=0.0 damage_multiplier:f32=1.0 sound:?@Sound=.None hit_sound:?@Sound=.None
+  attack_animation :Swing
+  interact_animation :Swing
+  additional_trade_cost :varint
+  block_transformer :varint
+  villager_food :varint
+  dispense_behavior :nbt
+  stored_enchantments :[]Enchantment
+  dye :Dye
+  dyed_color :i32
+  map_id :varint
+  map_decorations :nbt
+  map_post_processing :MapPostProcessing
+  charged_projectiles :[]Stack
+  bundle_contents :[]Stack
+  potion_contents potion:?varint=.None color:?i32=.None effects:[]Effect=[] name:?string=.None
+  potion_duration_scale :f32
+  suspicious_stew_effects :[]StewEffect
+  writable_book_content :[]FilteredString
+  written_book_content title:FilteredString author:string generation:varint=0 pages:[]FilteredText=[] resolved:bool=true
+  trim material:@TrimMaterial pattern:@TrimPattern
+  debug_stick_state :nbt
+  entity_data entity:varint data:nbt
+  bucket_entity_data :nbt
+  block_entity_data block_entity:varint data:nbt
+  instrument :@Instrument
+  provides_trim_material :@TrimMaterial
+  ominous_bottle_amplifier :varint
+  jukebox_playable :@JukeboxSong
+  provides_banner_patterns :IdSet
+  recipes :nbt
+  lodestone_tracker target:?WorldPos=.None tracked:bool=true
+  firework_explosion :FireworkExplosion
+  fireworks flight:varint=1 explosions:[]FireworkExplosion=[]
+  profile :PlayerHead
+  note_block_sound :string
+  banner_patterns :[]BannerLayer
+  base_color :Dye
+  pot_decorations back:?*Stack=.None left:?*Stack=.None right:?*Stack=.None front:?*Stack=.None
+  container :[]?Stack
+  block_state :[]BlockProperty
+  bees :[]Bee
+  sulfur_cube_content :*Stack
+  lock :nbt
+  container_loot :nbt
+  break_sound :@Sound
+  compostable :IntOrRule
+  cooking_fuel burn_ticks:IntOrRule speed_multiplier:FloatOrRule=.Value(1.0)
+  brewing_fuel uses:IntOrRule speed_multiplier:FloatOrRule=.Value(1.0)
+  mob_visibility entities:IdSet visibility:f32
+  villager/variant :varint
+  wolf/variant :varint
+  wolf/sound_variant :varint
+  wolf/collar :Dye
+  fox/variant :FoxVariant
+  salmon/size :SalmonSize
+  parrot/variant :ParrotVariant
+  tropical_fish/pattern :TropicalFishPattern
+  tropical_fish/base_color :Dye
+  tropical_fish/pattern_color :Dye
+  mooshroom/variant :MooshroomVariant
+  rabbit/variant :RabbitVariant
+  pig/variant :varint
+  pig/sound_variant :varint
+  cow/variant :varint
+  cow/sound_variant :varint
+  chicken/variant :varint
+  chicken/sound_variant :varint
+  zombie_nautilus/variant :varint
+  frog/variant :varint
+  horse/variant :HorseVariant
+  painting/variant :@PaintingVariant
+  llama/variant :LlamaVariant
+  axolotl/variant :AxolotlVariant
+  cat/variant :varint
+  cat/sound_variant :varint
+  cat/collar :Dye
+  sheep/color :Dye
+  shulker/color :Dye
+  provides_pottery_pattern :varint
+  sign_text_front :SignText
+  sign_text_back :SignText
+  waxed
+  cushion/color :Dye
+
+# Particles, in the order of the particle_type registry
+
+union VibrationTarget varint
+  block pos:pos ticks:varint
+  entity id:varint eye_height:f32 ticks:varint
+union Particle varint
+  angry_villager
+  block :varint
+  block_marker :varint
+  bubble
+  sulfur_bubbles
+  noxious_gas
+  noxious_gas_cloud
+  geyser water_blocks:i32
+  geyser_base water_blocks:i32 burst_impulse:f32
+  geyser_poof water_blocks:i32 burst_impulse:f32
+  geyser_plume water_blocks:i32
+  cloud
+  copper_fire_flame
+  crit
+  damage_indicator
+  dragon_breath power:f32=1.0
+  dripping_lava
+  falling_lava
+  landing_lava
+  dripping_water
+  falling_water
+  dust color:i32 scale:f32=1.0
+  dust_color_transition from:i32 to:i32 scale:f32=1.0
+  effect color:i32 power:f32=1.0
+  elder_guardian
+  enchanted_hit
+  enchant
+  end_rod
+  entity_effect color:i32
+  explosion_emitter
+  explosion
+  freezing
+  gust
+  small_gust
+  gust_emitter_large
+  gust_emitter_small
+  sonic_boom
+  falling_dust :varint
+  firework
+  fishing
+  flame
+  infested
+  cherry_leaves
+  pale_oak_leaves
+  red_poplar_leaves
+  orange_poplar_leaves
+  yellow_poplar_leaves
+  tinted_leaves color:i32
+  sculk_soul
+  sculk_charge roll:f32=0.0
+  sculk_charge_pop
+  soul_fire_flame
+  soul
+  flash color:i32
+  happy_villager
+  composter
+  heart
+  instant_effect color:i32 power:f32=1.0
+  item :Stack
+  vibration :VibrationTarget
+  trail target:Vec3 color:i32 ticks:varint
+  pause_mob_growth
+  reset_mob_growth
+  item_slime
+  item_cobweb
+  large_smoke
+  lava
+  mycelium
+  note
+  poof
+  portal
+  rain
+  smoke
+  white_smoke
+  sneeze
+  spit
+  squid_ink
+  sweep_attack
+  totem_of_undying
+  underwater
+  splash
+  witch
+  bubble_pop
+  current_down speed:f32
+  bubble_column_up speed:f32
+  nautilus
+  dolphin
+  campfire_cosy_smoke
+  campfire_signal_smoke
+  dripping_honey
+  falling_honey
+  landing_honey
+  falling_nectar
+  falling_spore_blossom
+  ash
+  crimson_spore
+  warped_spore
+  spore_blossom_air
+  dripping_obsidian_tear
+  falling_obsidian_tear
+  landing_obsidian_tear
+  reverse_portal
+  white_ash
+  small_flame
+  snowflake
+  dripping_dripstone_lava
+  falling_dripstone_lava
+  dripping_dripstone_water
+  falling_dripstone_water
+  glow_squid_ink
+  glow
+  wax_on
+  wax_off
+  electric_spark
+  scrape
+  shriek delay:varint=0
+  egg_crack
+  dust_plume
+  trial_spawner_detection
+  trial_spawner_detection_ominous
+  vault_connection
+  dust_pillar :varint
+  ominous_spawning
+  raid_omen
+  trial_omen
+  block_crumble :varint
+  firefly
+  sulfur_cube_goo
+
+# Entities
+
+enum Pose varint standing fall_flying sleeping swimming spin_attack sneaking long_jumping dying croaking using_tongue sitting roaring sniffing \
+  emerging digging sliding shooting inhaling
+enum SnifferState varint idling feeling_happy scenting sniffing searching digging rising
+enum ArmadilloState varint idle rolling scared unrolling
+enum CopperGolemState varint idle getting_item getting_no_item dropping_item dropping_no_item
+enum Weathering varint unaffected exposed weathered oxidized
+
+# In the order of vanilla's entity data serializers. For `optional_block`, zero is no block.
+union MetaValue varint
+  byte :i8
+  int :varint
+  long :varlong
+  float :f32
+  string :string
+  text :text
+  optional_text :?text
+  item :Slot
+  bool :bool
+  rotation :Vec3f
+  pos :pos
+  optional_pos :?pos
+  face :Face
+  optional_uuid :?uuid
+  block :varint
+  optional_block :varint
+  particle :Particle
+  particles :[]Particle
+  villager kind:varint profession:varint level:varint=1
+  optional_int :opt_varint
+  pose :Pose
+  cat_variant :varint
+  cat_sound :varint
+  cow_variant :varint
+  cow_sound :varint
+  wolf_variant :varint
+  wolf_sound :varint
+  frog_variant :varint
+  pig_variant :varint
+  pig_sound :varint
+  chicken_variant :varint
+  chicken_sound :varint
+  zombie_nautilus_variant :varint
+  optional_world_pos :?WorldPos
+  painting_variant :@PaintingVariant
+  sniffer_state :SnifferState
+  armadillo_state :ArmadilloState
+  copper_golem_state :CopperGolemState
+  weathering :Weathering
+  vector :Vec3f
+  quaternion :Quaternion
+  profile :PlayerHead
+  main_hand :MainHand
+  dye :Dye
+type Meta index:u8 value:MetaValue
+type EntityAttribute attribute:varint base:f64 modifiers:[]AttributeModifier=[]
+bits EffectFlags u8 ambient particles icon blend
+bits Relative i32 x y z yaw pitch velocity_x velocity_y velocity_z rotate_velocity
+type PathStep pos:Vec3 ticks:varint
+union PositionPath varint
+  linear :Vec3
+  stepped steps:[]PathStep start_immediately:bool=false
+type MinecartStep pos:Vec3 velocity:Vec3=java.wire.Vec3{} yaw:angle=0.0 pitch:angle=0.0 weight:f32=1.0
+enum Anchor varint feet eyes
+type LookTarget entity:varint anchor:Anchor=.Eyes
+
+# World
+
+enum HeightmapKind varint world_surface_wg world_surface ocean_floor_wg ocean_floor motion_blocking motion_blocking_no_leaves
+type Heightmap kind:HeightmapKind data:[]i64
+type BlockEntity xz:u8 y:i16 kind:varint data:nbt=.End
+# The masks are bit sets, lowest byte first, over the sections from one below the world to one above.
+type Light sky_mask:bytes=[] block_mask:bytes=[] empty_sky_mask:bytes=[] empty_block_mask:bytes=[] sky:[]bytes=[] block:[]bytes=[]
+type ChunkBiomes z:i32 x:i32 data:bytes
+type SpawnInfo dimension:varint world:string game_mode:GameMode previous_game_mode:opt_varint=.None flat:bool=false \
+  death:?WorldPos=.None portal_cooldown:varint=0 sea_level:varint=63
+bits KeptData u8 attributes metadata
+type ClockUpdate clock:varint ticks:varlong partial_tick:f32=0.0 rate:f32=1.0
+enum GameEvent u8 no_respawn_block start_raining stop_raining change_game_mode win_game demo arrow_hit rain_level thunder_level \
+  puffer_fish_sting elder_guardian immediate_respawn limited_crafting level_chunks_load_start
+type BlockParticle weight:varint=1 particle:Particle scaling:f32=1.0 speed:f32=1.0
+enum ParticleSpread varint default alternative alternative_with_speed
+bits SoundFilter u8 source:SoundSource name:string
+type MapIcon kind:varint x:i8 z:i8 rotation:i8=0 name:?text=.None
+enum WaypointOperation varint track untrack update
+union WaypointId u8
+  name :string
+  entity :uuid
+type Rgb red:u8 green:u8 blue:u8
+union WaypointTarget varint
+  empty
+  position :Vec3i
+  chunk x:varint z:varint
+  azimuth :f32
+
+# Interface
+
+enum BossColor varint pink blue red green yellow purple white
+enum BossOverlay varint progress notched_6 notched_10 notched_12 notched_20
+bits BossFlags u8 darken_sky music fog
+union BossAction varint
+  add title:text health:f32=1.0 color:BossColor=.Purple overlay:BossOverlay=.Progress flags:BossFlags=java.wire.BossFlags{}
+  remove
+  health :f32
+  title :text
+  style color:BossColor overlay:BossOverlay
+  flags :BossFlags
+enum TeamColor varint black dark_blue dark_green dark_aqua dark_red dark_purple gold gray dark_gray blue green aqua red light_purple yellow white
+enum NameTagVisibility varint always never hide_for_other_teams hide_for_own_team
+enum CollisionRule varint always never push_other_teams push_own_team
+bits TeamFlags u8 friendly_fire see_invisible_friends
+type Team name:text prefix:text=mc.Text{} suffix:text=mc.Text{} name_tags:NameTagVisibility=.Always collision:CollisionRule=.Always \
+  color:?TeamColor=.None flags:TeamFlags=java.wire.TeamFlags{}
+union TeamAction u8
+  create team:Team members:[]string=[]
+  remove
+  update :Team
+  add_members :[]string
+  remove_members :[]string
+union NumberFormat varint
+  blank
+  styled :nbt
+  fixed :text
+enum ObjectiveKind varint integer hearts
+type Objective name:text kind:ObjectiveKind=.Integer format:?NumberFormat=.None
+union ObjectiveAction u8
+  create :Objective
+  remove
+  update :Objective
+enum DisplaySlot varint list sidebar below_name team_black team_dark_blue team_dark_green team_dark_aqua team_dark_red team_dark_purple team_gold \
+  team_gray team_dark_gray team_blue team_green team_aqua team_red team_light_purple team_yellow team_white
+type ChatKey expires:i64 key:bytes signature:bytes
+type ChatSession id:uuid key:ChatKey
+bits PlayerParts u8 added chat game_mode listed latency display_name list_order hat
+type LastSeen offset:varint=0 seen:[3]u8=[0,0,0] checksum:u8=0
+type MessageBody content:string time:i64 salt:i64=0 last_seen:[]@[256]u8=[]
+union FilterMask varint
+  pass_through
+  fully_filtered
+  partially_filtered :bytes
+type ArgumentSignature name:string signature:[256]u8
+enum StatKind varint mined crafted used broken picked_up dropped killed killed_by custom
+type Stat kind:StatKind id:varint value:varint
+enum AdvancementFrame varint task challenge goal
+bits AdvancementLook i32 background:string toast hidden
+type AdvancementDisplay title:text description:text icon:Stack frame:AdvancementFrame=.Task look:AdvancementLook=java.wire.AdvancementLook{}
+type Advancement parent:?string=.None display:?AdvancementDisplay=.None requirements:[][]string telemetry:bool=false
+# The position is for the tree the client draws.
+type AdvancementEntry id:string advancement:Advancement x:f32=0.0 y:f32=0.0
+type CriterionProgress criterion:string achieved:?i64=.None
+type AdvancementProgress id:string criteria:[]CriterionProgress
+enum KnownLink varint bug_report community_guidelines support status feedback community website forums news announcements
+union LinkLabel u8
+  text :text
+  known :KnownLink
+type ServerLink label:LinkLabel url:string
+type Suggestion text:string tooltip:?text=.None
+enum CompletionAction varint add remove set
+type TradeCost item:varint count:varint=1 components:[]Component=[]
+type Trade cost:TradeCost result:Slot extra_cost:?TradeCost=.None out_of_stock:bool=false uses:i32=0 max_uses:i32=12 xp:i32=0 \
+  special_price:i32=0 price_multiplier:f32=0.0 demand:i32=0
+
+# Recipes
+
+union SlotDisplay varint
+  empty
+  any_fuel
+  with_any_potion :*SlotDisplay
+  only_with_component display:*SlotDisplay component:varint
+  item :varint
+  item_stack :Stack
+  tag :IdSet
+  dyed dye:*SlotDisplay target:*SlotDisplay
+  smithing_trim base:*SlotDisplay material:*SlotDisplay pattern:@TrimPattern
+  with_remainder input:*SlotDisplay remainder:*SlotDisplay
+  composite :[]SlotDisplay
+union RecipeDisplay varint
+  crafting_shapeless ingredients:[]SlotDisplay result:SlotDisplay station:SlotDisplay
+  crafting_shaped width:varint height:varint ingredients:[]SlotDisplay result:SlotDisplay station:SlotDisplay
+  furnace ingredient:SlotDisplay fuel:SlotDisplay=.AnyFuel result:SlotDisplay station:SlotDisplay ticks:varint=200 xp:f32=0.0
+  stonecutter ingredient:SlotDisplay result:SlotDisplay station:SlotDisplay
+  smithing template:SlotDisplay base:SlotDisplay addition:SlotDisplay result:SlotDisplay station:SlotDisplay
+bits RecipeFlags u8 notification highlight
+type RecipeEntry id:varint display:RecipeDisplay group:opt_varint=.None category:varint=0 ingredients:?[]IdSet=.None flags:RecipeFlags=java.wire.RecipeFlags{}
+type RecipeProperty name:string items:[]varint
+type StonecutterRecipe input:IdSet result:SlotDisplay
+type BookState open:bool=false filtering:bool=false
+enum RecipeBook varint crafting furnace blast_furnace smoker
+
+# Commands. In the order of the command_argument_type registry.
+
+bits DoubleRange u8 min:f64 max:f64
+bits FloatRange u8 min:f32 max:f32
+bits IntRange u8 min:i32 max:i32
+bits LongRange u8 min:i64 max:i64
+bits EntityArgument u8 single players_only
+# What the command can look at when it runs
+enum LootContext varint empty generic chest command_predicate command_modifier command_slot_source command_compute_default command_compute_position \
+  command_compute_entity selector villager_trade fishing entity equipment archaeology gift barter vault advancement_reward advancement_entity \
+  advancement_location block_use block shearing entity_interact block_interact container_process enchanted_damage enchanted_item \
+  enchanted_location enchanted_entity hit_block
+enum SuggestionSource varint ask_server available_sounds summonable_entities post_effects
+union Parser varint
+  angle
+  block_pos
+  block_predicate
+  block_state
+  bool
+  column_pos
+  component
+  context_float_provider :LootContext
+  context_int_provider :LootContext
+  dialog
+  dimension
+  double :DoubleRange
+  entity :EntityArgument
+  entity_anchor
+  feature
+  float :FloatRange
+  float_range
+  function
+  game_profile
+  gamemode
+  greedy_string
+  heightmap
+  hex_color
+  int_range
+  integer :IntRange
+  item_predicate
+  item_slot
+  item_slots
+  item_stack
+  long :LongRange
+  loot_modifier :LootContext
+  loot_predicate :LootContext
+  loot_table :LootContext
+  message
+  nbt_compound_tag
+  nbt_path
+  nbt_tag
+  objective
+  objective_criteria
+  operation
+  particle
+  pattern pattern:string hint:?text=.None
+  quoted_string
+  resource :string
+  resource_location
+  resource_or_tag :string
+  resource_selector :string
+  rotation
+  score_holder many:bool=false
+  scoreboard_slot
+  slot_source :LootContext
+  style
+  swing_animation
+  swizzle
+  team
+  team_color
+  template_mirror
+  template_rotation
+  time :IntRange
+  uuid
+  vec2 centered:bool=true
+  vec3 centered:bool=true
+  word
+
+# Debug views, for clients that ask for them
+
+type PathNode x:i32 y:i32 z:i32 walked:f32 cost_malus:f32 closed:bool kind:varint total_cost:f32
+type DebugPath reached:bool next:i32 target:pos nodes:[]PathNode targets:[]PathNode open:[]PathNode closed:[]PathNode
+type DebugGoal priority:varint running:bool name:string
+type DebugBox min:pos max:pos
+type DebugPiece box:DebugBox start:bool
+type DebugStructure box:DebugBox pieces:[]DebugPiece
+type DebugBrain name:string profession:string xp:i32 health:f32 max_health:f32 inventory:string wants_golem:bool anger:i32 \
+  activities:[]string behaviors:[]string memories:[]string gossips:[]string pois:[]pos potential_pois:[]pos
+type DebugBee hive:?pos flower:?pos travel_ticks:varint blacklisted:[]pos
+type DebugBreeze target:?varint jump_target:?pos
+union DebugValue varint
+  bees=1 :?DebugBee
+  brains :?DebugBrain
+  breezes :?DebugBreeze
+  goal_selectors :?[]DebugGoal
+  entity_paths :?DebugEntityPath
+  entity_block_intersections :?varint
+  bee_hives :?DebugHive
+  pois :?DebugPoi
+  redstone_wire_orientations :?varint
+  village_sections present:bool=true
+  raids :?[]pos
+  structures :?[]DebugStructure
+  game_event_listeners :?varint
+  neighbor_updates :?pos
+  game_events :?DebugGameEvent
+union DebugEvent varint
+  bees=1 :DebugBee
+  brains :DebugBrain
+  breezes :DebugBreeze
+  goal_selectors :[]DebugGoal
+  entity_paths :DebugEntityPath
+  entity_block_intersections :varint
+  bee_hives :DebugHive
+  pois :DebugPoi
+  redstone_wire_orientations :varint
+  village_sections
+  raids :[]pos
+  structures :[]DebugStructure
+  game_event_listeners :varint
+  neighbor_updates :pos
+  game_events :DebugGameEvent
+type DebugEntityPath path:DebugPath max_node_distance:f32 stuck_countdown:varint
+type DebugHive block:varint bees:varint honey:varint sedated:bool
+type DebugPoi pos:pos kind:varint free_tickets:varint
+type DebugGameEvent event:varint pos:Vec3
+enum DebugSampleKind varint tick_time
+
+# What clients send
+
+enum ChatMode varint full system hidden
+enum ParticleMode varint all decreased minimal
+bits ConnectionOptions u8 encryption compression
+bits SkinParts u8 cape jacket left_sleeve right_sleeve left_pants right_pants hat
+type ClientInfo locale:string="en_us" view_distance:i8=10 chat:ChatMode=.Full chat_colors:bool=true skin:SkinParts main_hand:MainHand=.Right \
+  text_filtering:bool=false listed:bool=true particles:ParticleMode=.All
+enum PackStatus varint loaded declined failed_download accepted downloaded invalid_url failed_reload discarded
+enum ClickKind varint pickup quick_move swap clone throw quick_craft pickup_all
+enum DigAction varint start change_face cancel finish drop_stack drop_item release_item cancel_use swap_hands stab
+enum EntityCommand varint leave_bed start_sprinting stop_sprinting start_jump_horse stop_jump_horse open_horse_inventory start_fall_flying
+enum ClientCommand varint respawn request_stats request_game_rules
+bits MoveFlags u8 on_ground horizontal_collision
+bits Input u8 forward backward left right jump sneak sprint
+bits Abilities u8 invulnerable flying can_fly instant_break
+bits CommandBlockFlags u8 track_output conditional automatic
+enum CommandBlockMode varint sequence auto redstone
+enum StructureAction varint update_data save load detect_size
+enum StructureMode varint save load corner data
+enum Mirror varint none left_right front_back
+enum Rotation varint none clockwise_90 clockwise_180 counterclockwise_90
+bits StructureFlags u8 ignore_entities show_air show_bounding_box strict
+enum TestBlockMode varint start log fail accept
+enum TestAction varint init query set reset save export run
+enum TestStatus varint cleared running finished
+type GameRuleChange rule:varint value:string
+union AdvancementsTab varint
+  opened :string
+  closed
 
 packets java.wire.handshake.client handshake serverbound
-intention protocol:varint host:string port:u16 next:varint
+intention protocol:varint=779 host:string port:u16=25565 next:Intent
+
+packets java.wire.status.server status clientbound
+status_response json:string
+pong_response time:i64
+
+packets java.wire.status.client status serverbound
+status_request
+ping_request time:i64
+
+packets java.wire.login.server login clientbound
+login_disconnect reason:json_text
+key salt:i64=0 server_id:string="" public_key:bytes authenticate:bool=true
+login_finished profile:Profile session:uuid options:ConnectionOptions=java.wire.ConnectionOptions{}
+setup_compression threshold:varint=256
+custom_query id:varint channel:string data:rest=[]
+cookie_request key:string
+apply_options options:ConnectionOptions
+
+packets java.wire.login.client login serverbound
+hello name:string id:uuid
+key public_key:bytes signature:[32]u8
+custom_query_answer id:varint data:?rest=.None
+login_acknowledged
+cookie_response key:string value:?bytes=.None
+options_applied
+
+packets java.wire.config.server configuration clientbound
+cookie_request key:string
+custom_payload channel:string data:rest=[]
+disconnect reason:text
+finish_configuration
+keep_alive id:i64
+ping id:i32
+reset_chat
+registry_data registry:string entries:[]RegistryEntry
+resource_pack_pop id:?uuid=.None
+resource_pack_push id:uuid url:string sha1:string="" required:bool=false prompt:?text=.None
+post_effects effects:[]string
+store_cookie key:string value:bytes
+transfer host:string port:varint=25565 properties:[]Pair=[]
+update_enabled_features features:[]string=["minecraft:vanilla"]
+update_tags registries:[]TagRegistry
+select_known_packs packs:[]Pack
+custom_report_details details:[]Pair
+server_links links:[]ServerLink
+clear_dialog
+show_dialog dialog:nbt
+code_of_conduct text:string
+commands nodes:[]CommandNode root:varint=0
+
+packets java.wire.config.client configuration serverbound
+client_information info:ClientInfo
+cookie_response key:string value:?bytes=.None
+custom_payload channel:string data:rest=[]
+finish_configuration
+keep_alive id:i64
+pong id:i32
+resource_pack id:uuid status:PackStatus
+select_known_packs packs:[]Pack
+custom_click_action id:string payload:sized_nbt=.End
+accept_code_of_conduct
 
 packets java.wire.server play clientbound
+bundle_delimiter
+add_entity id:varint uuid:uuid kind:varint x:f64 y:f64 z:f64 velocity:velocity=java.wire.Vec3{} pitch:angle=0.0 yaw:angle=0.0 head_yaw:angle=0.0 data:varint=0
+add_entity_motion id:varint impulse:velocity
+animate id:varint action:varint
+award_stats stats:[]Stat
+block_changed_ack sequence:varint
+# A stage outside 0 to 9 clears the cracks.
+block_destruction breaker:varint pos:pos stage:u8
+block_entity_data pos:pos kind:varint data:nbt
+block_event pos:pos action:u8 value:u8 block:varint
+block_update pos:pos state:varint
+boss_event id:uuid action:BossAction
+change_difficulty difficulty:Difficulty locked:bool=false
+chunk_batch_finished chunks:varint
+chunk_batch_start
+chunks_biomes chunks:[]ChunkBiomes
+clear_titles reset_times:bool=false
+command_suggestions id:varint start:varint length:varint suggestions:[]Suggestion
+commands nodes:[]CommandNode root:varint=0
+container_close container:varint
+container_set_content container:varint=0 state:varint=0 items:[]Slot carried:Slot=.Empty
+container_set_data container:varint property:i16 value:i16
+container_set_slot container:varint=0 state:varint=0 slot:i16 item:Slot
+cookie_request key:string
+cooldown group:string ticks:varint
+custom_chat_completions action:CompletionAction=.Add entries:[]string
+custom_payload channel:string data:rest=[]
+damage_event entity:varint kind:varint cause:opt_varint=.None direct:opt_varint=.None pos:?Vec3=.None
+debug/block_value pos:pos value:DebugValue
+debug/chunk_value z:i32 x:i32 value:DebugValue
+debug/entity_value entity:varint value:DebugValue
+debug/event event:DebugEvent
+debug_sample sample:[]i64 kind:DebugSampleKind=.TickTime
+delete_chat signature:@[256]u8
+disconnect reason:text
+disguised_chat message:text kind:@ChatType sender:text target:?text=.None
+entity_event entity:i32 event:u8
+entity_position_sync id:varint position:PositionPath yaw:f32=0.0 pitch:f32=0.0 head_yaw:f32=0.0 on_ground:bool=true
+explode center:Vec3 radius:f32 blocks:i32=0 particle:?Particle=.None sound:?@Sound=.None block_particles:[]BlockParticle=[]
+add_transient_block pos:pos state:varint
+forget_level_chunk z:i32 x:i32
+game_event event:GameEvent value:f32=0.0
+game_rule_values values:[]Pair
+game_test_highlight_pos absolute:pos relative:pos
+mount_screen_open container:varint columns:varint entity:i32
+hurt_animation id:varint yaw:f32=0.0
+initialize_border x:f64=0.0 z:f64=0.0 old_size:f64=59999968.0 new_size:f64=59999968.0 lerp_ticks:varlong=0 max_size:varint=29999984 \
+  warning_blocks:varint=5 warning_time:varint=15
+keep_alive id:i64
+level_chunk_with_light x:i32 z:i32 heightmaps:[]Heightmap=[] sections:bytes block_entities:[]BlockEntity=[] light:Light=java.wire.Light{}
+level_event event:i32 pos:pos data:i32=0 global:bool=false
+level_particles particle:Particle override_limiter:bool=false always_show:bool=false x:f64 y:f64 z:f64 \
+  spread_x:f32=0.0 spread_y:f32=0.0 spread_z:f32=0.0 speed_x:f32=0.0 speed_y:f32=0.0 speed_z:f32=0.0 count:varint=1 randomization:ParticleSpread=.Default
+light_update x:varint z:varint light:Light
+login entity:i32 hardcore:bool=false worlds:[]string max_players:varint=20 view_distance:varint=10 simulation_distance:varint=10 \
+  reduced_debug_info:bool=false respawn_screen:bool=true limited_crafting:bool=false spawn:SpawnInfo online_mode:bool=false enforces_secure_chat:bool=false
+low_disk_space_warning
+map_item_data map:varint scale:i8=0 locked:bool=false icons:?[]MapIcon=.None patch:map_patch=.None
+merchant_offers container:varint offers:[]Trade level:varint=1 xp:varint=0 show_progress:bool=true can_restock:bool=false
+move_entity_pos id:varint movement:Movement
+move_entity_pos_rot id:varint movement:Movement yaw:angle pitch:angle
+move_minecart_along_track id:varint steps:[]MinecartStep
+move_entity_rot id:varint on_ground:bool=true yaw:angle pitch:angle
+move_vehicle x:f64 y:f64 z:f64 yaw:f32 pitch:f32
+open_book hand:Hand=.Main
+open_screen container:varint kind:varint title:text
+open_sign_editor pos:pos side:SignSide=.Front
+ping id:i32
+pong_response time:i64
+place_ghost_recipe container:varint recipe:RecipeDisplay
+player_abilities abilities:Abilities fly_speed:f32=0.05 walk_speed:f32=0.1
+player_chat global_index:varint sender:uuid index:varint signature:?[256]u8=.None body:MessageBody unsigned:?text=.None filter:FilterMask=.PassThrough \
+  kind:@ChatType name:text target:?text=.None
+player_combat_end ticks:varint
+player_combat_enter
+player_combat_kill player:varint message:text
+player_info_remove players:[]uuid
+player_info_update info:PlayerInfo
+player_look_at anchor:Anchor=.Eyes x:f64 y:f64 z:f64 entity:?LookTarget=.None
+player_position teleport:varint x:f64 y:f64 z:f64 velocity:Vec3=java.wire.Vec3{} yaw:f32=0.0 pitch:f32=0.0 relative:Relative=java.wire.Relative{}
+player_rotation yaw:f32 relative_yaw:bool=false pitch:f32 relative_pitch:bool=false
+recipe_book_add recipes:[]RecipeEntry replace:bool=false
+recipe_book_remove recipes:[]varint
+recipe_book_settings crafting:BookState furnace:BookState blast_furnace:BookState smoker:BookState
+remove_entities ids:[]varint
+remove_mob_effect entity:varint effect:varint
+reset_score owner:string objective:?string=.None
+resource_pack_pop id:?uuid=.None
+resource_pack_push id:uuid url:string sha1:string="" required:bool=false prompt:?text=.None
+post_effects effects:[]string
+respawn spawn:SpawnInfo keep:KeptData=java.wire.KeptData{}
+rotate_head id:varint yaw:angle
+# The section is x and z in 22 bits each, then y in 20. A block is its state shifted by 12 bits, then x, z and y in 4 bits each.
+section_blocks_update section:i64 blocks:[]varlong
+select_advancements_tab tab:?string=.None
+server_data motd:text icon:?bytes=.None
+set_action_bar_text text:text
+set_border_center x:f64 z:f64
+set_border_lerp_size old_size:f64 new_size:f64 ticks:varlong
+set_border_size size:f64
+set_border_warning_delay seconds:varint=15
+set_border_warning_distance blocks:varint=5
+set_camera entity:varint
+set_chunk_cache_center x:varint z:varint
+set_chunk_cache_radius radius:varint
+set_cursor_item item:Slot
+set_default_spawn_position spawn:WorldPos yaw:f32=0.0 pitch:f32=0.0
+set_display_objective slot:DisplaySlot objective:string=""
+set_entity_data id:varint data:metadata
+set_entity_link entity:i32 holder:i32
+set_entity_motion id:varint velocity:velocity
+set_equipment id:varint items:equipment
+set_experience progress:f32=0.0 level:varint=0 total:varint=0
 set_health health:f32=20.0 food:varint=20 saturation:f32=5.0
+set_held_slot slot:varint
+set_objective name:string action:ObjectiveAction
+set_passengers vehicle:varint passengers:[]varint
+set_player_inventory slot:varint item:Slot
+set_player_team name:string action:TeamAction
+set_score owner:string objective:string score:varint name:?text=.None format:?NumberFormat=.None
+set_simulation_distance chunks:varint
+set_subtitle_text text:text
+set_time game_time:i64 clocks:[]ClockUpdate=[]
+set_title_text text:text
+set_titles_animation fade_in:i32=10 stay:i32=70 fade_out:i32=20
+sound_entity sound:@Sound source:SoundSource=.Master entity:varint volume:f32=1.0 pitch:f32=1.0 seed:i64=0
+# The position is in eighths of a block.
+sound sound:@Sound source:SoundSource=.Master x8:i32 y8:i32 z8:i32 volume:f32=1.0 pitch:f32=1.0 seed:i64=0
+start_configuration
+stop_sound only:SoundFilter=java.wire.SoundFilter{}
+store_cookie key:string value:bytes
+swing_animation entity:varint hand:Hand=.Main animation:Swing=java.wire.Swing{}
 system_chat text:text overlay:bool=false
-boss_event id:string action:BossAction
-
-union BossAction varint
-  add title:text health:f32 color:varint overlay:varint flags:u8
-  remove
-  health health:f32
+tab_list header:text=mc.Text{} footer:text=mc.Text{}
+tag_query id:varint data:nbt
+take_item_entity item:varint collector:varint count:varint=1
+teleport_entity id:varint x:f64 y:f64 z:f64 velocity:Vec3=java.wire.Vec3{} yaw:f32=0.0 pitch:f32=0.0 relative:Relative=java.wire.Relative{} on_ground:bool=true
+test_instance_block_status status:text size:?Vec3i=.None
+ticking_state rate:f32=20.0 frozen:bool=false
+ticking_step ticks:varint
+transfer host:string port:varint=25565 properties:[]Pair=[]
+update_advancements reset:bool=false added:[]AdvancementEntry=[] removed:[]string=[] progress:[]AdvancementProgress=[] show:bool=true
+update_attributes entity:varint attributes:[]EntityAttribute
+update_mob_effect entity:varint effect:varint amplifier:varint=0 duration:varint flags:EffectFlags=java.wire.EffectFlags{particles:true,icon:true}
+update_recipes properties:[]RecipeProperty=[] stonecutter:[]StonecutterRecipe=[]
+update_tags registries:[]TagRegistry
+projectile_power id:varint power:f64
+custom_report_details details:[]Pair
+server_links links:[]ServerLink
+waypoint operation:WaypointOperation id:WaypointId style:string="minecraft:default" color:?Rgb=.None target:WaypointTarget
+clear_dialog
+show_dialog dialog:@nbt
 
 packets java.wire.client play serverbound
+accept_teleportation teleport:varint x:f64 y:f64 z:f64 yaw:f32 pitch:f32
+attack entity:varint
+block_entity_tag_query id:varint pos:pos
+bundle_item_selected slot:varint item:varint
+change_difficulty difficulty:Difficulty
+change_game_mode mode:GameMode
+chat_ack offset:varint
 chat_command command:string
+chat_command_signed command:string time:i64 salt:i64=0 signatures:[]ArgumentSignature=[] last_seen:LastSeen=java.wire.LastSeen{}
+chat message:string time:i64 salt:i64=0 signature:?[256]u8=.None last_seen:LastSeen=java.wire.LastSeen{}
+chat_session_update session:ChatSession
+chunk_batch_received chunks_per_tick:f32
+client_command command:ClientCommand
+client_tick_end
+client_information info:ClientInfo
+command_suggestion id:varint command:string
+configuration_acknowledged
+container_button_click container:varint button:varint
+container_click container:varint state:varint slot:i16 button:i8 kind:ClickKind changed:[]HashedSlot=[] carried:?HashedStack=.None
+container_close container:varint
+container_slot_state_changed slot:varint container:varint enabled:bool
+cookie_response key:string value:?bytes=.None
+custom_payload channel:string data:rest=[]
+debug_subscription_request subscriptions:[]varint
+edit_book slot:varint pages:[]string title:?string=.None
+entity_tag_query id:varint entity:varint
+interact entity:varint hand:Hand at:velocity sneaking:bool
+jigsaw_generate pos:pos levels:varint keep_jigsaws:bool
+keep_alive id:i64
+lock_difficulty locked:bool
+move_player_pos x:f64 y:f64 z:f64 flags:MoveFlags
+move_player_pos_rot x:f64 y:f64 z:f64 yaw:f32 pitch:f32 flags:MoveFlags
+move_player_rot yaw:f32 pitch:f32 flags:MoveFlags
+move_player_status_only flags:MoveFlags
+move_vehicle x:f64 y:f64 z:f64 yaw:f32 pitch:f32 on_ground:bool
+paddle_boat left:bool right:bool
+pick_item_from_block pos:pos include_data:bool
+pick_item_from_entity entity:varint include_data:bool
+ping_request time:i64
+place_recipe container:varint recipe:varint all:bool
+player_abilities abilities:Abilities
+player_action action:DigAction pos:pos face:FaceByte sequence:varint
+player_command entity:varint command:EntityCommand jump_boost:varint=0
+player_input input:Input
+player_loaded
+pong id:i32
+punch
+recipe_book_change_settings book:RecipeBook open:bool filtering:bool
+recipe_book_seen_recipe recipe:varint
+rename_item name:string
+resource_pack id:uuid status:PackStatus
+seen_advancements tab:AdvancementsTab
+select_trade trade:varint
+set_beacon primary:?varint=.None secondary:?varint=.None
+set_carried_item slot:i16
+set_command_block pos:pos command:string mode:CommandBlockMode flags:CommandBlockFlags
+set_command_minecart entity:varint command:string track_output:bool
+set_creative_mode_slot slot:i16 item:creative_slot
+set_game_rule rules:[]GameRuleChange
+set_jigsaw_block pos:pos name:string target:string pool:string final_state:string joint:string selection_priority:varint placement_priority:varint
+set_structure_block pos:pos action:StructureAction mode:StructureMode name:string offset:Vec3b size:Vec3b mirror:Mirror rotation:Rotation \
+  metadata:string integrity:f32 seed:varlong flags:StructureFlags
+set_test_block pos:pos mode:TestBlockMode message:string
+sign_update pos:pos lines:[4]string side:SignSide
+spectator_action entity:opt_varint
+teleport_to_entity target:uuid
+test_instance_block_action pos:pos action:TestAction name:?string size:Vec3i rotation:Rotation ignore_entities:bool status:TestStatus error:?text
+use_item_on hand:Hand pos:pos face:Face x:f32 y:f32 z:f32 inside:bool hit_border:bool=false sequence:varint
+use_item hand:Hand sequence:varint yaw:f32 pitch:f32
+custom_click_action id:string payload:sized_nbt=.End

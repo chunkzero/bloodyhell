@@ -1,15 +1,159 @@
 namespace java.wire
 
+/// One entry of a registry: its id there, or the entry itself for things the registry doesn't have.
+pub enum Holder<T> {
+    Id(i32)
+    Inline(T)
+}
+
+/// Some entries of a registry: everything in a tag, or a list of ids.
+pub enum IdSet {
+    Tag(str)
+    Ids(Vec<i32>)
+}
+
+pub fn IdSet.put(s: IdSet, mut o: std.bytes.Bytes) {
+    match s {
+        .Tag(name) => {
+            mc.put_varint(mut o, 0)
+            mc.put_string(mut o, name)
+        }
+        .Ids(ids) => {
+            mc.put_varint(mut o, ids.len().to_i32() + 1)
+            for id in ids { mc.put_varint(mut o, id) }
+        }
+    }
+}
+
+pub fn IdSet.get(mut r: std.bytes.Reader, depth: u32 = 0) -> Option<IdSet> {
+    let n = mc.get_varint(mut r)?
+    if n == 0 { return .Some(.Tag(mc.get_string(mut r)?)) }
+    let ids: Vec<i32> = []
+    for _ in 0..mc.get_count(r, n.to_i64() - 1)? { ids.push(mc.get_varint(mut r)?) }
+    .Some(.Ids(ids))
+}
+
+@derive(Copy, Eq)
+pub struct BlockPos {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+}
+
+/// 26 bits of x, 26 of z, 12 of y.
+pub fn put_pos(mut o: std.bytes.Bytes, p: BlockPos) {
+    let (x, y, z) = (p.x.to_u64(), p.y.to_u64(), p.z.to_u64())
+    o.push_u64_be(x << 38 | (z & 0x3ffffff) << 12 | (y & 0xfff))
+}
+
+pub fn get_pos(mut r: std.bytes.Reader) -> Option<BlockPos> {
+    let v = r.i64_be()?
+    .Some(BlockPos { x: (v >> 38).to_i32(), y: (v << 52 >> 52).to_i32(), z: (v << 26 >> 38).to_i32() })
+}
+
+pub fn put_uuid(mut o: std.bytes.Bytes, id: std.Uuid) {
+    o.push_u64_be(id.hi)
+    o.push_u64_be(id.lo)
+}
+
+pub fn get_uuid(mut r: std.bytes.Reader) -> Option<std.Uuid> {
+    let hi = r.u64_be()?
+    .Some(std.Uuid { hi, lo: r.u64_be()? })
+}
+
+/// Degrees, in 256ths of a turn.
+pub fn put_angle(mut o: std.bytes.Bytes, degrees: f32) { o.push_byte((degrees * 256.0 / 360.0).floor().to_i32().to_u8()) }
+
+pub fn get_angle(mut r: std.bytes.Reader) -> Option<f32> { .Some(r.i8()?.to_f32() * 360.0 / 256.0) }
+
+/// Zero is nothing, so everything else is one higher.
+pub fn put_opt_varint(mut o: std.bytes.Bytes, v: Option<i32>) {
+    mc.put_varint(mut o, if v is .Some(v) { v.wrapping_add(1) } else { 0 })
+}
+
+pub fn get_opt_varint(mut r: std.bytes.Reader) -> Option<Option<i32>> {
+    let v = mc.get_varint(mut r)?
+    .Some(if v == 0 { .None } else { .Some(v.wrapping_sub(1)) })
+}
+
+const VELOCITY_MAX: f64 = 17179869183.0
+
+/// Three numbers share a scale, which is the largest of them rounded up. Each then takes 15 bits, and the
+/// scale gets the other 3 and, when it doesn't fit, a varint after them.
+pub fn put_velocity(mut o: std.bytes.Bytes, v: Vec3) {
+    let (x, y, z) = (limit(v.x), limit(v.y), limit(v.z))
+    let most = x.abs().max(y.abs()).max(z.abs())
+    if most < 3.051944088384301e-5 { return o.push_byte(0) }
+    let scale = most.ceil()
+    let whole = scale.to_u64()
+    let more = whole & 3 != whole
+    let bits = (whole & 3) | (if more { 4 } else { 0 }) | pack(x / scale) << 3 | pack(y / scale) << 18 | pack(z / scale) << 33
+    o.push_byte(bits.to_u8())
+    o.push_byte((bits >> 8).to_u8())
+    o.push_u32_be((bits >> 16).to_u32())
+    if more { mc.put_varint(mut o, (whole >> 2).to_i32()) }
+}
+
+pub fn get_velocity(mut r: std.bytes.Reader) -> Option<Vec3> {
+    let low = r.u8()?.to_u64()
+    if low == 0 { return .Some(Vec3 {}) }
+    let bits = low | r.u8()?.to_u64() << 8 | r.u32_be()?.to_u64() << 16
+    let whole = bits & 3
+    if bits & 4 != 0 { whole |= mc.get_varint(mut r)?.to_u32().to_u64() << 2 }
+    let scale = whole.to_f64()
+    .Some(Vec3 { x: unpack(bits >> 3) * scale, y: unpack(bits >> 18) * scale, z: unpack(bits >> 33) * scale })
+}
+
+priv fn limit(v: f64) -> f64 { if v.is_nan() { 0.0 } else { v.max(-VELOCITY_MAX).min(VELOCITY_MAX) } }
+
+priv fn pack(v: f64) -> u64 { ((v * 0.5 + 0.5) * 32766.0).round().to_u64() }
+
+priv fn unpack(bits: u64) -> f64 { (bits & 0x7fff).to_f64().min(32766.0) * 2.0 / 32766.0 - 1.0 }
+
 pub fn put_text(mut o: std.bytes.Bytes, t: mc.Text) { mc.put_nbt(mut o, t.to_nbt()) }
 
 pub fn get_text(mut r: std.bytes.Reader) -> Option<mc.Text> { .Some(mc.Text.from_nbt(mc.get_nbt(mut r)?)) }
 
-test "a packet comes back as it was sent" {
-    let o = std.bytes.Bytes.new()
-    java.wire.server.Packet.encode(java.wire.server.BossEvent { id: "x", action: .Add { title: mc.Text.of("hi"), health: 1.0, color: 2, overlay: 0, flags: 0 } }, mut o)
-    let r = std.bytes.Reader.new(o)
-    let .Some(p) = java.wire.server.Any.get(mut r) else { return }
-    let .BossEvent(b) = p else { return }
-    assert b.action is .Add { color, .. } && color == 2
-    assert r.is_empty()
+/// Text as a string of JSON, which only the disconnect packet of the login still uses.
+pub fn put_json_text(mut o: std.bytes.Bytes, t: mc.Text) { mc.put_string(mut o, nbt_to_json(t.to_nbt())) }
+
+pub fn get_json_text(mut r: std.bytes.Reader) -> Option<mc.Text> {
+    let v = (try std.json.Value.parse(mc.get_string(mut r)?)).ok()?
+    .Some(mc.Text.from_nbt(json_to_nbt(v)))
+}
+
+/// Covers what `mc.Text` makes, where every byte is a yes or no.
+priv fn nbt_to_json(n: mc.Nbt) -> str {
+    match n {
+        .Str(s) => std.json.encode(s),
+        .Byte(b) => if b != 0 { "true" } else { "false" },
+        .List(xs) => "[${std.text.join([nbt_to_json(x) for x in xs], ",")}]",
+        .Compound(es) => "{${std.text.join(["${std.json.encode(es[i].0)}:${nbt_to_json(es[i].1)}" for i in 0..es.len()], ",")}}",
+        _ => "null",
+    }
+}
+
+priv fn json_to_nbt(v: std.json.Value) -> mc.Nbt {
+    match v {
+        .Str(s) => .Str(s.clone()),
+        .Bool(b) => .Byte(if b { 1 } else { 0 }),
+        .List(xs) => .List([json_to_nbt(xs[i]) for i in 0..xs.len()]),
+        .Object { keys, values } => .Compound([(keys[i].clone(), json_to_nbt(values[i])) for i in 0..keys.len()]),
+        _ => .End,
+    }
+}
+
+/// NBT after its size in bytes. `End` stands for nothing.
+pub fn put_sized_nbt(mut o: std.bytes.Bytes, n: mc.Nbt) {
+    let raw = std.bytes.Bytes.new()
+    mc.put_nbt(mut raw, n)
+    mc.put_bytes(mut o, raw)
+}
+
+pub fn get_sized_nbt(mut r: std.bytes.Reader) -> Option<mc.Nbt> {
+    let n = mc.get_varint(mut r)?
+    if n < 0 { return .None }
+    let inner = std.bytes.Reader.new(r.take(n.to_u64())?)
+    let v = mc.get_nbt(mut inner)?
+    if inner.is_empty() { .Some(v) } else { .None }
 }

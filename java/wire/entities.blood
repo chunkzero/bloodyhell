@@ -1,0 +1,141 @@
+namespace java.wire
+
+const END_OF_METADATA: u8 = 0xff
+
+pub fn put_metadata(mut o: std.bytes.Bytes, data: Vec<Meta>) {
+    for m in data { m.put(mut o) }
+    o.push_byte(END_OF_METADATA)
+}
+
+pub fn get_metadata(mut r: std.bytes.Reader) -> Option<Vec<Meta>> {
+    let data: Vec<Meta> = []
+    loop {
+        let index = r.u8()?
+        if index == END_OF_METADATA { return .Some(data) }
+        data.push(Meta { index, value: MetaValue.get(mut r)? })
+    }
+}
+
+/// How far something moved, in 4096ths of a block.
+@derive(Copy, Eq)
+pub struct Delta {
+    pub x: i16 = 0
+    pub y: i16 = 0
+    pub z: i16 = 0
+}
+
+/// One leg of a move that turned corners, and how long it took.
+@derive(Copy, Eq)
+pub struct Step {
+    pub ticks: i32 = 1
+    pub by: Delta
+}
+
+/// A move since the last packet. With more than one leg, `steps` is used and `by` isn't sent.
+pub struct Movement {
+    pub on_ground: bool = true
+    pub by: Delta = Delta {}
+    pub steps: Vec<Step> = []
+    pub start_immediately: bool = false
+}
+
+pub fn Movement.put(m: Movement, mut o: std.bytes.Bytes) {
+    mc.put_varint(mut o, m.steps.len().to_i32() << 1 | if m.on_ground { 1 } else { 0 })
+    if m.steps.is_empty() { return m.by.put(mut o) }
+    mc.put_bool(mut o, m.start_immediately)
+    for s in m.steps {
+        mc.put_varint(mut o, s.ticks)
+        s.by.put(mut o)
+    }
+}
+
+pub fn Movement.get(mut r: std.bytes.Reader) -> Option<Movement> {
+    let bits = mc.get_varint(mut r)?
+    let m = Movement { on_ground: bits & 1 != 0 }
+    let n = mc.get_count(r, (bits >> 1).to_i64())?
+    if n == 0 { m.by = Delta.get(mut r)? } else { m.start_immediately = mc.get_bool(mut r)? }
+    for _ in 0..n {
+        let ticks = mc.get_varint(mut r)?
+        m.steps.push(Step { ticks, by: Delta.get(mut r)? })
+    }
+    .Some(m)
+}
+
+priv fn Delta.put(d: Delta, mut o: std.bytes.Bytes) { for v in [d.x, d.y, d.z] { o.push_u16_be(v.to_u16()) } }
+
+priv fn Delta.get(mut r: std.bytes.Reader) -> Option<Delta> {
+    let x = r.i16_be()?
+    let y = r.i16_be()?
+    .Some(Delta { x, y, z: r.i16_be()? })
+}
+
+/// A player in the tab list. Only the parts that the packet names are sent.
+pub struct Player {
+    pub id: std.Uuid
+    pub name: str = ""
+    pub properties: Vec<Property> = []
+    pub chat: Option<ChatSession> = .None
+    pub game_mode: GameMode = .Survival
+    pub listed: bool = true
+    pub latency: i32 = 0
+    pub display_name: Option<mc.Text> = .None
+    pub list_order: i32 = 0
+    pub hat: bool = true
+}
+
+/// `parts` says what this packet sets for each of `players`. `added` covers the name and properties, and has to
+/// come first for a player that the client doesn't know.
+pub struct PlayerInfo {
+    pub parts: PlayerParts
+    pub players: Vec<Player>
+}
+
+pub fn PlayerInfo.put(i: PlayerInfo, mut o: std.bytes.Bytes) {
+    let has = i.parts
+    has.put(mut o)
+    mc.put_varint(mut o, i.players.len().to_i32())
+    for p in i.players {
+        put_uuid(mut o, p.id)
+        if has.added {
+            mc.put_string(mut o, p.name)
+            mc.put_varint(mut o, p.properties.len().to_i32())
+            for x in p.properties { x.put(mut o) }
+        }
+        if has.chat {
+            mc.put_bool(mut o, p.chat.is_some())
+            if p.chat is .Some(c) { c.put(mut o) }
+        }
+        if has.game_mode { p.game_mode.put(mut o) }
+        if has.listed { mc.put_bool(mut o, p.listed) }
+        if has.latency { mc.put_varint(mut o, p.latency) }
+        if has.display_name {
+            mc.put_bool(mut o, p.display_name.is_some())
+            if p.display_name is .Some(t) { put_text(mut o, t) }
+        }
+        if has.list_order { mc.put_varint(mut o, p.list_order) }
+        if has.hat { mc.put_bool(mut o, p.hat) }
+    }
+}
+
+pub fn PlayerInfo.get(mut r: std.bytes.Reader) -> Option<PlayerInfo> {
+    let has = PlayerParts.get(mut r)?
+    let players: Vec<Player> = []
+    let n = mc.get_varint(mut r)?
+    for _ in 0..mc.get_count(r, n.to_i64())? {
+        let p = Player { id: get_uuid(mut r)? }
+        if has.added {
+            p.name = mc.get_string(mut r)?
+            let n = mc.get_varint(mut r)?
+            for _ in 0..mc.get_count(r, n.to_i64())? { p.properties.push(Property.get(mut r)?) }
+        }
+        if has.chat && mc.get_bool(mut r)? { p.chat = .Some(ChatSession.get(mut r)?) }
+        if has.game_mode { p.game_mode = GameMode.get(mut r)? }
+        if has.listed { p.listed = mc.get_bool(mut r)? }
+        if has.latency { p.latency = mc.get_varint(mut r)? }
+        if has.display_name && mc.get_bool(mut r)? { p.display_name = .Some(get_text(mut r)?) }
+        if has.list_order { p.list_order = mc.get_varint(mut r)? }
+        if has.hat { p.hat = mc.get_bool(mut r)? }
+        players.push(p)
+    }
+    .Some(PlayerInfo { parts: has, players })
+}

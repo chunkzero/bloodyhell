@@ -8,18 +8,29 @@
 ///     union Boss varint                 a tag, then the fields of the indented variant it names
 ///       Add title:text health:f32
 ///       Remove
+///     bits Look u8 glowing color:i32    a number whose bits say what is on, then what the set bits bring
 ///     packets java.wire.server play clientbound
 ///     set_health health:f32 food:varint=20 saturation:f32=5.0
 ///
 /// In a field, `[]T` is a varint count and that many `T`, `[u8]T` counts with a `u8`, `[4]T` is always
-/// four, `?T` is a bool and maybe a `T`, `=` gives a default, and a name starting with `_` is a constant
-/// that is written and never seen. A packet takes its id from Mojang's report, or from `name#7`;
+/// four, `?T` is a bool and maybe a `T`, `*T` is a boxed `T` for types that contain themselves, `@T` is a
+/// `Holder`: one plus a registry id, or zero and a `T`. `=` gives a default, and a name starting with `_`
+/// is a constant that is written and never seen. The only field of a variant can go without a name, as in
+/// `Health :f32`, to be `.Health(1.0)`. A number after the byte order is how deep types may nest; readers
+/// of `type`, `enum`, `union` and `bits` then take the depth they are at. A packet takes its id from Mojang's report, or from `name#7`;
 /// `Rename=name` keeps the id of `name`. A line ending in `\` goes on in the next one.
 namespace gen
 
 struct Prim { owner: str, of: str }
 
-struct Schema { ns: str, order: str, prims: Map<str, Prim> }
+struct Schema {
+    ns: str
+    order: str
+    prims: Map<str, Prim>
+    limit: str
+    /// Whether the reader being written knows its depth. Those of packets start at zero.
+    nests: bool
+}
 
 struct Field { name: str, ty: str, value: str }
 
@@ -27,7 +38,7 @@ struct Section { ns: str, ids: std.json.Value, packets: Vec<(str, str)> }
 
 pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
     let lines = std.sys.Fs.read_text(path)?.replace("\\\n", " ").lines()
-    let s = Schema { ns: "", order: "", prims: Map.new() }
+    let s = Schema { ns: "", order: "", prims: Map.new(), limit: "", nests: false }
     let types = ""
     let body = ""
     let sec = Section { ns: "", ids: .Null, packets: [] }
@@ -35,19 +46,29 @@ pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fai
     while n < lines.len() {
         let words = split_words(lines[n])
         n += 1
+        s.nests = false
         if words.is_empty() || words[0].starts_with("#") { continue }
         match words[0] {
             "namespace" => {
                 s.ns = words[1].clone()
                 s.order = words[2].clone()
+                s.limit = if words.len() > 3 { words[3].clone() } else { "" }
                 types = "namespace ${s.ns}\n\n"
             }
             "prim" => for w in words[2..] {
                 let (name, of) = cut(w, "=")
                 s.prims.insert(name, Prim { owner: words[1].clone(), of })
             }
-            "type" => types.push(record(s, "${s.ns}.${words[1]}", words[2..])?),
+            "bits" => {
+                s.nests = !s.limit.is_empty()
+                types.push(bits(s, "${s.ns}.${words[1]}", words[2], fields(words[3..]))?)
+            }
+            "type" => {
+                s.nests = !s.limit.is_empty()
+                types.push(record(s, "${s.ns}.${words[1]}", words[2..])?)
+            }
             "enum" | "union" => {
+                s.nests = !s.limit.is_empty()
                 let variants: Vec<Vec<str>> = if words[0] == "enum" { [[w.clone()] for w in words[3..]] } else { [] }
                 while words[0] == "union" && n < lines.len() && lines[n].starts_with("  ") {
                     variants.push(split_words(lines[n]))
@@ -118,7 +139,8 @@ priv fn fields(words: [str]) -> Vec<Field> {
 
 priv fn record(s: Schema, name: str, words: [str]) -> str fails { Bad } {
     let fs = fields(words)
-    let o = "pub struct $name {\n"
+    let plain = !fs.is_empty() && !fs.any { f => !is_plain(s, f.ty) }
+    let o = "${if plain { "@derive(Copy, Eq)\n" } else { "" }}pub struct $name {\n"
     for f in fs {
         if f.name.starts_with("_") { continue }
         let value = if f.value.is_empty() { "" } else { " = ${f.value}" }
@@ -126,9 +148,46 @@ priv fn record(s: Schema, name: str, words: [str]) -> str fails { Bad } {
     }
     o.push("}\n\npub fn $name.put(p: $name, mut o: std.bytes.Bytes) {\n")
     for f in fs { put(s, f.ty, if f.name.starts_with("_") { f.value } else { "p.${f.name}" }, 1, mut o)? }
-    o.push("}\n\npub fn $name.get(mut r: std.bytes.Reader) -> Option<$name> {\n")
+    o.push("}\n\n${reader(s, name)}")
     o.push(build(s, fs, name)?)
     o.push("}\n\n")
+    o
+}
+
+priv fn reader(s: Schema, name: str) -> str {
+    if !s.nests { return "pub fn $name.get(mut r: std.bytes.Reader) -> Option<$name> {\n" }
+    "pub fn $name.get(mut r: std.bytes.Reader, depth: u32 = 0) -> Option<$name> {\n    if depth > ${s.limit} { return .None }\n"
+}
+
+priv fn bits(s: Schema, name: str, tag: str, fs: Vec<Field>) -> str fails { Bad } {
+    let of = blood(s, tag)?
+    let plain = !fs.any { f => !f.ty.is_empty() }
+    let o = "${if plain { "@derive(Copy, Eq)\n" } else { "" }}pub struct $name {\n"
+    let set = ""
+    let puts = ""
+    let gets = ""
+    let made = ""
+    for i in 0..fs.len() {
+        let f = fs[i]
+        let bit = "${1u64 << i}"
+        made.push(if i == 0 { f.name } else { ", ${f.name}" })
+        if f.ty.is_empty() {
+            o.push("    pub ${f.name}: bool = false\n")
+            set.push("    if p.${f.name} { bits |= $bit }\n")
+            gets.push("    let ${f.name} = bits & $bit != 0\n")
+        } else {
+            let ty = blood(s, f.ty)?
+            o.push("    pub ${f.name}: Option<$ty> = .None\n")
+            set.push("    if p.${f.name}.is_some() { bits |= $bit }\n")
+            puts.push("    if p.${f.name} is .Some(x) {\n")
+            put(s, f.ty, "x", 2, mut puts)?
+            puts.push("    }\n")
+            gets.push("    let ${f.name}: Option<$ty> = if bits & $bit != 0 { .Some(${get(s, f.ty)?}) } else { .None }\n")
+        }
+    }
+    o.push("}\n\npub fn $name.put(p: $name, mut o: std.bytes.Bytes) {\n    let bits: u32 = 0\n$set")
+    put(s, tag, "bits.to_$of()", 1, mut o)?
+    o.push("$puts}\n\n${reader(s, name)}    let bits = ${get(s, tag)?}.to_u32()\n$gets    .Some($name { $made })\n}\n\n")
     o
 }
 
@@ -158,6 +217,16 @@ priv fn union(s: Schema, name: str, tag: str, variants: Vec<Vec<str>>) -> str fa
             "${next - 1}"
         }
         let fs = fields(v[1..])
+        if fs.len() == 1 && fs[0].name.is_empty() {
+            let ty = fs[0].ty.clone()
+            o.push("    $of(${blood(s, ty)?})\n")
+            puts.push("        .$of(v) => {\n")
+            put(s, tag, value, 3, mut puts)?
+            put(s, ty, "v", 3, mut puts)?
+            puts.push("        }\n")
+            gets.push("        $value => .Some(.$of(${get(s, ty)?})),\n")
+            continue
+        }
         let shown = ""
         let bound = ""
         for f in fs {
@@ -173,7 +242,7 @@ priv fn union(s: Schema, name: str, tag: str, variants: Vec<Vec<str>>) -> str fa
         gets.push("        $value => {\n${build(s, fs, ".$of")?}        }\n")
     }
     o.push("}\n\npub fn $name.put(p: $name, mut o: std.bytes.Bytes) {\n    match p {\n$puts    }\n}\n\n")
-    o.push("pub fn $name.get(mut r: std.bytes.Reader) -> Option<$name> {\n    match ${get(s, tag)?} {\n$gets        _ => .None,\n    }\n}\n\n")
+    o.push("${reader(s, name)}    match ${get(s, tag)?} {\n$gets        _ => .None,\n    }\n}\n\n")
     o
 }
 
@@ -181,17 +250,25 @@ priv fn union(s: Schema, name: str, tag: str, variants: Vec<Vec<str>>) -> str fa
 priv fn blood(s: Schema, ty: str) -> str fails { Bad } {
     if ty.starts_with("?") { return "Option<${blood(s, ty[1..].clone())?}>" }
     if ty.starts_with("[") { return "Vec<${blood(s, cut(ty, "]").1)?}>" }
+    if ty.starts_with("*") { return "Box<${blood(s, ty[1..].clone())?}>" }
+    if ty.starts_with("@") { return "${s.ns}.Holder<${blood(s, ty[1..].clone())?}>" }
     if s.prims.get_view(ty) is .Some(p) { return p.of.clone() }
     if fixed(ty) { return ty.clone() }
     if ty.is_empty() || ty.byte(0) > 'Z' { fail Bad { what: "unknown type `$ty`" } }
     "${s.ns}.$ty"
 }
 
+/// Whether it is a number or a bool, so that a struct of them can be copied.
+priv fn is_plain(s: Schema, ty: str) -> bool {
+    let of = if s.prims.get_view(ty) is .Some(p) { p.of.clone() } else { ty.clone() }
+    of == "bool" || fixed(of)
+}
+
 priv fn fixed(ty: str) -> bool {
     match ty { "u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "u64" | "i64" | "f32" | "f64" => true, _ => false }
 }
 
-priv fn is_count(s: str) -> bool { s.byte(0) >= '0' && s.byte(0) <= '9' }
+priv fn is_count(s: str) -> bool { !s.is_empty() && s.byte(0) >= '0' && s.byte(0) <= '9' }
 
 /// Statements that write `v`.
 priv fn put(s: Schema, ty: str, v: str, depth: u64, mut o: str) fails { Bad } {
@@ -200,6 +277,14 @@ priv fn put(s: Schema, ty: str, v: str, depth: u64, mut o: str) fails { Bad } {
         o.push("${pad}mc.put_bool(mut o, $v.is_some())\n${pad}if $v is .Some(x$depth) {\n")
         put(s, ty[1..].clone(), "x$depth", depth + 1, mut o)?
         o.push("$pad}\n")
+    } else if ty.starts_with("*") {
+        o.push("${pad}let x$depth = $v.view()\n")
+        put(s, ty[1..].clone(), "x$depth", depth, mut o)?
+    } else if ty.starts_with("@") {
+        o.push("${pad}match $v {\n$pad    .Id(id) => mc.put_varint(mut o, id.wrapping_add(1)),\n$pad    .Inline(x$depth) => {\n")
+        o.push("$pad        mc.put_varint(mut o, 0)\n")
+        put(s, ty[1..].clone(), "x$depth", depth + 2, mut o)?
+        o.push("$pad    }\n$pad}\n")
     } else if ty.starts_with("[") {
         let (count, of) = cut(ty[1..].clone(), "]")
         if count.is_empty() { o.push("${pad}mc.put_varint(mut o, $v.len().to_i32())\n") } else if !is_count(count) {
@@ -224,15 +309,23 @@ priv fn put(s: Schema, ty: str, v: str, depth: u64, mut o: str) fails { Bad } {
 priv fn get(s: Schema, ty: str) -> str fails { Bad } {
     if ty.starts_with("?") { return "{\n        let x: ${blood(s, ty)?} = if mc.get_bool(mut r)? { .Some(${get(s, ty[1..].clone())?}) } else { .None }\n        x
     }" }
+    if ty.starts_with("*") { return "Box.new(${get(s, ty[1..].clone())?})" }
+    if ty.starts_with("@") { return "{
+        let id = mc.get_varint(mut r)?
+        if id < 0 { return .None }
+        let x: ${blood(s, ty)?} = if id > 0 { .Id(id - 1) } else { .Inline(${get(s, ty[1..].clone())?}) }
+        x
+    }" }
     if ty.starts_with("[") {
         let (count, of) = cut(ty[1..].clone(), "]")
         let xs = "let xs: Vec<${blood(s, of)?}> = []"
-        let n = if count.is_empty() { "mc.get_count(r, mc.get_varint(mut r)?.to_i64())?" } else if is_count(count) { "${count}u64" } else { "mc.get_count(r, ${get(s, count)?}.to_i64())?" }
+        let n = if is_count(count) { "${count}u64" } else { get(s, if count.is_empty() { "varint" } else { count })? }
+        if !is_count(count) { n.push("\n        let n = mc.get_count(r, n.to_i64())?") }
         return "{\n        let n = $n\n        $xs\n        for _ in 0..n { xs.push(${get(s, of)?}) }\n        xs\n    }"
     }
     if s.prims.get_view(ty) is .Some(p) { return "${p.owner}.get_$ty(mut r)?" }
     if ty == "u8" || ty == "i8" { return "r.$ty()?" }
     if ty == "f32" || ty == "f64" { return "$ty.from_bits(r.u${ty[1..]}_${s.order}()?)" }
     if fixed(ty) { return "r.${ty}_${s.order}()?" }
-    "${blood(s, ty)?}.get(mut r)?"
+    "${blood(s, ty)?}.get(mut r${if s.nests { ", depth + 1" } else { "" }})?"
 }

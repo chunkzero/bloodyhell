@@ -1,0 +1,89 @@
+namespace java.wire.client
+
+pub fn samples() -> Vec<Any> {
+    let id = java.wire.sample_id()
+    let pos = java.wire.sample_pos()
+    let signature: Vec<u8> = [i.to_u8() for i in 0..256u64]
+    let seen = java.wire.LastSeen { offset: 3, seen: [1, 2, 3], checksum: 5 }
+    let held = java.wire.HashedStack { item: 5, count: 6, added: [java.wire.HashedComponent { id: 3, hash: 12345 }], removed: [4] }
+    let out: Vec<Any> = [
+        .AcceptTeleportation(AcceptTeleportation { teleport: 4, x: 1.0, y: 2.0, z: 3.0, yaw: 90.0, pitch: 45.0 }),
+        .Attack(Attack { entity: 5 }),
+        .BlockEntityTagQuery(BlockEntityTagQuery { id: 4, pos }),
+        .BundleItemSelected(BundleItemSelected { slot: 4, item: -1 }),
+        .ChangeDifficulty(ChangeDifficulty { difficulty: .Hard }),
+        .ChangeGameMode(ChangeGameMode { mode: .Adventure }),
+        .ChatAck(ChatAck { offset: 4 }),
+        .ChatCommand(ChatCommand { command: "give me" }),
+        .ChatCommandSigned(ChatCommandSigned { command: "msg Bob hi", time: 5, salt: 6, signatures: [java.wire.ArgumentSignature { name: "message", signature: signature.clone() }], last_seen: seen.clone() }),
+        .Chat(Chat { message: "hi", time: 5, salt: 6, signature: .Some(signature), last_seen: seen }),
+        .Chat(Chat { message: "hi", time: 5 }),
+        .ChatSessionUpdate(ChatSessionUpdate { session: java.wire.sample_session() }),
+        .ChunkBatchReceived(ChunkBatchReceived { chunks_per_tick: 12.5 }),
+        .ClientCommand(ClientCommand { command: .RequestGameRules }),
+        .ClientTickEnd(ClientTickEnd {}),
+        .ClientInformation(ClientInformation { info: java.wire.ClientInfo { skin: java.wire.SkinParts { jacket: true } } }),
+        .CommandSuggestion(CommandSuggestion { id: 4, command: "/gi" }),
+        .ConfigurationAcknowledged(ConfigurationAcknowledged {}),
+        .ContainerButtonClick(ContainerButtonClick { container: 3, button: 4 }),
+        .ContainerClick(ContainerClick { container: 3, state: 4, slot: -999, button: 1, kind: .QuickCraft, changed: [java.wire.HashedSlot { slot: 5, item: .Some(held.clone()) }, java.wire.HashedSlot { slot: 6, item: .None }], carried: .Some(held) }),
+        .ContainerClose(ContainerClose { container: 3 }),
+        .ContainerSlotStateChanged(ContainerSlotStateChanged { slot: 4, container: 3, enabled: true }),
+        .CookieResponse(CookieResponse { key: "bloody:c", value: .Some([1, 2]) }),
+        .CustomPayload(CustomPayload { channel: "minecraft:brand", data: [2, 104, 105] }),
+        .DebugSubscriptionRequest(DebugSubscriptionRequest { subscriptions: [1, 2] }),
+        .EditBook(EditBook { slot: 4, pages: ["one", "two"], title: .Some("Title") }),
+        .EntityTagQuery(EntityTagQuery { id: 4, entity: 5 }),
+        .Interact(Interact { entity: 5, hand: .Off, at: java.wire.Vec3 { x: 0.5, y: 1.0, z: -0.25 }, sneaking: true }),
+        .JigsawGenerate(JigsawGenerate { pos, levels: 7, keep_jigsaws: true }),
+        .KeepAlive(KeepAlive { id: 6 }),
+        .LockDifficulty(LockDifficulty { locked: true }),
+        .MovePlayerPos(MovePlayerPos { x: 1.0, y: 2.0, z: 3.0, flags: java.wire.MoveFlags { on_ground: true } }),
+        .MovePlayerPosRot(MovePlayerPosRot { x: 1.0, y: 2.0, z: 3.0, yaw: 90.0, pitch: 45.0, flags: java.wire.MoveFlags { horizontal_collision: true } }),
+        .MovePlayerRot(MovePlayerRot { yaw: 90.0, pitch: 45.0, flags: java.wire.MoveFlags { on_ground: true, horizontal_collision: true } }),
+        .MovePlayerStatusOnly(MovePlayerStatusOnly { flags: java.wire.MoveFlags {} }),
+        .MoveVehicle(MoveVehicle { x: 1.0, y: 2.0, z: 3.0, yaw: 90.0, pitch: 45.0, on_ground: true }),
+        .PaddleBoat(PaddleBoat { left: true, right: false }),
+        .PickItemFromBlock(PickItemFromBlock { pos, include_data: true }),
+        .PickItemFromEntity(PickItemFromEntity { entity: 5, include_data: true }),
+        .PingRequest(PingRequest { time: 5 }),
+        .PlaceRecipe(PlaceRecipe { container: 3, recipe: 300, all: true }),
+        .PlayerAbilities(PlayerAbilities { abilities: java.wire.Abilities { flying: true } }),
+        .PlayerAction(PlayerAction { action: .Stab, pos, face: .East, sequence: 9 }),
+        .PlayerCommand(PlayerCommand { entity: 5, command: .StartJumpHorse, jump_boost: 80 }),
+        .PlayerInput(PlayerInput { input: java.wire.Input { forward: true, sprint: true } }),
+        .PlayerLoaded(PlayerLoaded {}),
+        .Pong(Pong { id: 9 }),
+        .Punch(Punch {}),
+        .RecipeBookChangeSettings(RecipeBookChangeSettings { book: .Smoker, open: true, filtering: false }),
+        .RecipeBookSeenRecipe(RecipeBookSeenRecipe { recipe: 4 }),
+        .RenameItem(RenameItem { name: "Sword" }),
+        .ResourcePack(ResourcePack { id, status: .Accepted }),
+        .SeenAdvancements(SeenAdvancements { tab: .Opened("minecraft:story/root") }),
+        .SeenAdvancements(SeenAdvancements { tab: .Closed }),
+        .SelectTrade(SelectTrade { trade: 4 }),
+        .SetBeacon(SetBeacon { primary: .Some(3), secondary: .Some(4) }),
+        .SetCarriedItem(SetCarriedItem { slot: 4 }),
+        .SetCommandBlock(SetCommandBlock { pos, command: "say hi", mode: .Auto, flags: java.wire.CommandBlockFlags { conditional: true } }),
+        .SetCommandMinecart(SetCommandMinecart { entity: 5, command: "say hi", track_output: true }),
+        .SetCreativeModeSlot(SetCreativeModeSlot { slot: 36, item: .Empty }),
+        .SetGameRule(SetGameRule { rules: [java.wire.GameRuleChange { rule: 5, value: "true" }] }),
+        .SetJigsawBlock(SetJigsawBlock { pos, name: "a:n", target: "a:t", pool: "a:p", final_state: "minecraft:air", joint: "aligned", selection_priority: 4, placement_priority: 5 }),
+        .SetStructureBlock(SetStructureBlock { pos, action: .Load, mode: .Corner, name: "a:n", offset: java.wire.Vec3b { x: 1, y: -2, z: 3 }, size: java.wire.Vec3b { x: 4, y: 5, z: 6 }, mirror: .FrontBack, rotation: .Clockwise180, metadata: "m", integrity: 0.5, seed: 7, flags: java.wire.StructureFlags { show_air: true, strict: true } }),
+        .SetTestBlock(SetTestBlock { pos, mode: .Fail, message: "no" }),
+        .SignUpdate(SignUpdate { pos, lines: ["a", "b", "c", "d"], side: .Back }),
+        .SpectatorAction(SpectatorAction { entity: .Some(5) }),
+        .TeleportToEntity(TeleportToEntity { target: id }),
+        .TestInstanceBlockAction(TestInstanceBlockAction { pos, action: .Run, name: .Some("minecraft:always_pass"), size: java.wire.Vec3i { x: 1, y: 2, z: 3 }, rotation: .Clockwise90, ignore_entities: true, status: .Finished, error: .Some(java.wire.sample_text()) }),
+        .UseItemOn(UseItemOn { hand: .Off, pos, face: .North, x: 0.25, y: 0.5, z: 0.75, inside: true, sequence: 8 }),
+        .UseItem(UseItem { hand: .Main, sequence: 9, yaw: 90.0, pitch: 45.0 }),
+        .CustomClickAction(CustomClickAction { id: "bloody:click", payload: java.wire.sample_nbt() }),
+    ]
+    for c in java.wire.sample_components() {
+        // Vanilla can't check a song that isn't in its registry.
+        if c is .JukeboxPlayable(.Inline(_)) { continue }
+        out.push(.SetCreativeModeSlot(SetCreativeModeSlot { slot: 36, item: .Of(java.wire.Stack { item: 5, components: [c.clone()] }) }))
+    }
+    out.push(.SetCreativeModeSlot(SetCreativeModeSlot { slot: 37, item: .Of(java.wire.sample_stack()) }))
+    out
+}
