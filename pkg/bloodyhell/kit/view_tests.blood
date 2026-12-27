@@ -1,0 +1,71 @@
+/// What single players see differently has to last as long as the two of them are here.
+namespace bloodyhell.kit
+
+const HELMET: bloodyhell.GearView = bloodyhell.GearView { head: .Some(bloodyhell.Stack {}) }
+
+priv fn hidden(name: str) -> Option<bloodyhell.Listing> { .Some(bloodyhell.Listing { name: .Some(mc.Text.of(name)), order: 3, shown: false }) }
+
+/// The first update about `id` that this player sees otherwise.
+priv fn otherwise(k: Kit<Hall>, viewer: bloodyhell.EntityId, seen: Vec<bloodyhell.Update>) -> u64 { seen.count { u => k.server.sees_otherwise(viewer, u) } }
+
+test "one viewer has another entry in the list" {
+    let (k, a, b) = hall()
+    k.server.edit_listing(b) { l => l.latency = 70 }
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.set_listing_for([a], b, hidden("Bobby"))
+    let own = k.server.listing(b, .Some(a))
+    assert own.name == .Some(mc.Text.of("Bobby")) && !own.shown && own.latency == 70 && k.server.listing(b).shown && k.server.listing(b, .Some(b)).name is .None
+    assert k.got(a).any { u => u is .Display(.Listing { turned: true, .. }) } && k.got(b).is_empty()
+    // The same again is nothing new.
+    k.server.set_listing_for([a], b, hidden("Bobby"))
+    assert k.got(a).is_empty()
+    // What changes for all leaves it alone, and a new latency reaches it.
+    k.server.edit_listing(b) { l =>
+        l.shown = false
+        l.latency = 90
+    }
+    assert k.got(a).any { u => u is .Display(.Listing { turned: false, .. }) } && k.got(b).any { u => u is .Display(.Listing { turned: true, .. }) }
+    assert k.server.listing(b, .Some(a)).name == .Some(mc.Text.of("Bobby")) && k.server.listing(b, .Some(a)).latency == 90
+    k.server.set_listing_for([a], b, .None)
+    assert k.server.listing(b, .Some(a)) == k.server.listing(b) && k.server.players.get(a)?.views.is_empty()
+}
+
+test "one viewer sees other gear" {
+    let (k, a, b) = hall()
+    let hat = bloodyhell.Stack.of(mc.item.IRON_HELMET)
+    k.server.set_slot(b, 39, hat)
+    let one = pig(mut k, 2.0)
+    k.turn()
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.set_gear_for([a, b], b, HELMET)
+    k.server.set_gear_for([a], one, HELMET)
+    assert k.server.gear(b, .Some(a)).head.is_empty() && k.server.gear(b).head == hat && k.server.gear(b, .Some(b)).head == hat
+    // The pig had nothing on its head, so nobody has to hear of it.
+    assert k.got(a).count { u => u is .Worn { .. } } == 1 && k.got(b).is_empty()
+    // Whatever shows it again is marked as this viewer's own.
+    k.server.set_slot(b, 0, bloodyhell.Stack.of(mc.item.STICK))
+    assert otherwise(k, a, k.got(a)) == 1 && k.server.gear(b, .Some(a)).main.item == mc.item.STICK
+    k.server.set_skin(b, bloodyhell.Skin { textures: "x" })
+    assert otherwise(k, a, k.got(a)) == 1
+    k.server.suspend(a)
+    k.server.resume(a)
+    k.turn(40)
+    // Bob in the list and in the world, and the pig.
+    assert otherwise(k, a, k.got(a)) == 3
+    k.server.spawn(b, k.game.game.world, mc.Pos.new(0.5, 1.0, 0.5))
+    assert otherwise(k, a, k.got(a)) == 1 && k.server.gear(b, .Some(a)).head.is_empty()
+    k.server.set_gear_for([a], b, bloodyhell.GearView {})
+    assert k.got(a).any { u => u is .Worn { .. } } && k.server.gear(b, .Some(a)).head == hat
+    k.server.remove_entity(one)
+    assert k.server.players.get(a)?.views.is_empty()
+}
+
+test "it goes with who is seen" {
+    let (k, a, b) = hall()
+    k.server.set_listing_for([a], b, hidden("Bobby"))
+    k.server.set_gear_for([a], b, HELMET)
+    k.server.leave(mut k.game, b)
+    assert k.server.players.get(a)?.views.is_empty()
+    k.server.set_gear_for([a], b, HELMET)
+    assert k.server.players.get(a)?.views.is_empty()
+}

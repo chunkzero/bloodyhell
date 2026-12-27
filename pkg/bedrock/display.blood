@@ -1,7 +1,7 @@
 /// Titles, sounds, boards and the rest of `bloodyhell.Display` as Bedrock packets.
 namespace bedrock
 
-fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, s: bloodyhell.Server, d: bloodyhell.Display) {
+fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, s: bloodyhell.Server, d: bloodyhell.Display, viewer: Option<bloodyhell.EntityId>) {
     match d {
         .Title { title: t } => {
             add(mut o, bedrock.wire.packet.SetTitle { action: .Durations, fade_in: t.fade_in.to_i32(), stay: t.stay.to_i32(), fade_out: t.fade_out.to_i32() })
@@ -25,6 +25,9 @@ fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
             let skin = if f.skin.pixels.is_empty() { plain_skin() } else { painted(f.skin) }
             add(mut o, bedrock.wire.packet.PlayerList { entries: [.Add { uuid: f.uuid, unique_id: f.uuid.lo.to_i64(), name: f.name.clone(), skin }] })
         }
+        .Listing { player, turned } => if turned && s.players.get_view(player) is .Some(p) {
+            add(mut o, bedrock.wire.packet.PlayerList { entries: [if s.listing(player, viewer).shown { listed(skins, p) } else { .Remove { uuid: p.uuid } }] })
+        },
         .DropFake { uuid } => add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid }] }),
         .Skin { player, .. } => if s.players.get_view(player) is .Some(p) { add(mut o, bedrock.wire.packet.PlayerSkin { uuid: p.uuid, skin: skin_of(skins, p) }) },
         .Time { time, rate, new } => {
@@ -38,7 +41,7 @@ fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .Transfer { host, port } => add(mut o, bedrock.wire.packet.Transfer { address: host.clone(), port }),
         // Those in `own_display` and `tag`, and what Bedrock doesn't have.
         .Bar { .. } | .Particles { .. } | .Team { .. } | .AskCookie { .. } => (),
-        .ListText { .. } | .Listing { .. } | .Border { .. } | .Pack { .. } | .DropPack { .. } | .StoreCookie { .. } => (),
+        .ListText { .. } | .Border { .. } | .Pack { .. } | .DropPack { .. } | .StoreCookie { .. } => (),
         _ => put_extra(mut o, d),
     }
 }
@@ -244,6 +247,10 @@ priv fn score(s: bloodyhell.Server, name: str, owner: str, l: bloodyhell.Row) ->
 priv fn line_id(name: str, owner: str) -> i64 { (mc.name_uuid("$name/$owner").lo >> 2).to_i64() }
 
 /// The skin the game gave a player, or the one they brought along.
+fn listed(skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, p: bloodyhell.Player) -> bedrock.wire.PlayerListEntry {
+    .Add { uuid: p.uuid, unique_id: p.id.raw.to_i64(), name: p.name.clone(), skin: skin_of(skins, p) }
+}
+
 fn skin_of(skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, p: bloodyhell.Player) -> bedrock.wire.Skin {
     if !p.skin.pixels.is_empty() { painted(p.skin) } else { skins.get_cloned(p.id) ?? plain_skin() }
 }

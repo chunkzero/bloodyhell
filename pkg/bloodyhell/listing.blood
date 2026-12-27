@@ -2,6 +2,7 @@
 namespace bloodyhell
 
 /// A player's entry in the tab list. Bedrock sorts by name, and shows only the name.
+@derive(Eq)
 pub struct Listing {
     /// Instead of their name. Java only, because on Bedrock it would also change the name tag.
     pub name: Option<mc.Text> = .None
@@ -9,7 +10,7 @@ pub struct Listing {
     pub order: i32 = 0
     /// In milliseconds. The front end measures it.
     pub latency: u32 = 0
-    /// Whether others see the entry at all.
+    /// Whether the entry is there at all. Those without one are still seen in the world.
     pub shown: bool = true
 }
 
@@ -63,9 +64,16 @@ pub fn Server.set_list_text(mut s: Server, to: [EntityId], header: mc.Text, foot
     s.display(to, .ListText { header: header.clone(), footer: footer.clone() })
 }
 
+/// Changes a player's entry for everyone but those `set_listing_for` gave another.
 pub fn Server.edit_listing(mut s: Server, id: EntityId, f: (mut Listing) -> ()) {
+    let before = s.listing(id).shown
     let _ = s.players.modify(id) { p => f(mut p.listing) }
-    if s.entities.contains(id) { s.display(s.everyone(), .Listing { player: id }) }
+    if !s.entities.contains(id) { return }
+    let turned = before != s.listing(id).shown
+    let own = s.everyone().filter { v => if s.view(id, .Some(v)) is .Some(x) { x.listing.is_some() } else { false } }
+    s.display(s.everyone().filter { v => !own.contains(v) }, .Listing { player: id, turned })
+    // Only their latency can be new.
+    s.display(own, .Listing { player: id, turned: false })
 }
 
 /// Adds an entry to the lists of these players, or replaces the one with this uuid.

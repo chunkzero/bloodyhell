@@ -15,8 +15,8 @@ pub enum Display {
     /// `names` are the members this is about, as `Server.entry` has them.
     Team { team: TeamId, part: TeamPart, members: Vec<EntityId>, names: Vec<str> }
     ListText { header: mc.Text, footer: mc.Text }
-    /// A player's place in the tab list changed.
-    Listing { player: EntityId }
+    /// A player's place in the tab list changed. `turned` says whether they came into it or went out of it.
+    Listing { player: EntityId, turned: bool }
     AddFake { fake: Fake }
     DropFake { uuid: std.Uuid }
     /// `near` is where the player stands, for those who see them and not only their name in the list.

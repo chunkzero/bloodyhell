@@ -12,7 +12,7 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 | `just share PATH` | links another checkout's downloads into this one |
 | `blood check`, `blood test PACKAGE` | |
 | `just dev room` | runs `examples/room` and reloads it on save. `HOST=ADDRESS` lets others than this machine join |
-| `test/NAME.sh` | on `test/shared.bash`: a Java and a Bedrock client play `examples/NAME`; `room` also reloads its code under them. 5 to 45 s each |
+| `test/NAME.sh` | on `test/shared.bash`: a Java and a Bedrock client play `examples/NAME`; `room` also reloads its code under them, and `views` plays `show` with two of each. 5 to 45 s each |
 | `test/alone COMMAND` | runs it in a network of its own, so checkouts can test at the same time |
 | `test/java/run.sh`, `test/bedrock/run.sh` | the independent clients and packet decoders behind it |
 

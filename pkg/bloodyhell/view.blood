@@ -1,0 +1,76 @@
+/// What single players see differently from the rest.
+namespace bloodyhell
+
+/// What a player sees of someone or something instead of what others do.
+@derive(Eq)
+pub struct View {
+    pub listing: Option<Listing> = .None
+    pub gear: GearView = GearView {}
+}
+
+/// Stacks to see in place of what is held and worn. An empty stack hides what is there, and `.None` shows it.
+/// Saddles are the same for everyone.
+@derive(Eq)
+pub struct GearView {
+    pub main: Option<Stack> = .None
+    pub off: Option<Stack> = .None
+    pub head: Option<Stack> = .None
+    pub chest: Option<Stack> = .None
+    pub legs: Option<Stack> = .None
+    pub feet: Option<Stack> = .None
+    pub body: Option<Stack> = .None
+}
+
+/// Gives a player another entry in the tab lists of these, themselves included, until they leave or `.None` takes it back.
+/// Its latency stays the measured one.
+pub fn Server.set_listing_for(mut s: Server, to: [EntityId], player: EntityId, listing: Option<Listing>) {
+    for v in to {
+        let before = s.listing(player, .Some(v))
+        s.edit_view(v, player) { x => x.listing = listing.clone() }
+        let after = s.listing(player, .Some(v))
+        if before != after && s.entities.contains(player) { s.display([v], .Listing { player, turned: before.shown != after.shown }) }
+    }
+}
+
+/// Shows these something else in what an entity holds and wears, until it is gone. `GearView {}` takes it back.
+/// Players see their own gear as it is.
+pub fn Server.set_gear_for(mut s: Server, to: [EntityId], id: EntityId, gear: GearView) {
+    let near = s.viewers(id)
+    for v in to {
+        let before = s.gear(id, .Some(v))
+        s.edit_view(v, id) { x => x.gear = gear.clone() }
+        if near.contains(v) && before != s.gear(id, .Some(v)) { s.post([v], .Worn { entity: id }) }
+    }
+}
+
+/// A player's entry in the tab list, as everyone sees it or as one viewer does.
+pub fn Server.listing(s: Server, id: EntityId, viewer: Option<EntityId> = .None) -> Listing {
+    let .Some(p) = s.players.get_view(id) else { return Listing {} }
+    if s.view(id, viewer) is .Some(View { listing: .Some(own), .. }) { Listing { latency: p.listing.latency, ..own } } else { p.listing.clone() }
+}
+
+/// Whether a player sees something else in this update than others, so that front ends can't send them the same bytes.
+pub fn Server.sees_otherwise(s: Server, viewer: EntityId, u: Update) -> bool {
+    let id = match u {
+        .Show { entity, .. } | .Worn { entity } => entity,
+        .ListAdd { player } | .Display(.Listing { player, .. }) | .Display(.Skin { player, .. }) => player,
+        _ => return false,
+    }
+    s.view(id, .Some(viewer)).is_some()
+}
+
+fn Server.view(s: Server, id: EntityId, viewer: Option<EntityId>) -> Option<View> { s.players.get_view(viewer?)?.views.get_cloned(id) }
+
+priv fn Server.edit_view(mut s: Server, viewer: EntityId, id: EntityId, f: (mut View) -> ()) {
+    if !s.players.contains(id) && !s.entities.contains(id) { return }
+    let _ = s.players.modify(viewer) { p =>
+        let x = p.views.remove(id) ?? View {}
+        f(mut x)
+        if x != (View {}) { p.views.insert(id, x) }
+    }
+}
+
+/// Nobody will see this one again.
+fn Server.forget_views(mut s: Server, id: EntityId) {
+    for viewer in s.everyone() { let _ = s.players.modify(viewer) { p => let _ = p.views.remove(id) } }
+}

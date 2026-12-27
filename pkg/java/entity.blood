@@ -63,7 +63,7 @@ fn fish(f: bloodyhell.TropicalFish) -> i32 { (f.pattern.id / 6 | f.pattern.id % 
 
 fn rabbit(r: mc.RabbitVariant) -> i32 { if r == mc.rabbit_variant.KILLER_BUNNY { 99 } else { r.id.to_i32() } }
 
-fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
+fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos, viewer: Option<bloodyhell.EntityId>) {
     let .Some(e) = s.entities.get_view(id) else { return }
     // Projectiles name who shot them here, falling blocks their block and pictures where they face.
     let data = plain_id(e.owner)
@@ -77,7 +77,7 @@ fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.Entit
     })
     put_look(mut o, s, id)
     if !e.kind.is_living() { return }
-    put_worn(mut o, s, id)
+    put_worn(mut o, s, id, viewer)
     if !e.life.attributes.is_empty() { put_attributes(mut o, s, id, .None) }
     for x in e.life.effects { put_effect(mut o, s, id, x.effect) }
 }
@@ -114,8 +114,8 @@ priv fn pose_id(p: bloodyhell.Pose) -> u16 {
     }
 }
 
-fn put_worn(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let g = s.gear(id)
+fn put_worn(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, viewer: Option<bloodyhell.EntityId>) {
+    let g = s.gear(id, viewer)
     let items: Vec<java.wire.Equipment> = [
         java.wire.Equipment { slot: .MainHand, item: slot(g.main) }, java.wire.Equipment { slot: .OffHand, item: slot(g.off) },
         java.wire.Equipment { slot: .Feet, item: slot(g.feet) }, java.wire.Equipment { slot: .Legs, item: slot(g.legs) },
