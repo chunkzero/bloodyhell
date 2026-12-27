@@ -104,3 +104,12 @@ test "cracks go when who dug dies or leaves the world" {
         if dies { k.server.respawn(mut k.game, a) }
     }
 }
+
+test "a denied step doesn't undo where the game put the player instead" {
+    let (k, a, _) = hall()
+    k.game.game.frozen = true
+    k.game.game.send_to = .Some(mc.Pos.new(5.5, 1.0, 5.5))
+    k.server.moved(a, mc.Pos.new(1.0, 1.0, 0.5), true)
+    k.turn()
+    assert k.server.entities.get(a)?.pos.at.x == 5.5
+}

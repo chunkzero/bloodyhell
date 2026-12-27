@@ -258,8 +258,11 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
         let .Some(e) = s.entities.get_view(id) else { continue }
         if e.epoch != epoch { continue }
         let (now, on_ground) = (e.pos, e.on_ground)
-        if denied { s.teleport(id, seen) }
-        if denied || now == seen { continue }
+        if denied && now == pos {
+            s.teleport(id, seen)
+            continue
+        }
+        if now == seen { continue }
         let (from, to) = (seen.at.block().chunk(), now.at.block().chunk())
         let before = s.viewers(id)
         let _ = s.entities.modify(id) { x => x.seen = now }
