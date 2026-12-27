@@ -15,7 +15,7 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
     } else if e.kind == mc.entity.PAINTING {
         let (title, direction) = ("Kebab", 0i32)
         for d in e.details {
-            if d is .Painting(p) { title = words(p.name()) }
+            if d is .Painting(p) { title = camel(p.name()) }
             if d is .Facing(f) { direction = match f { .West => 1, .North => 2, .East => 3, _ => 0 } }
         }
         return add(mut o, bedrock.wire.packet.AddPainting { unique_id, runtime_id, pos: at.at, direction, title })
@@ -48,16 +48,6 @@ fn put_look(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) 
         return put_entity(mut o, s, id, e.pos)
     }
     add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id), properties: properties(e) })
-}
-
-/// `skull_and_roses` as `SkullAndRoses`.
-priv fn words(name: str) -> str {
-    let out = ""
-    for w in name.split("_") {
-        let first = std.text.ascii_upper_str(w)
-        if !w.is_empty() { out.push("${first[..1]}${w[1..]}") }
-    }
-    out
 }
 
 fn put_place(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, to: mc.Pos, on_ground: bool) {
