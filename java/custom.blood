@@ -1,0 +1,43 @@
+/// A game's own dimensions and biomes, as entries after Java's own.
+namespace java
+
+/// What the game adds to one of the registries in `java.registry.SYNCED`.
+fn added(s: bloodyhell.Server, registry: str) -> Vec<java.wire.RegistryEntry> {
+    match registry {
+        "dimension_type" => [java.wire.RegistryEntry { id: named(d.name), data: .Some(dimension_nbt(d)) } for d in s.dimensions],
+        "worldgen/biome" => [java.wire.RegistryEntry { id: named(b.name), data: .Some(biome_nbt(b)) } for b in s.biomes],
+        _ => [],
+    }
+}
+
+priv fn named(name: str) -> str { if name.contains(":") { name.clone() } else { "minecraft:$name" } }
+
+priv fn color(c: u32) -> mc.Nbt { .Int((c & 0xffffff).to_i32()) }
+
+priv fn flag(on: bool) -> mc.Nbt { .Byte(if on { 1 } else { 0 }) }
+
+priv fn dimension_nbt(d: bloodyhell.DimensionType) -> mc.Nbt {
+    let height: mc.Nbt = .Int(d.sections.to_i32() * 16)
+    let entries: Vec<(str, mc.Nbt)> = [
+        ("ambient_light", .Float(d.ambient_light)), ("attributes", d.attributes.clone()), ("coordinate_scale", .Double(1.0)),
+        ("has_ceiling", flag(false)), ("has_ender_dragon_fight", flag(false)), ("has_skylight", flag(d.sky_light)),
+        ("min_y", .Int(d.min_y)), ("height", height.clone()), ("logical_height", height),
+        ("infiniburn", .Str("#minecraft:infiniburn_overworld")), ("monster_spawn_block_light_limit", .Int(0)), ("monster_spawn_light_level", .Int(0)),
+    ]
+    match d.sky {
+        .Nether => entries.append_move([("skybox", .Str("none")), ("cardinal_light", .Str("nether")), ("has_fixed_time", flag(true)), ("timelines", .Str("#minecraft:in_nether"))]),
+        .End => entries.append_move([("skybox", .Str("end")), ("has_fixed_time", flag(true)), ("default_clock", .Str("minecraft:the_end")), ("timelines", .Str("#minecraft:in_end"))]),
+        _ => entries.append_move([("default_clock", .Str("minecraft:overworld")), ("timelines", .Str("#minecraft:in_overworld"))]),
+    }
+    .Compound(entries)
+}
+
+priv fn biome_nbt(b: bloodyhell.BiomeType) -> mc.Nbt {
+    let effects: Vec<(str, mc.Nbt)> = [("water_color", color(b.water))]
+    if b.grass is .Some(c) { effects.push(("grass_color", color(c))) }
+    if b.leaves is .Some(c) { effects.push(("foliage_color", color(c))) }
+    .Compound([
+        ("has_precipitation", flag(b.rain)), ("temperature", .Float(b.temperature)), ("downfall", .Float(b.downfall)),
+        ("effects", .Compound(effects)), ("attributes", b.attributes.clone()),
+    ])
+}

@@ -1,0 +1,262 @@
+/// What a world is made of. Everything a world file has to keep can be read and built with what is public here.
+namespace bloodyhell
+
+/// A column of blocks, and who is in it or looking at it.
+pub struct Chunk {
+    /// From the bottom up. Empty while the chunk isn't loaded.
+    pub sections: Vec<Section> = []
+    /// One for each section in worlds with light, which computes them.
+    pub light: Vec<Light> = []
+    /// What blocks such as signs carry, by `Chunk.place`, the way Java's client reads it.
+    pub nbt: Map<u32, mc.Nbt> = Map.new()
+    /// Yours, for anything you want to keep with the chunk.
+    pub data: mc.Nbt = .End
+    version: u64 = 0
+    /// Its light is still being computed.
+    dark: bool = false
+    asked: bool = false
+    /// Blocks changed since the game gave it.
+    edited: bool = false
+    /// The tick in which the last viewer left.
+    left: u64 = 0
+    viewers: Vec<EntityId> = []
+    entities: Vec<EntityId> = []
+}
+
+/// 16 by 16 by 16 blocks: a list of different ones, and for each place one of those. Takes 2 KiB with up to 16
+/// different blocks, 4 KiB with up to 256, and next to nothing when it is all one block.
+pub struct Section {
+    fill: mc.Block
+    /// Some of these may no longer occur.
+    blocks: Vec<u16> = []
+    /// 4, 8 or 16 bits for each block by y, then z, then x. Empty while every block is `fill`.
+    places: Vec<u8> = []
+    biome: mc.Biome = mc.biome.PLAINS
+    /// By y, then z, then x in steps of 4 blocks. Empty while all of it is `biome`.
+    biomes: Vec<u16> = []
+}
+
+pub fn Section.filled(block: mc.Block, biome: mc.Biome = mc.biome.PLAINS) -> Section { Section { fill: block, biome } }
+
+/// Builds a section from the state of each block by y, then z, then x: 4096 of them.
+pub fn Section.of(ids: [u16], biome: mc.Biome = mc.biome.PLAINS) -> Section {
+    let s = Section { fill: mc.Block { id: ids[0] }, biome }
+    s.pack(ids)
+    s
+}
+
+/// Where a block is in a section's lists.
+fn slot_of(x: i32, y: i32, z: i32) -> u64 { ((y & 15) << 8 | (z & 15) << 4 | (x & 15)).to_u64() }
+
+priv fn Section.place(s: Section, i: u64) -> u64 {
+    match s.places.len() {
+        0 => 0,
+        2048 => (s.places[i >> 1] >> ((i & 1) * 4).to_u8() & 15).to_u64(),
+        4096 => s.places[i].to_u64(),
+        _ => s.places[i * 2].to_u64() | s.places[i * 2 + 1].to_u64() << 8,
+    }
+}
+
+fn Section.at(s: Section, i: u64) -> mc.Block { if s.places.is_empty() { s.fill } else { mc.Block { id: s.blocks[s.place(i)] } } }
+
+pub fn Section.get(s: Section, x: i32, y: i32, z: i32) -> mc.Block { s.at(slot_of(x, y, z)) }
+
+pub fn Section.set(mut s: Section, x: i32, y: i32, z: i32, block: mc.Block) {
+    if s.places.is_empty() {
+        if s.fill == block { return }
+        s.blocks = [s.fill.id]
+        s.places = Vec.filled(2048, 0)
+    }
+    let i = slot_of(x, y, z)
+    let n: u64 = 0
+    while n < s.blocks.len() && s.blocks[n] != block.id { n += 1 }
+    if n == s.blocks.len() {
+        if n >= 1 << (s.places.len() / 512) {
+            let ids = s.ids()
+            ids[i] = block.id
+            s.pack(ids)
+            return
+        }
+        s.blocks.push(block.id)
+    }
+    s.point(i, n)
+}
+
+priv fn Section.point(mut s: Section, i: u64, n: u64) {
+    match s.places.len() {
+        2048 => {
+            let shift = ((i & 1) * 4).to_u8()
+            s.places[i >> 1] = s.places[i >> 1] & ~(15 << shift) | n.to_u8() << shift
+        }
+        4096 => s.places[i] = n.to_u8(),
+        _ => {
+            s.places[i * 2] = n.to_u8()
+            s.places[i * 2 + 1] = (n >> 8).to_u8()
+        }
+    }
+}
+
+/// The state of each block by y, then z, then x.
+pub fn Section.ids(s: Section) -> Vec<u16> { Vec.from_fn(4096) { i => s.at(i).id } }
+
+/// Starts over with these blocks, in as little space as they need.
+priv fn Section.pack(mut s: Section, ids: [u16]) {
+    let blocks: Vec<u16> = []
+    let places: Vec<u16> = Vec.with_capacity(4096)
+    let last: u64 = 0
+    for id in ids {
+        if blocks.is_empty() || blocks[last] != id {
+            last = 0
+            while last < blocks.len() && blocks[last] != id { last += 1 }
+            if last == blocks.len() { blocks.push(id) }
+        }
+        places.push(last.to_u16())
+    }
+    s.fill = mc.Block { id: blocks[0] }
+    s.places = if blocks.len() == 1 { [] } else { Vec.filled(if blocks.len() <= 16 { 2048 } else if blocks.len() <= 256 { 4096 } else { 8192 }, 0) }
+    s.blocks = if blocks.len() == 1 { [] } else { blocks }
+    if !s.places.is_empty() { for i in 0..4096u64 { s.point(i, places[i].to_u64()) } }
+}
+
+/// The one block a section is made of, if it is.
+pub fn Section.uniform(s: Section) -> Option<mc.Block> { if s.places.is_empty() { .Some(s.fill) } else { .None } }
+
+/// The different blocks in it, and maybe some that were.
+pub fn Section.palette(s: Section) -> Vec<mc.Block> { if s.places.is_empty() { [s.fill] } else { [mc.Block { id } for id in s.blocks] } }
+
+/// For each block its place in `palette`, in 4, 8 or 16 bits, low ones first. Empty when all are the first.
+pub fn Section.packed(s: Section) -> [u8] { s.places }
+
+priv fn quart(x: i32, y: i32, z: i32) -> u64 { ((y & 12) << 2 | (z & 12) | (x & 12) >> 2).to_u64() }
+
+pub fn Section.biome_at(s: Section, x: i32, y: i32, z: i32) -> mc.Biome { if s.biomes.is_empty() { s.biome } else { mc.Biome { id: s.biomes[quart(x, y, z)] } } }
+
+/// Biomes are the same in every 4 by 4 by 4 blocks.
+pub fn Section.set_biome(mut s: Section, x: i32, y: i32, z: i32, biome: mc.Biome) {
+    if s.biomes.is_empty() {
+        if s.biome == biome { return }
+        s.biomes = Vec.filled(64, s.biome.id)
+    }
+    s.biomes[quart(x, y, z)] = biome.id
+}
+
+/// The one biome a section has, if it is one.
+pub fn Section.uniform_biome(s: Section) -> Option<mc.Biome> { if s.biomes.is_empty() { .Some(s.biome) } else { .None } }
+
+/// A chunk of air. It has to be as high as its world.
+pub fn Chunk.blank(sections: u32 = 24, biome: mc.Biome = mc.biome.PLAINS) -> Chunk {
+    Chunk { sections: Vec.from_fn(sections.to_u64()) { _ => Section.filled(mc.block.AIR, biome) } }
+}
+
+/// `layer` counts blocks from the bottom of the world. Air outside of it.
+pub fn Chunk.get(c: Chunk, x: i32, layer: i32, z: i32) -> mc.Block {
+    if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() { c.sections[(layer >> 4).to_u64()].get(x, layer, z) } else { mc.block.AIR }
+}
+
+pub fn Chunk.set(mut c: Chunk, x: i32, layer: i32, z: i32, block: mc.Block) {
+    if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() { c.sections[(layer >> 4).to_u64()].set(x, layer, z, block) }
+}
+
+/// The key of a block in `Chunk.nbt`: 4 bits of x, 4 of z, then the layer.
+pub fn Chunk.place(x: i32, layer: i32, z: i32) -> u32 { (layer << 8 | (z & 15) << 4 | (x & 15)).to_u32() }
+
+/// How many layers there are up to and with the highest block that `counts`. 0 if there is none.
+pub fn Chunk.height(c: Chunk, x: i32, z: i32, counts: mc.Block -> bool) -> i32 {
+    let n = c.sections.len()
+    while n > 0 {
+        n -= 1
+        let s = c.sections[n]
+        if s.places.is_empty() {
+            if counts(s.fill) { return (n * 16 + 16).to_i32() }
+            continue
+        }
+        for y in 0..16i32 { if counts(s.get(x, 15 - y, z)) { return n.to_i32() * 16 + 16 - y } }
+    }
+    0
+}
+
+/// Grows with every change, so that what was made of a chunk can be kept.
+pub fn Chunk.version(c: Chunk) -> u64 { c.version }
+
+/// Every block that carries data, such as signs and chests, with its data or `.End`. `y` counts from the bottom of the
+/// world, `x` and `z` from the corner of the chunk.
+pub fn Chunk.block_entities(c: Chunk) -> Vec<(mc.BlockPos, mc.Block, mc.Nbt)> {
+    let out: Vec<(mc.BlockPos, mc.Block, mc.Nbt)> = []
+    for n in 0..c.sections.len() {
+        if !c.sections[n].palette().any({ b => b.entity().is_some() }) { continue }
+        for i in 0..4096u64 {
+            let b = c.sections[n].at(i)
+            if b.entity().is_none() { continue }
+            let at = mc.BlockPos.new((i & 15).to_i32(), (n * 16 + (i >> 8)).to_i32(), (i >> 4 & 15).to_i32())
+            out.push((at, b, c.nbt.get_cloned(Chunk.place(at.x, at.y, at.z)) ?? .End))
+        }
+    }
+    out
+}
+
+/// Fills whole layers, from `from` up to but not with `to`.
+pub fn Chunk.fill(mut c: Chunk, from: i32, to: i32, block: mc.Block) {
+    let y = std.num.max(from, 0)
+    let end = std.num.min(to, c.sections.len().to_i32() * 16)
+    while y < end {
+        if y & 15 == 0 && y + 16 <= end {
+            let s = c.sections[(y >> 4).to_u64()].clone()
+            c.sections[(y >> 4).to_u64()] = Section { fill: block, blocks: [], places: [], ..s }
+            y += 16
+        } else {
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, y, z, block) } }
+            y += 1
+        }
+    }
+}
+
+/// Fills each column up to a height of its own, given for x and z from 0 to 15, with the block `of` picks. It gets
+/// the layer and the height.
+pub fn Chunk.raise(mut c: Chunk, height: (i32, i32) -> i32, of: (i32, i32) -> mc.Block) {
+    let tops: Vec<i32> = Vec.from_fn(256) { i => height((i & 15).to_i32(), (i >> 4).to_i32()) }
+    for n in 0..c.sections.len() {
+        let low = n.to_i32() * 16
+        if !tops.any({ t => t > low }) { return }
+        let ids = c.sections[n].ids()
+        for i in 0..4096u64 {
+            let layer = low + (i >> 8).to_i32()
+            let top = tops[i & 255]
+            if layer < top { ids[i] = of(layer, top).id }
+        }
+        c.sections[n].pack(ids)
+    }
+}
+
+test "a section stores blocks only once they differ" {
+    let s = Section.filled(mc.block.AIR)
+    s.set(1, 2, 3, mc.block.AIR)
+    assert s.uniform() == .Some(mc.block.AIR)
+    s.set(15, 15, 15, mc.block.STONE)
+    assert s.get(15, 15, 15) == mc.block.STONE && s.get(0, 0, 0) == mc.block.AIR
+}
+
+test "a section keeps its blocks while it grows" {
+    let s = Section.filled(mc.block.AIR)
+    let want: Vec<u16> = Vec.filled(4096, 0)
+    for (n, bytes) in [(16u64, 2048u64), (200, 4096), (3000, 8192)] {
+        for i in 0..n {
+            s.set((i & 15).to_i32(), (i >> 8).to_i32(), (i >> 4 & 15).to_i32(), mc.Block { id: i.to_u16() })
+            want[i] = i.to_u16()
+        }
+        assert s.places.len() == bytes && s.ids() == want
+    }
+    // Blocks that are gone leave the list when it gets too long.
+    s = Section.of(Vec.filled(4096, 1u16))
+    for i in 0..100u16 { s.set(0, 0, 0, mc.Block { id: i }) }
+    assert s.places.len() == 2048 && s.get(0, 0, 0) == mc.Block { id: 99 } && s.get(1, 0, 0) == mc.block.STONE
+}
+
+test "layers, columns and biomes" {
+    let c = Chunk.blank(2)
+    c.fill(0, 17, mc.block.STONE)
+    c.raise({ x, z => 18 + x }) { layer, top => if layer == top - 1 { mc.block.GRASS_BLOCK } else { mc.block.DIRT } }
+    assert c.get(3, 20, 0) == mc.block.GRASS_BLOCK && c.get(3, 21, 0).is_air() && c.get(3, 16, 0) == mc.block.DIRT
+    assert c.height(5, 5, { b => !b.is_air() }) == 23
+    c.sections[1].set_biome(5, 0, 0, mc.biome.DESERT)
+    assert c.sections[1].biome_at(7, 3, 3) == mc.biome.DESERT && c.sections[1].biome_at(3, 3, 3) == mc.biome.PLAINS
+}

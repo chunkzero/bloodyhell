@@ -18,6 +18,9 @@ struct Link {
     /// It got the packets that start the game.
     entered: bool = false
     spawned: bool = false
+    dimension: i32 = 0
+    /// A block that broke at a touch, whose end the client will announce as well.
+    broken: Option<mc.BlockPos> = .None
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
     /// Packs it has yet to get, as places in the options, and the pieces it asked for of the first.

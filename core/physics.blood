@@ -252,21 +252,21 @@ pub fn World.slide(w: World, form: Bounds, at: mc.Vec3, by: mc.Vec3, step: f64 =
 fn flat(v: mc.Vec3) -> f64 { std.f64.hypot(v.x, v.z) }
 
 pub fn Server.slide(s: Server, world: WorldId, form: Bounds, at: mc.Vec3, by: mc.Vec3, step: f64 = 0.0) -> Slide {
-    if s.worlds.get_view(world) is .Some(w) { w.slide(form, at, by, step) } else { Slide { at } }
+    if blocks_of(s.worlds, world) is .Some(w) { w.slide(form, at, by, step) } else { Slide { at } }
 }
 
 /// Every block that isn't air in the places a box reaches into, such as the lava someone stands in.
 pub fn Server.blocks_in(s: Server, world: WorldId, b: Bounds) -> Vec<(mc.BlockPos, mc.Block)> {
     let out: Vec<(mc.BlockPos, mc.Block)> = []
     let inner = b.grown(-EDGE)
-    if s.worlds.get_view(world) is .Some(w) { w.visit(inner.min.block(), inner.max.block()) { p, block => if block is .Some(x) { out.push((p, x)) } } }
+    if blocks_of(s.worlds, world) is .Some(w) { w.visit(inner.min.block(), inner.max.block()) { p, block => if block is .Some(x) { out.push((p, x)) } } }
     out
 }
 
 /// The first block in the way of a box, or of a ray if the box is a point. Only what stops an entity counts,
 /// so rays go through grass and water, and out of a block they start in.
 pub fn Server.hit_block(s: Server, world: WorldId, from: Bounds, by: mc.Vec3) -> Option<Hit> {
-    let t = s.worlds.get_view(world)?.touch(from, mc.Vec3 {}, by)
+    let t = blocks_of(s.worlds, world)?.touch(from, mc.Vec3 {}, by)
     if t.part > 1.0 { .None } else { .Some(Hit { part: t.part, at: t.place(from, mc.Vec3 {}, by), face: t.face(by), on: .Block { at: t.block } }) }
 }
 
@@ -329,7 +329,7 @@ fn Server.step<G: Game>(mut s: Server, mut g: G) {
     for e in mut es {
         let .Some(m) = e.motion else { continue }
         if e.velocity != e.told { pushed.push(e.id) }
-        if m.shot { shots.push(e.id) } else if s.worlds.get_view(e.world) is .Some(w) { e.advance(w, m) }
+        if m.shot { shots.push(e.id) } else if blocks_of(s.worlds, e.world) is .Some(w) { e.advance(w, m) }
     }
     for id in shots { s.fly(mut g, id) }
     for id in pushed { s.post(s.viewers(id), .Velocity { entity: id }) }
@@ -368,7 +368,7 @@ priv fn fade(v: f64) -> f64 { if v.abs() < 1.0e-6 { 0.0 } else { v } }
 priv fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
     let .Some(m) = e.motion else { return }
-    let .Some(w) = s.worlds.get_view(e.world) else { return }
+    let .Some(w) = blocks_of(s.worlds, e.world) else { return }
     let (world, at, form, v) = (e.world, e.pos.at, e.form(), e.velocity)
     if w.chunk(at.block().chunk()).is_none() || !(mc.Pos { at: at.add(v) }).is_sane() { return }
     if m.stuck is .Some(on) {

@@ -13,6 +13,9 @@ const THRESHOLD: u64 = 256
 /// Clients refuse batches of more than 812.
 const MAX_PACKETS: u64 = 800
 
+/// Chunks wait while more bytes than this are on their way.
+const MAX_BACKLOG: u64 = 262_144
+
 pub struct Options {
     pub at: std.sys.SocketAddr = std.sys.SocketAddr.unspecified(19132)
     /// The P-384 private key that clients remember this server by. Keep it across restarts.
@@ -32,8 +35,7 @@ pub struct Front {
     links: Map<bedrock.net.SessionId, Link> = Map.new()
     /// What players look like, for whoever joins later.
     skins: Map<bloodyhell.EntityId, bedrock.wire.Skin> = Map.new()
-    /// Scratch space for `Section.palette`.
-    known: Vec<u16> = []
+    chunks: Chunks = Chunks {}
 }
 
 pub fn open(options: Options) -> Front needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
@@ -78,6 +80,11 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             }
         }
     }
+    for id in f.links.keys_view() {
+        let .Some(l) = f.links.get_view(id) else { continue }
+        // A client whose last chunks are still on their way gets no more of them.
+        if l.player is .Some(player) { s.set_pace(player, if f.net.host.queued(id) < MAX_BACKLOG { 16.0 } else { 0.0 }) }
+    }
 }
 
 /// Sends everyone their updates.
@@ -86,7 +93,7 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
         if f.net.host.queued(id) < PIECE { l.send_pieces(f.options.packs) }
-        if !l.closing { show(mut l, mut cache, f.skins, mut f.known, s, mut g) }
+        if !l.closing { show(mut l, mut cache, f.skins, mut f.chunks, s, mut g) }
         if !l.out.is_empty() {
             let threshold: Option<u64> = if l.settled { .Some(THRESHOLD) } else { .None }
             let at: u64 = 0

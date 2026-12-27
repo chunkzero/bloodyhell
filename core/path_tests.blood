@@ -13,7 +13,8 @@ priv fn v(x: f64, y: f64, z: f64) -> mc.Vec3 { mc.Vec3.new(x, y, z) }
 /// high, `1` a block, `s` a slab, `~` water two deep, `o` a hole, `L` lava. Its first character is at 0, 0.
 priv fn draw(map: [str]) -> (bloodyhell.Server, bloodyhell.WorldId) {
     let s = bloodyhell.Server.new()
-    let w = s.add_world(bloodyhell.World { min_y: 0, sections: 4 })
+    let low = s.add_dimension(bloodyhell.DimensionType { name: "test:low", min_y: 0, sections: 4 })
+    let w = s.add_world(bloodyhell.World { dimension: low })
     for x in -3..4i32 { for z in -3..4i32 {
         let c = bloodyhell.Chunk.blank(4)
         for y in 30..40i32 { for i in 0..256i32 { c.set(i & 15, y, i >> 4, mc.block.STONE) } }

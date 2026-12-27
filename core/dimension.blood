@@ -1,0 +1,58 @@
+/// Kinds of worlds and biomes of your own. Clients hear of them when they log in, so add them before anyone joins.
+namespace bloodyhell
+
+/// `Custom` comes from `add_dimension`.
+@derive(Copy, Eq)
+pub enum Dimension { Overworld, Nether, End, Custom(u16) }
+
+pub struct DimensionType {
+    /// Such as `mygame:islands`.
+    pub name: str
+    /// The lowest block, a multiple of 16.
+    pub min_y: i32 = -64
+    /// How many sections of 16 blocks there are above it.
+    pub sections: u32 = 24
+    pub sky_light: bool = true
+    /// How bright the darkest place looks on Java, from 0 to 1.
+    pub ambient_light: f32 = 0.0
+    /// Which sky it has: `.Overworld`, `.Nether` or `.End`.
+    pub sky: Dimension = .Overworld
+    /// Java's environment attributes, such as `minecraft:visual/fog_color`. Bedrock has no such thing.
+    pub attributes: mc.Nbt = .Compound([])
+}
+
+/// Colors are `0xrrggbb`. Bedrock takes the weather and the color of the water.
+pub struct BiomeType {
+    /// Such as `mygame:ash`.
+    pub name: str
+    pub temperature: f32 = 0.8
+    pub downfall: f32 = 0.4
+    pub rain: bool = true
+    pub water: u32 = 0x3f76e4
+    pub grass: Option<u32> = .None
+    pub leaves: Option<u32> = .None
+    /// Java's environment attributes, such as `minecraft:visual/sky_color`.
+    pub attributes: mc.Nbt = .Compound([])
+}
+
+/// The height is kept within what both editions allow.
+pub fn Server.add_dimension(mut s: Server, move d: DimensionType) -> Dimension {
+    d.min_y = std.num.clamp(d.min_y >> 4, -32, 31) * 16
+    d.sections = std.num.clamp(d.sections, 1, (32 - (d.min_y >> 4)).to_u32())
+    s.dimensions.push(d)
+    .Custom((s.dimensions.len() - 1).to_u16())
+}
+
+pub fn Server.dimension(s: Server, d: Dimension) -> DimensionType {
+    match d {
+        .Overworld => DimensionType { name: "overworld" },
+        .Nether => DimensionType { name: "the_nether", min_y: 0, sections: 16, sky_light: false, sky: .Nether },
+        .End => DimensionType { name: "the_end", min_y: 0, sections: 16, sky: .End },
+        .Custom(i) => s.dimensions[i].clone(),
+    }
+}
+
+pub fn Server.add_biome(mut s: Server, move b: BiomeType) -> mc.Biome {
+    s.biomes.push(b)
+    mc.Biome { id: (mc.biome.NAMES.len() + s.biomes.len() - 1).to_u16() }
+}

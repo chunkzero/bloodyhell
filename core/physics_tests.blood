@@ -12,7 +12,8 @@ priv fn v(x: f64, y: f64, z: f64) -> mc.Vec3 { mc.Vec3.new(x, y, z) }
 /// Stone up to 40 and air above, with chunks from -2 to 20 in x and -2 to 2 in z.
 priv fn flat(blocks: Vec<(i32, i32, i32, mc.Block)>) -> (bloodyhell.Server, bloodyhell.WorldId) {
     let s = bloodyhell.Server.new()
-    let w = s.add_world(bloodyhell.World { min_y: 0, sections: 8 })
+    let low = s.add_dimension(bloodyhell.DimensionType { name: "test:low", min_y: 0, sections: 8 })
+    let w = s.add_world(bloodyhell.World { dimension: low })
     for x in -2..21i32 { for z in -2..3i32 {
         let c = bloodyhell.Chunk.blank(8)
         for y in 0..40i32 { for i in 0..256i32 { c.set(i & 15, y, i >> 4, mc.block.STONE) } }

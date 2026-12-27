@@ -17,14 +17,14 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             l.moved(mut s, id, i)
             s.posed(id, i.inputs.contains(.Sneaking), i.inputs.contains(.Sprinting))
             if i.inputs.contains(.MissedSwing) { s.swing(id) }
-            for a in i.block_actions ?? [] { if a.action is .PredictDestroyBlock { s.dig(mut g, id, a.pos) } }
+            for a in i.block_actions ?? [] { l.dug(mut s, mut g, id, a) }
             if i.request is .Some(r) { l.request(mut s, mut g, id, r) }
         }
         .Animate(a) => if a.action is .Swing { s.swing(id) },
         .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
         .InventoryTransaction(t) => match t.transaction {
             .UseItem { use: u, .. } => if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) {
-                s.use_block(mut g, id, u.pos, face)
+                s.use_block(mut g, id, u.pos, face, u.clicked)
                 // The client has already taken one off.
                 if s.players.get_view(id) is .Some(p) { l.window.forget(.Own(p.held)) }
             },
@@ -42,6 +42,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             l.window.forget(at)
             l.window.forget(with)
         },
+        .BlockPickRequest(p) => s.pick(mut g, id, p.pos, p.with_data),
         .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
         .CommandRequest(c) => {
             l.origin = .Some(c.origin.clone())
@@ -49,6 +50,17 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         }
         .ModalFormResponse(r) => answer_form(mut s, mut g, id, r),
         .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) },
+        _ => (),
+    }
+}
+
+priv fn Link.dug<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.BlockAction) {
+    match a.action {
+        .StartBreak | .ContinueDestroyBlock => if mc.Face.from_id(a.face) is .Some(face) && !s.is_digging(id, a.pos) {
+            l.broken = if s.touch(mut g, id, a.pos, face) { .Some(a.pos) } else { .None }
+        },
+        .PredictDestroyBlock => if l.broken == .Some(a.pos) { l.broken = .None } else { s.dig(mut g, id, a.pos) },
+        .AbortBreak | .StopBreak => s.stop_digging(id),
         _ => (),
     }
 }

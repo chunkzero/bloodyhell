@@ -7,16 +7,42 @@ pub fn block_id(b: mc.Block) -> i32 { bedrock.data.BLOCKS[b.id].to_i32() }
 fn is_soaked(b: mc.Block) -> bool { b.has_fluid() && !b.same_kind(mc.block.WATER) && !b.same_kind(mc.block.LAVA) }
 
 /// One section as Bedrock reads it. `y` counts sections from height 0.
-fn put_section(mut o: std.bytes.Bytes, s: bloodyhell.Section, y: i32, mut known: Vec<u16>) {
-    let p = s.palette(mut known)
-    let soaked = p.blocks.any { id => is_soaked(mc.Block { id }) }
+fn put_section(mut o: std.bytes.Bytes, s: bloodyhell.Section, y: i32) {
+    let blocks = s.palette()
+    let soaked = blocks.any { b => is_soaked(b) }
+    let places = places_of(s.packed())
     o.push_byte(9)
     o.push_byte(if soaked { 2 } else { 1 })
-    o.push_byte(y.to_u8())
-    put_layer(mut o, [block_id(mc.Block { id }) for id in p.blocks], p.places)
-    if soaked {
-        put_layer(mut o, [block_id(if is_soaked(mc.Block { id }) { mc.block.WATER } else { mc.block.AIR }) for id in p.blocks], p.places)
+    o.push_byte((y & 255).to_u8())
+    put_layer(mut o, [block_id(b) for b in blocks], places)
+    if soaked { put_layer(mut o, [block_id(if is_soaked(b) { mc.block.WATER } else { mc.block.AIR }) for b in blocks], places) }
+}
+
+priv fn places_of(packed: [u8]) -> Vec<u16> {
+    match packed.len() {
+        0 => [],
+        2048 => Vec.from_fn(4096) { i => (packed[i >> 1] >> ((i & 1) * 4).to_u8() & 15).to_u16() },
+        4096 => Vec.from_fn(4096) { i => packed[i].to_u16() },
+        _ => Vec.from_fn(4096) { i => std.bytes.load_u16_le(packed, i * 2) },
     }
+}
+
+/// Bedrock's number for a biome. A game's own start at `OWN_BIOMES`.
+fn biome_id(b: mc.Biome) -> i32 { if b.id.to_u64() < bedrock.data.BIOME.len() { bedrock.data.BIOME[b.id].to_i32() } else { OWN_BIOMES + b.id.to_i32() - bedrock.data.BIOME.len().to_i32() } }
+
+const OWN_BIOMES: i32 = 30000
+
+fn put_biomes(mut o: std.bytes.Bytes, s: bloodyhell.Section) {
+    if s.uniform_biome() is .Some(b) { return put_layer(mut o, [biome_id(b)], []) }
+    let ids: Vec<i32> = []
+    let quarts: Vec<u16> = []
+    for i in 0..64u64 {
+        let id = biome_id(s.biome_at((i & 3).to_i32() * 4, (i >> 4).to_i32() * 4, (i >> 2 & 3).to_i32() * 4))
+        if !ids.contains(id) { ids.push(id) }
+        quarts.push((ids.index_of(id) ?? 0).to_u16())
+    }
+    // Bedrock has a biome for every block.
+    put_layer(mut o, ids, if ids.len() == 1 { [] } else { Vec.from_fn(4096) { i => quarts[i >> 10 << 4 | (i >> 6 & 3) << 2 | (i >> 2 & 3)] } })
 }
 
 /// Biomes and blocks are packed the same way. `places` is empty when everything is `ids[0]`.
@@ -60,8 +86,7 @@ test "a waterlogged block gets a layer of water" {
     let stairs = mc.block.OAK_STAIRS.with("waterlogged", "true") ?? mc.block.AIR
     s.set(0, 0, 0, stairs)
     let o = std.bytes.Bytes.new()
-    let known: Vec<u16> = []
-    put_section(mut o, s, -4, mut known)
+    put_section(mut o, s, -4)
     assert o.view_range(0, 3) == b"\x09\x02\xfc"
     assert !is_soaked(mc.block.WATER)
 }
