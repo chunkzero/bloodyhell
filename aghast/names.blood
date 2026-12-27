@@ -1,6 +1,6 @@
 /// Blocks and biomes by name. A file lists each name once and its chunks only count into that list, so a new version
 /// of Minecraft changes the list and none of the chunks.
-namespace save
+namespace aghast
 
 @derive(Copy, Eq)
 pub enum Kind { Block, Biome }

@@ -1,10 +1,10 @@
-/// Worlds in one file each, as docs/world-format.md specifies: small, with chunks that load and save by themselves, and
+/// Worlds in one file each, as docs/aghast.md specifies: small, with chunks that load and save by themselves, and
 /// safe from crashes. Nothing here runs by itself. `put` and `want` note what to do and `work` and `load` do a little
 /// of it, so a game calls the first two from its events and the others once a turn.
-namespace save
+namespace aghast
 
 /// What every file starts with. Renaming the format means changing this.
-const MAGIC: [u8; 8] = b"BHWORLD\n"
+const MAGIC: [u8; 8] = b"AGHAST\r\n"
 const FORMAT: u32 = 1
 /// Two headers, each in a sector of its own, that are written in turns.
 const SLOT: u64 = 512
@@ -358,7 +358,7 @@ pub fn File.all(f: File, most: u64 = 4_294_967_296) -> Vec<(mc.ChunkPos, Stored)
 
 // Writing.
 
-/// Notes a chunk to save, as it is now. `work` or `save` writes it, and until then it's read from memory.
+/// Notes a chunk to save, as it is now. `work` or `aghast` writes it, and until then it's read from memory.
 pub fn File.put(mut f: File, at: mc.ChunkPos, s: Stored) fails { Error } {
     let known = f.biomes.ids.len()
     let bytes = put_chunk(s, mut f.blocks, mut f.biomes)?

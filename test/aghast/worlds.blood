@@ -1,5 +1,5 @@
 /// Three worlds to measure with: a lobby and vanilla terrain from dumps of Polar's test files, a town and hills made here.
-namespace savebench
+namespace aghastbench
 
 pub struct Sample { pub chunks: Vec<(mc.ChunkPos, bloodyhell.Chunk)> }
 

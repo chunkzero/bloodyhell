@@ -25,8 +25,8 @@ Each may use only what is listed. The core knows neither edition, and the editio
 | `mc/` | `mc` | bytes, NBT, text, positions | |
 | `data/` | `mc.data` | blocks, items, entity kinds and other registries | `mc` |
 | `core/` | `bloodyhell` | the server: worlds, entities, players, events | `mc`, `mc.data` |
-| `save/` | `save` | worlds in files, `docs/world-format.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
-| `anvil/` | `anvil` | vanilla's worlds, read and written, and Polar files, read. Used like `save/` | `mc`, `mc.data`, `bloodyhell` |
+| `aghast/` | `aghast` | worlds in files, `docs/aghast.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
+| `anvil/` | `anvil` | vanilla's worlds, read and written, and Polar files, read. Used like `aghast/` | `mc`, `mc.data`, `bloodyhell` |
 | `java/wire/`, `bedrock/wire/` | `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
 | `bedrock/net/` | `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
 | `java/`, `bedrock/` | `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |

@@ -1,6 +1,6 @@
-# World format, version 1
+# Aghast, version 1
 
-One file holds one world: its blocks, biomes, block entities, entities and whatever a game keeps with it. The package `save` reads and writes it. This page is enough to write another reader. The name is provisional; it is only in the 8 bytes every file starts with.
+One file holds one world: its blocks, biomes, block entities, entities and whatever a game keeps with it. The package `aghast` reads and writes it. This page is enough to write another reader. Files end in `.aghast`.
 
 ## Basics
 
@@ -14,7 +14,7 @@ There are two, at byte 0 and at byte 512. Of those that are whole, the one with 
 
 | Bytes | |
 |---|---|
-| 8 | `BHWORLD\n` |
+| 8 | `AGHAST\r\n` |
 | 4 | format, 1 |
 | 4 | length of the list, compressed |
 | 8 | turn |
@@ -93,7 +93,7 @@ Every length and count against what is left before it's used, the limits above, 
 
 ## Why it is like this
 
-Measured with three kinds of worlds and Blood's zstd, `test/save` and `test/polar`:
+Measured with three kinds of worlds and Blood's zstd, `test/aghast` and `test/polar`:
 
 - Groups of 4 by 4 instead of single chunks make a lobby 53% smaller and hills 27%. Groups of 8 by 8 gain 1 to 8% more, and one chunk would mean reading four times as much.
 - Half a byte per block, as in memory, beats a whole one by 2 to 8%.
@@ -114,4 +114,4 @@ Measured with three kinds of worlds and Blood's zstd, `test/save` and `test/pola
 
 Measured on a shared 16-core PC with other work on it, so only large differences mean something. Polar 1.17.1 on Minestom 2026.12.08a and Java 25, the same blocks, no light in either. Its times are the middle of runs 31 to 60, when Java has compiled the code; the first run takes 1.4 to 5 times as long. Polar always reads and writes the whole file, which is why one chunk and small saves cost it so much; that is its format, not Java. Its full load uses the better of its two ways and includes making Minestom's chunks. Its memory is mostly Java's: the process keeps what the collector hasn't returned, and the live data is 43 MB for the lobby and 200 MB for vanilla terrain, because Polar keeps its own copy next to Minestom's. Polar doesn't ask the disk to confirm a save.
 
-The lobby and the terrain are `emclobby.polar` and `bench_1205.polar` from Polar's own tests (MIT). The town and the hills are made by `test/save/worlds.blood`. None are in this repository.
+The lobby and the terrain are `emclobby.polar` and `bench_1205.polar` from Polar's own tests (MIT). The town and the hills are made by `test/aghast/worlds.blood`. None are in this repository.

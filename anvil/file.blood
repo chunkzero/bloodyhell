@@ -1,4 +1,4 @@
-/// A dimension of one of vanilla's worlds, used like a `File` of `save`. Nothing here runs by itself. `put` and `want` note
+/// A dimension of one of vanilla's worlds, used like a `File` of `aghast`. Nothing here runs by itself. `put` and `want` note
 /// what to do and `work` and `load` do a little of it, so a game calls the first two from its events and the others once a
 /// turn.
 namespace anvil
@@ -79,7 +79,7 @@ pub fn File.load(mut f: File, upgrade: fn(u32, Name) -> Name, chunks: u32 = 16) 
     out
 }
 
-/// Notes a chunk to save, as it is now. `work` or `save` writes it, and until then it's read from memory. What was in
+/// Notes a chunk to save, as it is now. `work` or `aghast` writes it, and until then it's read from memory. What was in
 /// `chunk.data` when it was read should still be there, or vanilla's structures and the like are lost.
 pub fn File.put(mut f: File, at: mc.ChunkPos, s: Stored) fails { Error } {
     if s.chunk.sections.len() != f.shape.sections.to_u64() { fail Error.Damaged { what: "the chunk isn't as high as the world" } }

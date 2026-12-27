@@ -1,0 +1,5 @@
+Package {
+    name: "aghastbench",
+    entry: "aghastbench.main",
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "aghast" }, Dep { name: "terrain", caps: [.Net, .Clock, .Random, .Fs] }],
+}

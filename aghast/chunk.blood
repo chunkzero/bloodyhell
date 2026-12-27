@@ -1,5 +1,5 @@
-/// How a chunk is written: docs/world-format.md, "Chunk".
-namespace save
+/// How a chunk is written: docs/aghast.md, "Chunk".
+namespace aghast
 
 /// A chunk and what belongs to it.
 pub struct Stored {

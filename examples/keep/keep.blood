@@ -3,7 +3,7 @@ namespace keep
 
 pub struct Game {
     world: bloodyhell.WorldId
-    file: save.File
+    file: aghast.File
     /// When to look for changes, or try again after the disk refused.
     next: u64 = 0
     /// What to tell whoever runs this: events can't print.
@@ -65,10 +65,10 @@ fn Game.keep(mut g: Game, s: bloodyhell.Server, at: mc.ChunkPos) {
         let p = e.pos.at
         if e.kind == mc.entity.COW && p.block().chunk() == at { entities.push(.Compound([("id", .Str("cow")), ("x", .Double(p.x)), ("y", .Double(p.y)), ("z", .Double(p.z))])) }
     }
-    g.note(try g.file.put(at, save.Stored { chunk: c.to_owned(), entities }))
+    g.note(try g.file.put(at, aghast.Stored { chunk: c.to_owned(), entities }))
 }
 
-fn Game.note(mut g: Game, r: Result<(), save.Error>) { if r is .Err(e) { g.trouble.push("$e") } }
+fn Game.note(mut g: Game, r: Result<(), aghast.Error>) { if r is .Err(e) { g.trouble.push("$e") } }
 
 /// Brings what players wait for and saves a little, once a turn.
 fn Game.file(mut g: Game, mut s: bloodyhell.Server) needs { std.sys.Fs, std.sys.Stdio } {
@@ -95,12 +95,12 @@ fn Game.file(mut g: Game, mut s: bloodyhell.Server) needs { std.sys.Fs, std.sys.
     } }
 }
 
-pub fn main() fails { std.sys.IoError, save.Error } {
+pub fn main() fails { std.sys.IoError, aghast.Error } {
     provide { std.sys.Host } {
         let server = bloodyhell.Server.new()
         let world = server.add_world(bloodyhell.World { keep_edited: false, joins: true })
         let args = std.os.args()
-        let file = save.open(if args.is_empty() { ".cache/keep.world" } else { args[0] }, server, world, save.keep)?
+        let file = aghast.open(if args.is_empty() { ".cache/keep.aghast" } else { args[0] }, server, world, aghast.keep)?
         let game = Game { world, file }
         let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25670) })?
         let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25671), identity: [1; 48] })?

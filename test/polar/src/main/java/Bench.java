@@ -12,7 +12,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
 
-/** Turns Polar worlds into the plain dumps `savebench` reads and back, and times Polar on them. */
+/** Turns Polar worlds into the plain dumps `aghastbench` reads and back, and times Polar on them. */
 public final class Bench {
     public static void main(String[] args) throws Exception {
         MinecraftServer.init();

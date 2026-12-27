@@ -18,3 +18,7 @@ Encryption and account checks, for both editions, use Blood's own TLS and crypto
 
 - Raise `net.core.rmem_default` (a few megabytes), or the system drops datagrams when many players send at once. Blood can't set it for one socket.
 - Limit new connections per address to the TCP port in the firewall. Blood can't tell who connects, so all addresses share the limit of new players per second, and one machine could use it up.
+
+## License
+
+[MIT](LICENSE). What the generator downloads has [licenses of its own](docs/data-licenses.md).
