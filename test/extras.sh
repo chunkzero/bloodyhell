@@ -1,37 +1,13 @@
 #!/usr/bin/env bash
 # Goes through signs, books, maps, crafting and the rest of `examples/extras` with a Java and a Bedrock client.
 # The clients are independent of our own packet code. Needs ports 25680 and 25681.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-work=$(mktemp -d)
-finish() {
-    kill $(jobs -p) 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$work"
-}
-trap finish EXIT
-
-declare -A seen to
-failed=0 tries=400
-# Waits until a line someone got since the last `act` matches. Goes on after a failure, to find them all in one run.
-expect() {
-    local who=$1 what=$2
-    for _ in $(seq $tries); do
-        if tail -n "+$((${seen[$who]:-0} + 1))" "$work/$who.log" 2>/dev/null | grep -qE -- "$what"; then echo "ok $who: $what"; return; fi
-        sleep 0.05
-    done
-    echo "FAILED $who: $what"
-    tail -n "+$((${seen[$who]:-0} + 1))" "$work/$who.log" | grep -vE '"chunk"|set_time|SetTime' | cut -c 1-500
-    failed=1
-}
-# Tells a client to do something.
-act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
+source "$(dirname "$0")/shared.bash"
 show() { act "${2:-java}" "command $1"; }
 
 ${BLOOD:-blood} build extras.main --dev -o .cache/bloodyhell-extras >/dev/null
 .cache/bloodyhell-extras 2> "$work/host.log" &
 mkfifo "$work/java" "$work/bedrock"
-for _ in $(seq $tries); do grep -q started "$work/host.log" && break; sleep 0.05; done
+expect host started
 test/java/run.sh bot 127.0.0.1:25680 Alice < "$work/java" > "$work/java.log" 2>&1 &
 test/bedrock/run.sh bot -net nethernet 127.0.0.1:25681 Bob < "$work/bedrock" > "$work/bedrock.log" 2>&1 &
 exec {j}> "$work/java" {b}> "$work/bedrock"
@@ -41,8 +17,6 @@ expect java '"spawned"'; expect java 'Brand vanilla'
 expect bedrock '"recipes"'; expect bedrock '"spawned"'
 expect java '"entity_added".*"Bob"'
 expect bedrock '"entity_added".*"Alice"'
-((failed)) && exit 1
-tries=40
 
 show sign;            expect java 'open_sign_editor.*x=2, y=-60, z=0.*FRONT'; expect java 'block_entity_data'
 act java 'sign 2 -60 0 Hello|there||'; expect java 'Signed Hello, there'; expect bedrock 'Text":"Hello.*"block_entity"'
@@ -110,6 +84,5 @@ show pot;             expect java 'potted_poppy'; expect bedrock 'minecraft:popp
 show adventure;       expect java '"game_event"'
 act java 'hold 2';    act java 'break 0 -61 2 6'; expect java 'Broke it'
 act java 'hold 3';    act java 'place 1 -61 2 up'; expect bedrock '"block_update".*"name":"minecraft:stone"'
-if grep -hE '"(warning|error|command_error)"' "$work"/*.log; then failed=1; fi
-((failed)) && exit 1
+if grep -hE '"(warning|error|command_error)"' "$work"/*.log; then die "with warnings"; fi
 echo "all passed"
