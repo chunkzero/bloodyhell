@@ -28,6 +28,8 @@ pub struct Server {
     pub biomes: Vec<BiomeType> = []
     pub added: Added = Added {}
     pub recipes: Vec<Recipe> = []
+    /// For how many ticks after damage nothing else hurts. 0 turns that off.
+    pub immunity: u32 = 10
     next: u32
     /// How many more places paths may look at in this tick.
     effort: u32 = EFFORT
@@ -73,6 +75,32 @@ pub enum Update {
     Swing { entity: EntityId }
     /// What it holds or wears changed.
     Worn { entity: EntityId }
+    Head { entity: EntityId }
+    /// Who sits on this now.
+    Ride { vehicle: EntityId }
+    Unride { vehicle: EntityId, rider: EntityId }
+    /// To who steers it: it isn't where they think.
+    Correct { vehicle: EntityId }
+    Leash { entity: EntityId }
+    /// It was hurt: it turns red and makes a sound.
+    Hurt { entity: EntityId, damage: Damage }
+    /// Health, absorption, or a player's own food changed.
+    Health { entity: EntityId }
+    Die { entity: EntityId, message: mc.Text }
+    /// It got this effect, or no longer has it.
+    Effect { entity: EntityId, effect: mc.Effect }
+    Attribute { entity: EntityId, kind: mc.Attribute }
+    Act { entity: EntityId, act: Act }
+    Wake { entity: EntityId }
+    /// It flies to who picked it up.
+    Taken { entity: EntityId, by: EntityId, count: u8 }
+    Experience
+    Abilities
+    Permission
+    Cooldown { item: mc.Item, ticks: u32 }
+    Camera { entity: EntityId }
+    /// Where compasses point.
+    Compass { world: WorldId, at: mc.BlockPos }
     Slot { index: u32 }
     Open { inventory: InventoryId }
     Close { inventory: InventoryId }
@@ -119,6 +147,8 @@ pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
 pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.ticks += 1
     s.effort = EFFORT
+    s.busy(mut g)
+    s.live(mut g)
     let _ = g.on(mut s, .Tick)
     s.step(mut g)
     s.pass_time()

@@ -43,7 +43,6 @@ pub enum Display {
     DropRecipes { recipes: Vec<u32> }
     PostEffects { effects: Vec<str> }
     Stats { stats: Vec<(Counted, i32)> }
-    CoolDown { item: mc.Item, ticks: u32 }
 }
 
 fn Server.display(mut s: Server, to: [EntityId], move d: Display) { s.post(to, .Display(d)) }

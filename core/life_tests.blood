@@ -1,0 +1,258 @@
+namespace bloodyhell.tests
+
+/// Notes the events it gets by name, and refuses the one in `deny`.
+struct Arena { world: bloodyhell.WorldId, deny: str = "", got: Vec<str> = [] }
+
+impl bloodyhell.Game for Arena {
+    fn on(mut g: Arena, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        let what = match e {
+            .Join { player } => {
+                s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5))
+                return .Allow
+            }
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+                s.set_chunk(world, at, c)
+                return .Allow
+            }
+            .Attack { .. } => "attack", .Interact { .. } => "interact", .UseItem { .. } => "use", .Release { ticks, .. } => "release $ticks", .Consume { .. } => "consume",
+            .Hurt { .. } => "hurt", .Die { .. } => "die", .Respawn { .. } => "respawn", .EffectOver { effect, .. } => effect.name(), .Dismount { .. } => "dismount",
+            .Fly { .. } => "fly", .Glide { .. } => "glide", .Hit { .. } => "hit", .Pickup { .. } => "pickup", .Steer { .. } => "steer", .Keys { .. } => "keys", _ => return .Allow,
+        }
+        g.got.push(what.clone())
+        if what == g.deny { .Deny } else { .Allow }
+    }
+}
+
+/// Two players side by side, with all chunks loaded.
+priv fn arena(mut s: bloodyhell.Server) -> (Arena, bloodyhell.EntityId, bloodyhell.EntityId) {
+    let g = Arena { world: s.add_world(bloodyhell.World {}) }
+    let a = s.join(mut g, .Java, "a", std.Uuid { hi: 1, lo: 1 }) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", std.Uuid { hi: 1, lo: 2 }) ?? NOBODY
+    for _ in 0..40u64 { turn(mut s, mut g) }
+    (g, a, b)
+}
+
+priv fn turn(mut s: bloodyhell.Server, mut g: Arena) {
+    s.tick(mut g)
+    s.clear()
+}
+
+priv fn health(s: bloodyhell.Server, id: bloodyhell.EntityId) -> f32 { if s.entities.get_view(id) is .Some(e) { e.life.health } else { -1.0 } }
+
+test "damage can be refused, spares the just hurt, and goes to absorption first" {
+    let s = bloodyhell.Server.new()
+    let (g, a, b) = arena(mut s)
+    let hit = bloodyhell.Damage { amount: 6.0, by: .Some(b) }
+    g.deny = "hurt"
+    assert !s.damage(mut g, a, hit) && health(s, a) == 20.0
+    g.deny = ""
+    s.set_absorption(a, 4.0)
+    assert s.damage(mut g, a, hit) && health(s, a) == 18.0
+    assert !s.damage(mut g, a, hit)
+    for _ in 0..10u64 { turn(mut s, mut g) }
+    assert s.damage(mut g, a, hit) && health(s, a) == 12.0
+    s.set_mode(a, .Creative)
+    for _ in 0..10u64 { turn(mut s, mut g) }
+    assert !s.damage(mut g, a, hit)
+}
+
+test "a player dies once, stays, and comes back whole at their respawn point" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    g.deny = "die"
+    s.kill(mut g, a)
+    assert health(s, a) == 1.0
+    g.deny = ""
+    s.respawn(mut g, a)
+    s.set_respawn(a, g.world, mc.Pos.new(9.5, 1.0, 9.5))
+    s.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.SPEED })
+    s.kill(mut g, a)
+    s.kill(mut g, a)
+    for _ in 0..30u64 { turn(mut s, mut g) }
+    assert health(s, a) == 0.0 && g.got == ["die", "die"]
+    s.moved(a, mc.Pos.new(3.0, 1.0, 3.0), true)
+    s.respawn(mut g, a)
+    let e = s.entities.get(a)?
+    assert e.life.health == 20.0 && !e.life.dead && e.life.effects.is_empty() && e.pos.at.x == 9.5
+}
+
+test "anything else is gone a second after it died" {
+    let s = bloodyhell.Server.new()
+    let (g, _, _) = arena(mut s)
+    let pig = s.add_entity(mc.entity.PIG, g.world, mc.Pos.new(2.0, 1.0, 2.0))
+    assert health(s, pig) == 10.0
+    s.kill(mut g, pig)
+    for _ in 0..19u64 { turn(mut s, mut g) }
+    assert s.entities.contains(pig)
+    turn(mut s, mut g)
+    assert !s.entities.contains(pig)
+}
+
+test "modifiers add, then share, then multiply, within the attribute's limits" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    let max = mc.attribute.MAX_HEALTH
+    s.set_attribute(a, max, .Some(10.0))
+    assert health(s, a) == 10.0
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:a", amount: 2.0 })
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:b", amount: 0.5, how: .MultiplyBase })
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:c", amount: 1.0, how: .MultiplyTotal })
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:c", amount: 1.0, how: .MultiplyTotal })
+    assert s.attribute(a, max) == 36.0
+    s.remove_modifier(a, max, "t:c")
+    assert s.attribute(a, max) == 18.0
+    s.set_attribute(a, max, .Some(1.0e9))
+    assert s.attribute(a, max) == 1024.0
+    assert s.attribute(s.add_entity(mc.entity.ZOMBIE, g.world, mc.Pos.new(0.0, 1.0, 0.0)), mc.attribute.FOLLOW_RANGE) == 35.0
+}
+
+test "effects run out by themselves" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    s.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.SPEED, ticks: .Some(2) })
+    s.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.GLOWING })
+    turn(mut s, mut g)
+    assert g.got.is_empty()
+    turn(mut s, mut g)
+    turn(mut s, mut g)
+    let e = s.entities.get(a)?
+    assert g.got == ["speed"] && e.life.effects.len() == 1
+}
+
+test "players only touch what is near and shown to them" {
+    let s = bloodyhell.Server.new()
+    let (g, a, b) = arena(mut s)
+    let near = s.add_entity(mc.entity.COW, g.world, mc.Pos.new(3.0, 1.0, 0.5))
+    let far = s.add_entity(mc.entity.COW, g.world, mc.Pos.new(12.0, 1.0, 0.5))
+    s.clear()
+    for target in [near, far, a, NOBODY] { s.attack(mut g, a, target) }
+    assert g.got == ["attack"]
+    s.show_to(near, .Except([a]))
+    assert seen(s, a) == ["hide"] && seen(s, b).is_empty()
+    s.interact(mut g, a, near, .Main, .None)
+    assert g.got == ["attack"]
+    s.clear()
+    s.show_to(near, .Only([a]))
+    assert seen(s, a) == ["show"] && seen(s, b) == ["hide"]
+    assert s.near(g.world, mc.Vec3.new(0.5, 1.0, 0.5), 5.0).contains(near) && !s.near(g.world, mc.Vec3.new(0.5, 1.0, 0.5), 5.0).contains(far)
+}
+
+test "riders go where their vehicle goes and nowhere else" {
+    let s = bloodyhell.Server.new()
+    let (g, a, b) = arena(mut s)
+    let pig = s.add_entity(mc.entity.PIG, g.world, mc.Pos.new(0.5, 1.0, 0.5))
+    assert s.mount(a, pig) && s.mount(b, a) && !s.mount(pig, b) && !s.mount(a, a)
+    s.teleport(pig, mc.Pos.new(5.0, 1.0, 5.0))
+    turn(mut s, mut g)
+    s.moved(a, mc.Pos.new(9.0, 9.0, 9.0, 45.0), true)
+    turn(mut s, mut g)
+    let (ea, eb) = (s.entities.get(a)?, s.entities.get(b)?)
+    assert ea.pos.at.x == 5.0 && ea.pos.yaw == 45.0 && eb.pos.at.x == 5.0 && eb.pos.at.y > ea.pos.at.y
+    s.steer(mut g, b, mc.Pos.new(6.0, 1.0, 5.0))
+    s.steer(mut g, a, mc.Pos.new(100.0, 1.0, 5.0))
+    s.steer(mut g, a, mc.Pos.new(6.0, 1.0, 5.0))
+    assert g.got == ["steer"]
+    s.pressed(mut g, a, bloodyhell.Keys { sneak: true })
+    let ea = s.entities.get(a)?
+    assert ea.vehicle.is_none()
+    assert s.mount(a, pig)
+    s.remove_entity(pig)
+    let ea = s.entities.get(a)?
+    assert ea.vehicle.is_none()
+}
+
+test "food is eaten up after its time, and a cooldown keeps an item from use" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    s.set_slot(a, 0, bloodyhell.Stack { item: mc.item.APPLE, count: 2 })
+    s.use_item(mut g, a, .Main)
+    let p = s.players.get(a)?
+    // Not hungry.
+    assert g.got == ["use"] && p.using.is_none()
+    s.set_food(a, 10, 0.0)
+    s.use_item(mut g, a, .Main)
+    for _ in 0..33u64 { turn(mut s, mut g) }
+    let p = s.players.get(a)?
+    assert g.got == ["use", "use", "consume"] && p.slots[0].count == 1
+    s.set_slot(a, 0, bloodyhell.Stack { item: mc.item.BOW, count: 1 })
+    s.cool_down(a, mc.item.BOW, 3)
+    s.use_item(mut g, a, .Main)
+    for _ in 0..3u64 { turn(mut s, mut g) }
+    s.use_item(mut g, a, .Main)
+    for _ in 0..5u64 { turn(mut s, mut g) }
+    s.release(mut g, a)
+    s.release(mut g, a)
+    assert g.got.slice(3, g.got.len()) == ["use", "release 5"]
+}
+
+test "items merge, wait, and fill the inventory" {
+    let s = bloodyhell.Server.new()
+    let (g, a, b) = arena(mut s)
+    s.teleport(b, mc.Pos.new(30.0, 1.0, 30.0))
+    for n in [40u8, 20, 30] { let _ = s.drop_item(g.world, mc.Vec3.new(1.0, 1.0, 0.5), bloodyhell.Stack { item: mc.item.STONE, count: n }) }
+    s.merge_items()
+    assert s.of_kind(mc.entity.ITEM).len() == 2
+    s.collect(mut g)
+    assert g.got.is_empty()
+    for _ in 0..10u64 { turn(mut s, mut g) }
+    s.collect(mut g)
+    let p = s.players.get(a)?
+    assert p.slots[0].count == 64 && p.slots[1].count == 26 && s.of_kind(mc.entity.ITEM).is_empty()
+    let _ = s.drop_experience(g.world, mc.Vec3.new(1.0, 1.0, 0.5), 10)
+    for _ in 0..10u64 { turn(mut s, mut g) }
+    s.collect(mut g)
+    let p = s.players.get(a)?
+    assert p.level == 1 && p.experience > 0.33 && p.experience < 0.34
+}
+
+test "flying and gliding take permission" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    s.wants_flight(mut g, a, true)
+    s.wants_glide(mut g, a, true)
+    assert g.got.is_empty()
+    s.set_mode(a, .Creative)
+    s.wants_flight(mut g, a, true)
+    s.set_slot(a, 38, bloodyhell.Stack { item: mc.item.ELYTRA, count: 1 })
+    s.moved(a, mc.Pos.new(0.5, 9.0, 0.5), false)
+    s.wants_glide(mut g, a, true)
+    let (p, e) = (s.players.get(a)?, s.entities.get(a)?)
+    assert g.got == ["fly", "glide"] && p.flying && e.gliding
+    s.moved(a, mc.Pos.new(0.5, 1.0, 0.5), true)
+    let e = s.entities.get(a)?
+    assert !e.gliding
+}
+
+test "a shot has an owner, and hits the living but not the dead" {
+    let s = bloodyhell.Server.new()
+    let (g, a, b) = arena(mut s)
+    s.teleport(b, mc.Pos.new(0.5, 1.0, 6.5))
+    turn(mut s, mut g)
+    let arrow = s.launch(a, mc.entity.ARROW, 3.0) ?? NOBODY
+    assert (s.entities.get(arrow)?).owner == .Some(a)
+    for _ in 0..3u64 { turn(mut s, mut g) }
+    assert g.got == ["hit"]
+    s.kill(mut g, b)
+    g.got = []
+    let _ = s.launch(a, mc.entity.ARROW, 3.0)
+    for _ in 0..3u64 { turn(mut s, mut g) }
+    assert g.got.is_empty()
+}
+
+test "what is worn changes attributes while it is worn, and any item can be food" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    let coat = bloodyhell.Stack.of(mc.item.LEATHER_CHESTPLATE).with { x => x.modifiers = [bloodyhell.ItemModifier { attribute: mc.attribute.ARMOR, id: "t:coat", amount: 4.0, worn: .Chest }] }
+    s.set_slot(a, 0, coat)
+    assert s.attribute(a, mc.attribute.ARMOR) == 0.0
+    s.set_slot(a, 38, coat)
+    assert s.attribute(a, mc.attribute.ARMOR) == 4.0
+    s.set_slot(a, 38, bloodyhell.Stack {})
+    assert s.attribute(a, mc.attribute.ARMOR) == 0.0
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.STICK).with { x => x.food = .Some(bloodyhell.Food { nutrition: 2, always: true }) })
+    s.use_item(mut g, a, .Main)
+    for _ in 0..33u64 { turn(mut s, mut g) }
+    assert g.got == ["use", "consume"]
+}

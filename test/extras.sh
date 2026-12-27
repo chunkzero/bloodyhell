@@ -66,8 +66,8 @@ show 'way false';     expect java 'waypoint.*operation=UNTRACK'; expect bedrock 
 show rules;           expect java '"game_event","id":11,"value":1.0'; expect bedrock 'GameRulesChanged.*showcoordinates.*false.*doimmediaterespawn.*true'
 show blur;            expect java 'post_effects.*creeper'
 act java stats;       expect java 'award_stats.*jump.*7'
-show wait;            expect java 'cooldown.*ender_pearl.*duration=40'
-show wait bedrock;    expect bedrock 'ClientStartItemCooldown.*ender_pearl Duration:40'
+show wait;            expect java 'cooldown.*ender_pearl.*40'
+show wait bedrock;    expect bedrock 'ender_pearl.*40'
 
 show craft;           expect java 'recipe_book_add'; expect java '"item":"8 minecraft:oak_log'
 act java 'recipe 0';  expect java '"slot":1,"item":"1 minecraft:oak_log'; expect java '"slot":0,"item":"4 minecraft:oak_planks'

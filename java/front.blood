@@ -52,6 +52,7 @@ struct Link {
     view: i32 = 8
     /// `view` changed. A client may change it many times a turn, but only the last one is worth the work.
     resized: bool = true
+    settings: bloodyhell.Settings = bloodyhell.Settings {}
     configured: bool = false
     /// To the code of conduct, if there is one.
     agreed: bool = true
@@ -71,6 +72,8 @@ struct Link {
     /// Turns since the client last said something, and since it was last asked to.
     silent: u32 = 0
     age: u32 = 0
+    /// When it was last asked, in nanoseconds, or 0 once it has answered.
+    asked: u64 = 0
     closing: bool = false
 }
 

@@ -128,3 +128,15 @@ test "in adventure mode the item says what it breaks and where it goes" {
     s.use_block(mut g, id, on, .Up)
     assert s.break_ticks(id, mc.block.STONE) is .Some(_) && s.break_ticks(id, mc.block.DIRT) is .None && s.block(g.world, at) == mc.block.DIRT
 }
+
+test "an item can be drunk at its own pace, and then has to wait" {
+    let (s, g, id) = start()
+    let x = bloodyhell.Extra { consume: .Some(bloodyhell.Consume { seconds: 0.5, how: .Drink }), cooldown: .Some(1.0) }
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.STICK, 2).wearing(x))
+    let steps: Vec<(u32, u8)> = [(9, 2), (3, 1), (20, 1), (12, 0)]
+    for (ticks, left) in steps {
+        s.use_item(mut g, id, .Main)
+        for _ in 0..ticks { s.tick(mut g) }
+        assert s.stack_at(id, .Own(0)).count == left
+    }
+}

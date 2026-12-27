@@ -27,7 +27,6 @@ fn put_extra(mut o: Vec<Vec<u8>>, d: bloodyhell.Display) {
             }
             add(mut o, p)
         }
-        .CoolDown { item, ticks } => add(mut o, bedrock.wire.packet.ClientStartItemCooldown { category: item.name(), ticks: ticks.cast_signed() }),
         .Rules(r) => add(mut o, bedrock.wire.packet.GameRulesChanged { rules: [
             bedrock.wire.GameRule { name: "showcoordinates", value: .Bool(r.coordinates) }, bedrock.wire.GameRule { name: "doimmediaterespawn", value: .Bool(r.instant_respawn) },
         ] }),

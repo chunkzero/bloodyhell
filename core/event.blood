@@ -41,6 +41,41 @@ pub enum Event {
     Pick { player: EntityId, at: mc.BlockPos, block: mc.Block, data: bool }
     /// The block on this side of `at` changed. Only in worlds with `neighbors`.
     Neighbor { world: WorldId, at: mc.BlockPos, from: mc.Face }
+    /// A player hit an entity. What comes of it is up to you: `s.damage`, `s.knock_back`.
+    Attack { player: EntityId, target: EntityId }
+    /// A player clicked an entity. Some clients also tell where, from its feet.
+    Interact { player: EntityId, target: EntityId, hand: Hand, at: Option<mc.Vec3> }
+    /// A player used what they hold. `Deny` keeps food, bows and shields from being held in use.
+    UseItem { player: EntityId, hand: Hand, item: Stack }
+    /// They let go of a bow, a shield or unfinished food after so many ticks.
+    Release { player: EntityId, hand: Hand, item: mc.Item, ticks: u32 }
+    /// They ate or drank it up. `Deny` lets them keep it. What it does to them is up to you.
+    Consume { player: EntityId, hand: Hand, item: Stack }
+    /// Something is about to take damage. To change it, deny it and call `s.hurt`.
+    Hurt { entity: EntityId, damage: Damage }
+    /// Something has no health left. `Deny` keeps it alive, with half a heart if you give it no more. For other
+    /// words on a player's screen, deny it and call `s.die`.
+    Die { entity: EntityId, damage: Damage, message: mc.Text }
+    /// A dead player wants back. Call `spawn` to say where, or let them appear at their respawn point.
+    Respawn { player: EntityId }
+    /// Its time was up. This isn't called for `remove_effect`.
+    EffectOver { entity: EntityId, effect: mc.Effect }
+    /// A player wants to get off.
+    Dismount { player: EntityId, vehicle: EntityId }
+    /// A player moved what they ride. `Deny` puts it back. Java only: on Bedrock, steer by `Input`.
+    Steer { player: EntityId, vehicle: EntityId, from: mc.Pos, to: mc.Pos }
+    /// A player wants out of bed.
+    Wake { player: EntityId }
+    /// The keys a player holds changed.
+    Keys { player: EntityId, keys: Keys }
+    Fly { player: EntityId, on: bool }
+    Glide { player: EntityId, on: bool }
+    /// A spectator wants to see through another's eyes, or their own.
+    Spectate { player: EntityId, target: Option<EntityId> }
+    /// A player's `settings` changed.
+    Settings { player: EntityId }
+    /// `collect` is about to give a player an item, or an orb if `item` is empty.
+    Pickup { player: EntityId, entity: EntityId, item: Stack }
     /// Before a click in an inventory does anything. `at` is the slot it is about, `CURSOR` if none.
     Click { player: EntityId, click: Click, at: Slot }
     /// After it did. The place to work out what a crafting grid gives.

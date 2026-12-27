@@ -112,7 +112,7 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
         }
         .Table => s.open(who, s.add_inventory(mc.menu.CRAFTING, mc.Text.of("Table")))
         .Kit => g.kit(mut s, who),
-        .Wait => s.cool_down([who], mc.item.ENDER_PEARL, 40),
+        .Wait => s.cool_down(who, mc.item.ENDER_PEARL, 40),
         .Form => s.show_form(who, bloodyhell.Form {
             title: mc.Text.of("More"),
             inputs: if s.players.get_view(who) is .Some(p) && p.edition is .Java { [bloodyhell.Input.of("Story", .Text { lines: 4 })] } else { [] },

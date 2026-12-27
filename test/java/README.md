@@ -47,6 +47,10 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `window`, `close` | reports or closes the open window |
 | `click` | clicks the last chat line where it runs a command |
 | `swing`, `sneak on\|off`, `respawn` | |
+| `attack entity`, `interact entity` | an id, a player's name, or a type for the last one of it, like `pig` |
+| `use [off]`, `release` | the item in the main or off hand, in the air |
+| `input keys` | the keys held from now on: `forward backward left right jump sneak sprint` |
+| `fly on\|off`, `vehicle x y z` | |
 | `block x y z` | reports the block from the received chunks |
 | `light` | lights the received blocks with vanilla's engine and reports how many places the server lit differently |
 | `status` | server list ping on a second connection |
@@ -78,7 +82,11 @@ Events on stdout, one JSON object per line with an `event` field:
 | `window_data`, `trades` | `property value`, `offers` |
 | `window` | `id kind slots cursor`, the answer to `window` |
 | `sent`, `block_ack` | `sequence` ties a `break` or `place` to its answer |
-| `health`, `game_event`, `status` | |
+| `health`, `game_event`, `status`, `abilities`, `experience` | |
+| `attributes` | `id values`, with vanilla's sum of the base and all modifiers |
+| `effect`, `effect_removed` | `id effect`, and `amplifier ticks`, -1 for forever |
+| `damaged`, `died`, `entity_event` | `id`, and `kind cause direct`, `message` or `what` |
+| `passengers`, `leashed`, `equipment`, `camera`, `taken`, `cooldown` | |
 | `shown` | `type data`: titles, sounds, particles, boards, teams, tab list, time, border, packs and cookies, with every field |
 | `packet` | `type`, for every packet without an event of its own |
 | `warning` | `message`: the real client hides this, but the server is wrong. Tests should fail on it |

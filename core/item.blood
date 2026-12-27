@@ -57,7 +57,7 @@ pub struct Extra {
     /// Blocks it breaks and blocks it can be placed on in adventure mode, in any state.
     pub breaks: Vec<mc.Block> = []
     pub places_on: Vec<mc.Block> = []
-    /// Seconds to wait after using it, which clients count by themselves. For any other wait there is `Server.cool_down`.
+    /// Seconds to wait after it was eaten or drunk. For any other use there is `Server.cool_down`.
     pub cooldown: Option<f32> = .None
     /// How many go in a slot, up to 99.
     pub limit: Option<u8> = .None

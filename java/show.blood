@@ -41,7 +41,10 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut chunks: Chu
         l.done = -1
     }
     l.age += 1
-    if l.age % KEEP_ALIVE == 0 { l.send(java.wire.server.KeepAlive { id: l.age.to_i64() }) }
+    if l.age % KEEP_ALIVE == 0 {
+        l.asked = std.perf.now_ns()
+        l.send(java.wire.server.KeepAlive { id: l.age.to_i64() })
+    }
 }
 
 /// Reads framed packets again, for a game that watches them.
@@ -75,11 +78,11 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
                     view_distance: s.max_view, simulation_distance: s.max_view, spawn,
                 })
             }
-            l.send(java.wire.server.PlayerAbilities { abilities: abilities(p.mode) })
             l.send(java.wire.server.SetDefaultSpawnPosition { spawn: java.wire.WorldPos { world: "bloodyhell:${world.raw}", pos: wire_pos(at.at.block()) } })
             l.window = Window {}
             l.show_window(s, id)
             l.send(java.wire.server.SetHeldSlot { slot: p.held.to_i32() })
+            l.state(s, id)
             l.teleport(at)
             // The client leaves the loading screen once it has this and the chunks around it.
             l.send(java.wire.server.GameEvent { event: .LevelChunksLoadStart })
@@ -87,8 +90,16 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Teleport { at } => l.teleport(at),
         .Mode { mode: m } => {
             l.send(java.wire.server.GameEvent { event: .ChangeGameMode, value: mode_id(m) })
-            l.send(java.wire.server.PlayerAbilities { abilities: abilities(m) })
+            l.send(abilities(s, id))
         }
+        .Abilities => l.send(abilities(s, id)),
+        .Permission => l.send(permission(s, id)),
+        .Experience => l.send(experience(s, id)),
+        .Health { entity } => if entity == id { l.send(health(s, id)) },
+        .Hurt { entity, damage } => if entity == id { l.tilt(s, id, damage) },
+        .Correct { vehicle } => if s.entities.get_view(vehicle) is .Some(v) {
+            l.send(java.wire.server.MoveVehicle { x: v.pos.at.x, y: v.pos.at.y, z: v.pos.at.z, yaw: v.pos.yaw, pitch: v.pos.pitch })
+        },
         .Slot { index } => l.window.dirty.push(.Own(index)),
         .Item { index, .. } => l.window.dirty.push(.Window(index)),
         .Open { inventory } => l.open(s, id, inventory),
@@ -126,11 +137,37 @@ priv fn encode(mut o: std.bytes.Bytes, mut chunks: Chunks, s: bloodyhell.Server,
         .ListRemove { uuid, .. } => put(mut o, java.wire.server.PlayerInfoRemove { players: [uuid] }),
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
-        .Move { entity, from, to, on_ground } => put_move(mut o, entity.raw.to_i32(), from, to, on_ground),
-        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { put(mut o, java.wire.server.SetEntityMotion { id: entity.raw.to_i32(), velocity: vec3(e.velocity) }) },
+        .Move { entity, from, to, on_ground } => put_move(mut o, s, entity, from, to, on_ground),
         .Look { entity } => put_look(mut o, s, entity),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => put(mut o, java.wire.server.SwingAnimation { entity: entity.raw.to_i32() }),
+        .Head { entity } => if s.entities.get_view(entity) is .Some(e) { put(mut o, java.wire.server.RotateHead { id: entity.raw.to_i32(), yaw: e.head ?? e.pos.yaw }) },
+        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { put(mut o, java.wire.server.SetEntityMotion { id: entity.raw.to_i32(), velocity: vec3(e.velocity) }) },
+        .Ride { vehicle } | .Unride { vehicle, .. } => if s.entities.get_view(vehicle) is .Some(v) {
+            put(mut o, java.wire.server.SetPassengers { vehicle: vehicle.raw.to_i32(), passengers: [p.raw.to_i32() for p in v.passengers] })
+        },
+        .Leash { entity } => if s.entities.get_view(entity) is .Some(e) {
+            put(mut o, java.wire.server.SetEntityLink { entity: entity.raw.to_i32(), holder: if e.leash is .Some(h) { h.raw.to_i32() } else { 0 } })
+        },
+        .Hurt { entity, damage } => put_damage(mut o, entity, damage),
+        .Health { entity } => put_look(mut o, s, entity),
+        .Die { entity, message } => {
+            // Only the one who died gets a screen from it.
+            if s.players.contains(entity) { put(mut o, java.wire.server.PlayerCombatKill { player: entity.raw.to_i32(), message: message.clone() }) }
+            put(mut o, java.wire.server.EntityEvent { entity: entity.raw.to_i32(), event: 3 })
+            put_look(mut o, s, entity)
+        }
+        .Effect { entity, effect } => {
+            put_effect(mut o, s, entity, effect)
+            put_look(mut o, s, entity)
+        }
+        .Attribute { entity, kind } => put_attributes(mut o, s, entity, .Some(kind)),
+        .Act { entity, act } => put(mut o, java.wire.server.EntityEvent { entity: entity.raw.to_i32(), event: act_code(act) }),
+        .Wake { entity } => put(mut o, java.wire.server.Animate { id: entity.raw.to_i32(), action: 2 }),
+        .Taken { entity, by, count } => put(mut o, java.wire.server.TakeItemEntity { item: entity.raw.to_i32(), collector: by.raw.to_i32(), count: count.to_i32() }),
+        .Cooldown { item, ticks } => put(mut o, java.wire.server.Cooldown { group: "minecraft:${item.name()}", ticks: std.num.min(ticks, 1_000_000).to_i32() }),
+        .Camera { entity } => put(mut o, java.wire.server.SetCamera { entity: entity.raw.to_i32() }),
+        .Compass { world, at } => put(mut o, java.wire.server.SetDefaultSpawnPosition { spawn: java.wire.WorldPos { world: "bloodyhell:${world.raw}", pos: wire_pos(at) } }),
         .Say { text } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
         .Display(d) => put_display(mut o, s, d),
@@ -140,7 +177,8 @@ priv fn encode(mut o: std.bytes.Bytes, mut chunks: Chunks, s: bloodyhell.Server,
         .CloseForm => put(mut o, java.wire.server.ClearDialog {}),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
-        .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } => (),
+        .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } | .Correct { .. }
+            | .Abilities | .Permission | .Experience => (),
     }
 }
 
@@ -153,56 +191,6 @@ priv fn put_blocks_of(mut o: std.bytes.Bytes, blocks: Vec<(mc.BlockPos, mc.Block
 fn put_listed(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     if s.players.get_view(id) is .Some(p) { put_info(mut o, NEW, p.uuid, p.name, p.mode, p.skin, p.listing) }
 }
-
-fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
-    let .Some(e) = s.entities.get_view(id) else { return }
-    put(mut o, java.wire.server.AddEntity {
-        id: id.raw.to_i32(), uuid: e.uuid, kind: e.kind.id.to_i32(), x: at.at.x, y: at.at.y, z: at.at.z, yaw: at.yaw, pitch: at.pitch, head_yaw: at.yaw,
-        velocity: vec3(e.velocity),
-    })
-    put_look(mut o, s, id)
-    put_worn(mut o, s, id)
-}
-
-priv fn put_look(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let .Some(e) = s.entities.get_view(id) else { return }
-    let flags: u8 = 0
-    for (on, bit) in [(e.on_fire, 1u8), (e.sneaking, 2), (e.sprinting, 8), (e.invisible, 32), (e.glowing, 64)] { if on { flags |= bit } }
-    put(mut o, java.wire.server.SetEntityData { id: id.raw.to_i32(), data: [
-        java.wire.Meta { index: 0, value: .Byte(flags.to_i8()) },
-        java.wire.Meta { index: 2, value: .OptionalText(e.name.clone()) },
-        java.wire.Meta { index: 3, value: .Bool(e.name.is_some()) },
-        java.wire.Meta { index: 6, value: .Pose(if e.sneaking { .Sneaking } else { .Standing }) },
-    ] })
-}
-
-priv fn put_worn(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let .Some(p) = s.players.get_view(id) else { return }
-    put(mut o, java.wire.server.SetEquipment { id: id.raw.to_i32(), items: [
-        java.wire.Equipment { slot: .MainHand, item: slot(p.holding()) }, java.wire.Equipment { slot: .OffHand, item: slot(p.slots[40]) },
-        java.wire.Equipment { slot: .Feet, item: slot(p.slots[36]) }, java.wire.Equipment { slot: .Legs, item: slot(p.slots[37]) },
-        java.wire.Equipment { slot: .Chest, item: slot(p.slots[38]) }, java.wire.Equipment { slot: .Head, item: slot(p.slots[39]) },
-    ] })
-}
-
-/// Short steps go as differences in 1/4096 blocks. The client adds them to a rounded position, so both
-/// ends have to be rounded before they are subtracted.
-priv fn put_move(mut o: std.bytes.Bytes, entity: i32, from: mc.Pos, to: mc.Pos, on_ground: bool) {
-    let step = [units(to.at.x) - units(from.at.x), units(to.at.y) - units(from.at.y), units(to.at.z) - units(from.at.z)]
-    if step[0].abs() > 32767 || step[1].abs() > 32767 || step[2].abs() > 32767 {
-        put(mut o, java.wire.server.EntityPositionSync { id: entity, position: .Linear(vec3(to.at)), yaw: to.yaw, pitch: to.pitch, head_yaw: to.yaw, on_ground })
-    } else if from.at == to.at {
-        put(mut o, java.wire.server.MoveEntityRot { id: entity, yaw: to.yaw, pitch: to.pitch, on_ground })
-    } else {
-        put(mut o, java.wire.server.MoveEntityPosRot {
-            id: entity, yaw: to.yaw, pitch: to.pitch,
-            movement: java.wire.Movement { on_ground, by: java.wire.Delta { x: step[0].to_i16(), y: step[1].to_i16(), z: step[2].to_i16() } },
-        })
-    }
-    if from.yaw != to.yaw { put(mut o, java.wire.server.RotateHead { id: entity, yaw: to.yaw }) }
-}
-
-priv fn units(v: f64) -> i64 { std.f64.floor(v * 4096.0 + 0.5).to_i64() }
 
 /// The number a client gives an entry it was told about in `java.registry.SYNCED`.
 fn synced_id(registry: str, entry: str) -> i32 {
@@ -235,10 +223,3 @@ fn vec3(v: mc.Vec3) -> java.wire.Vec3 { java.wire.Vec3 { x: v.x, y: v.y, z: v.z 
 fn block_pos(p: java.wire.BlockPos) -> mc.BlockPos { mc.BlockPos { x: p.x, y: p.y, z: p.z } }
 
 fn wire_pos(p: mc.BlockPos) -> java.wire.BlockPos { java.wire.BlockPos { x: p.x, y: p.y, z: p.z } }
-
-priv fn abilities(m: bloodyhell.GameMode) -> java.wire.Abilities {
-    java.wire.Abilities {
-        invulnerable: m is .Creative || m is .Spectator, flying: m is .Spectator,
-        can_fly: m is .Creative || m is .Spectator, instant_break: m is .Creative,
-    }
-}

@@ -45,7 +45,3 @@ pub enum Counted {
 
 /// Fills the statistics screen, which asks for them with `Event.WantStats`. Java only.
 pub fn Server.show_stats(mut s: Server, to: [EntityId], stats: Vec<(Counted, i32)>) { s.display(to, .Stats { stats: stats.clone() }) }
-
-/// Shades an item in the hotbar for that long and keeps clients from using it. What they send meanwhile is still the
-/// game's to refuse. On Bedrock only items that have a cooldown of their own can show it, such as ender pearls.
-pub fn Server.cool_down(mut s: Server, to: [EntityId], item: mc.Item, ticks: u32) { s.display(to, .CoolDown { item, ticks }) }

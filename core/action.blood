@@ -4,8 +4,6 @@ namespace bloodyhell
 /// How far a block can be from the eyes of a player who touches it. Bedrock lets players reach far in creative.
 priv fn reach_of(mode: GameMode) -> f64 { if mode is .Creative { 14.0 } else { 8.0 } }
 
-const EYES: f64 = 1.62
-
 /// The most characters a chat message has, as on Java.
 const LONGEST_CHAT: u64 = 256
 
@@ -15,9 +13,14 @@ pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
     let (world, from) = (e.world, e.pos)
     if s.is_leaving(world, from.at, to.at) { return s.teleport(id, from) }
     let _ = s.entities.modify(id) { e =>
-        e.pos = to
+        // What they ride decides where they are, a bed or death that they stay.
+        let stays = e.vehicle.is_some() || e.bed.is_some() || e.life.dead
+        e.pos = if stays { mc.Pos { at: e.pos.at, ..to } } else { to }
         e.on_ground = on_ground
     }
+    let lands = if s.entities.get_view(id) is .Some(e) { e.gliding && on_ground } else { false }
+    if lands { let _ = s.edit_entity(id) { e => e.gliding = false } }
+    s.swims(id)
 }
 
 /// Only tells others when something changed.
@@ -29,14 +32,25 @@ pub fn Server.posed(mut s: Server, id: EntityId, sneaking: bool, sprinting: bool
         e.sprinting = sprinting
     }
     s.post(s.viewers(id), .Look { entity: id })
+    s.swims(id)
+}
+
+/// Who sprints in water swims.
+priv fn Server.swims(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if !e.sprinting && !e.swimming { return }
+    let swims = e.sprinting && s.block(e.world, e.pos.at.block()).has_fluid()
+    if swims != e.swimming { let _ = s.edit_entity(id) { e => e.swimming = swims } }
 }
 
 pub fn Server.swing(mut s: Server, id: EntityId) { s.post(s.viewers(id), .Swing { entity: id }) }
 
 pub fn Server.hold(mut s: Server, id: EntityId, slot: u32) {
     if slot > 8 { return }
+    if s.players.get_view(id) is .Some(p) && p.held != slot && p.using is .Some(u) && u.hand is .Main { let _ = s.stop_using(id) }
     let _ = s.players.modify(id) { p => p.held = slot }
     s.post(s.viewers(id), .Worn { entity: id })
+    s.geared(id)
 }
 
 pub fn Server.chat<G: Game>(mut s: Server, mut g: G, id: EntityId, text: str) {
@@ -49,8 +63,7 @@ pub fn Server.chat<G: Game>(mut s: Server, mut g: G, id: EntityId, text: str) {
 /// Whether a player can reach a block of a loaded chunk, and in which world.
 fn Server.reach(s: Server, id: EntityId, at: mc.BlockPos) -> Option<WorldId> {
     let e = s.entities.get_view(id)?
-    let eyes = mc.Vec3.new(e.pos.at.x, e.pos.at.y + EYES, e.pos.at.z)
-    if !at.is_sane() || at.center().distance(eyes) > reach_of(s.players.get_view(id)?.mode) { return .None }
+    if !at.is_sane() || at.center().distance(e.eyes()) > reach_of(s.players.get_view(id)?.mode) { return .None }
     if s.chunk(e.world, at.chunk()).is_none() { return .None }
     .Some(e.world)
 }

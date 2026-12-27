@@ -4,7 +4,7 @@ namespace gen
 const JAR: str = "net/minestom/data"
 
 /// Registries that become a namespace of constants, with the type that wraps their ids.
-const NAMED: [(str, str, str); 11] = [
+const NAMED: [(str, str, str); 13] = [
     ("block_entity_type", "block_entity", "BlockEntity"),
     ("item", "item", "Item"),
     ("entity_type", "entity", "EntityKind"),
@@ -16,6 +16,8 @@ const NAMED: [(str, str, str); 11] = [
     ("potion", "potion", "Potion"),
     ("data_component_type", "component", "Component"),
     ("custom_stat", "stat", "Stat"),
+    ("villager_type", "villager_type", "VillagerType"),
+    ("villager_profession", "profession", "Profession"),
 ]
 
 /// The same for those that come from the data pack, where a game can add its own after these.
@@ -47,6 +49,7 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
         named(registry, ns, ty, sorted(registry)?)?
     }
     entity_table(std.json.Value.parse_bytes(jar.bytes("$JAR/entity_type.json", zip.Options.default())?)?)?
+    living(jar)?
     item_table(std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?)?
     let events = std.json.Value.parse_bytes(jar.bytes("$JAR/world_events.json", zip.Options.default())?)?
     world_events(events)?
@@ -93,7 +96,7 @@ fn names(xs: Vec<str>) -> str {
     "pub const NAMES: [str; ${xs.len()}] = ${array(["\"${plain(x)}\"" for x in xs])}\n\npub const SORTED: [u16; ${xs.len()}] = ${array(["$i" for i in ids])}\n"
 }
 
-priv fn named(registry: str, ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+fn named(registry: str, ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
     let o = "namespace mc\n\n@derive(Copy, Eq, Hash)\npub struct $ty { pub id: u16 }\n\n"
     o.push("/// `#` and its number for one that a game added.\npub fn $ty.name(x: $ty) -> str { mc.data.name(mc.$ns.NAMES, x.id) }\n\n")
     o.push("pub fn $ty.find(name: str) -> Option<$ty> { .Some($ty { id: mc.data.find(mc.$ns.NAMES, mc.$ns.SORTED, name)? }) }\n\n")

@@ -113,11 +113,13 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: b
                     return false
                 }
             })
+            if l.player is .Some(id) { s.prefer(mut g, id, l.settings) }
             true
         }
         .Some(.ClientInformation(c)) => {
             l.view = c.info.view_distance.to_i32()
             l.resized = true
+            l.settings = settings(c.info)
             true
         }
         .Some(_) => true,

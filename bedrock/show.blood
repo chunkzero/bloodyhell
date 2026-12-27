@@ -4,6 +4,9 @@ namespace bedrock
 /// An update looks the same to every Bedrock player, so it is encoded once a turn.
 struct Cache { packets: Map<u32, Vec<Vec<u8>>> = Map.new() }
 
+/// Turns between two looks at how long messages take.
+const ASK: u32 = 200
+
 /// Queues a player's updates of this turn.
 fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, mut g: G) {
     let .Some(id) = l.player else { return }
@@ -19,13 +22,18 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
         }
         for bytes in cache.packets.get_cloned(i) ?? [] {
             if !watched {
-                l.out.push(bytes.clone())
+                l.push(bytes.clone())
                 continue
             }
             let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
             if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
         }
         l.tag(s, id, s.updates[i])
+    }
+    l.age += 1
+    if l.age % ASK == 0 {
+        l.pinged = std.perf.now_ns()
+        l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: l.age.to_i64(), needs_response: true })
     }
     l.show_slots(s, id)
 }
@@ -36,25 +44,23 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
     match u {
         .Enter { world, at } => {
             let .Some(w) = s.worlds.get_view(world) else { return }
-            let to = dimension(w.dimension)
             if l.entered {
-                if to == l.dimension { return l.teleport(id, at) }
-                l.dimension = to
-                l.send(bedrock.wire.packet.ChangeDimension { dimension: to, pos: eyes(at.at) })
-                l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
-                // Clients wait for a word that they arrived, which they used to send themselves.
-                l.send(bedrock.wire.packet.PlayerAction { runtime_id: id.raw.to_u64(), action: .DimensionChangeDone, pos: at.at.block(), face: 0 })
+                l.go(world, dimension(w.dimension), at)
+                l.state(s, id)
+                if l.dead { l.send(bedrock.wire.packet.Respawn { pos: eyes(at.at), state: .Ready, runtime_id: id.raw.to_u64() }) }
+                l.dead = false
                 return l.teleport(id, at)
             }
-            l.dimension = to
             l.entered = true
+            l.world = .Some(world)
+            l.dimension = dimension(w.dimension)
             let empty = [(n.clone(), mc.Nbt.List([])) for n in ["structure_sets", "jigsaws", "processors", "template_pools"]]
             l.send(bedrock.wire.packet.JigsawStructureData { data: .Compound(empty) })
             l.send_ready(337, bedrock.data.VOXEL_SHAPES)
             if !s.dimensions.is_empty() { l.send(dimensions(s)) }
             l.send(bedrock.wire.packet.StartGame {
                 unique_id: id.raw.to_i64(), runtime_id: id.raw.to_u64(), game_mode: mode(p.mode), pos: eyes(at.at), pitch: at.pitch, yaw: at.yaw,
-                dimension: to, world_spawn: at.at.block(), time: w.time,
+                dimension: l.dimension, world_spawn: at.at.block(), time: w.time,
                 blocks: vanilla_blocks(),
             })
             l.send_ready(162, bedrock.data.ITEM_REGISTRY)
@@ -62,11 +68,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send_ready(119, bedrock.data.ACTORS)
             l.send(creative_content())
             if !s.recipes.is_empty() { l.send(crafting_data(s)) }
-            l.send(abilities(id, p.mode))
-            l.send(bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [
-                attribute("minecraft:health", 20.0, 20.0), attribute("minecraft:player.hunger", 20.0, 20.0), attribute("minecraft:movement", 0.1, 1.0),
-            ] })
-            l.send(bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id) })
+            l.state(s, id)
             l.show_own(s, id)
         }
         .Teleport { at } => l.teleport(id, at),
@@ -74,8 +76,24 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Center { at } => l.send(bedrock.wire.packet.NetworkChunkPublisherUpdate { pos: mc.BlockPos.new(at.x * 16 + 8, 0, at.z * 16 + 8), radius: ((p.view + 1) * 24).to_u32() }),
         .Mode { mode: m } => {
             l.send(bedrock.wire.packet.SetPlayerGameType { mode: mode(m) })
-            l.send(abilities(id, m))
+            l.send(abilities(s, id))
         }
+        .Abilities | .Permission => l.send(abilities(s, id)),
+        .Health { entity } => if entity == id { l.send(hunger(s, id)) },
+        .Experience => l.send(hunger(s, id)),
+        .Die { entity, message } => if entity == id {
+            l.dead = true
+            l.send(if message.translate.is_empty() { bedrock.wire.packet.DeathInfo { cause: message.to_legacy() } } else {
+                bedrock.wire.packet.DeathInfo { cause: message.translate.clone(), messages: [a.to_legacy() for a in message.args] }
+            })
+        },
+        // The categories of vanilla's items are their names, but for one.
+        .Cooldown { item, ticks } => l.send(bedrock.wire.packet.ClientStartItemCooldown {
+            category: if item == mc.item.CHORUS_FRUIT { "chorusfruit" } else { item.name() }, ticks: std.num.min(ticks, 1_000_000).to_i32(),
+        }),
+        .Compass { world, at } => if s.worlds.get_view(world) is .Some(w) {
+            l.send(bedrock.wire.packet.SetSpawnPosition { pos: at, dimension: dimension(w.dimension), spawn_pos: at })
+        },
         .Slot { index } => l.window.dirty.push(.Own(index)),
         .Item { index, .. } => l.window.dirty.push(.Window(index)),
         .Open { .. } => l.open(s, id),
@@ -86,6 +104,46 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Kick { why } => l.refuse(why),
         _ => (),
     }
+}
+
+/// Takes the client to another world. It only leaves one behind for another dimension, so between two worlds
+/// of the same one it goes through an empty other one first, and gets the rest once it is there.
+priv fn Link.go(mut l: Link, world: bloodyhell.WorldId, to: i32, at: mc.Pos) {
+    if l.world == .Some(world) { return }
+    l.world = .Some(world)
+    if to == l.dimension {
+        let between = if to == 1 { 0i32 } else { 1i32 }
+        l.change(between, at, true)
+        l.later.push([])
+    }
+    l.change(to, at, false)
+    l.dimension = to
+}
+
+priv fn Link.change(mut l: Link, dimension: i32, at: mc.Pos, between: bool) {
+    l.changes.push(between)
+    l.screens += 1
+    l.send(bedrock.wire.packet.ChangeDimension { dimension, pos: eyes(at.at), loading_screen: .Some(l.screens) })
+    if between {
+        let c = at.at.block().chunk()
+        for x in -2..=2i32 { for z in -2..=2i32 { l.send(blank_chunk(mc.ChunkPos { x: c.x + x, z: c.z + z }, dimension)) } }
+    }
+    l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+    // Clients expect to be told that they are done, and then say so themselves.
+    l.send(bedrock.wire.packet.PlayerAction { runtime_id: if l.player is .Some(p) { p.raw.to_u64() } else { 0 }, action: .DimensionChangeDone, pos: at.at.block(), face: 0 })
+}
+
+/// The client has changed dimension.
+fn Link.arrived(mut l: Link) {
+    let waited = (try l.changes.remove(0)).ok() ?? false
+    if waited { for p in (try l.later.remove(0)).ok() ?? [] { l.out.push(p.clone()) } }
+}
+
+priv fn blank_chunk(at: mc.ChunkPos, dimension: i32) -> bedrock.wire.packet.LevelChunk {
+    let data = std.bytes.Bytes.new()
+    for _ in 0..if dimension == 0 { 24 } else { 8u64 } { put_layer(mut data, [1], []) }
+    data.push_byte(0)
+    bedrock.wire.packet.LevelChunk { chunk: at, dimension, data: data.into_vec() }
 }
 
 priv fn Link.teleport(mut l: Link, id: bloodyhell.EntityId, to: mc.Pos) {
@@ -129,22 +187,54 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => add(mut o, bedrock.wire.packet.RemoveActor { unique_id: entity.raw.to_i64() }),
         .Move { entity, to, on_ground, .. } => {
-            let pos = if s.players.contains(entity) { eyes(to.at) } else { to.at }
-            add(mut o, bedrock.wire.packet.MoveActorAbsolute { runtime_id: entity.raw.to_u64(), flags: if on_ground { 1 } else { 0 }, pos, pitch: to.pitch, yaw: to.yaw, head_yaw: to.yaw })
+            put_place(mut o, s, entity, to, on_ground)
         }
+        .Head { entity } => if s.entities.get_view(entity) is .Some(e) { put_place(mut o, s, entity, e.pos, e.on_ground) },
         .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { add(mut o, bedrock.wire.packet.SetActorMotion { runtime_id: entity.raw.to_u64(), velocity: e.velocity }) },
-        .Look { entity } => add(mut o, bedrock.wire.packet.SetActorData { runtime_id: entity.raw.to_u64(), metadata: looks(s, entity) }),
+        .Ride { vehicle } => if s.entities.get_view(vehicle) is .Some(v) {
+            for i in 0..v.passengers.len() {
+                let rider = v.passengers[i]
+                // Where it sits is part of how the rider looks.
+                add(mut o, bedrock.wire.packet.SetActorData { runtime_id: rider.raw.to_u64(), metadata: looks(s, rider) })
+                add(mut o, bedrock.wire.packet.SetActorLink { link: link(vehicle, rider, if i == 0 { .Rider } else { .Passenger }) })
+            }
+        },
+        .Unride { vehicle, rider } => {
+            add(mut o, bedrock.wire.packet.SetActorLink { link: link(vehicle, rider, .Remove) })
+            add(mut o, bedrock.wire.packet.SetActorData { runtime_id: rider.raw.to_u64(), metadata: looks(s, rider) })
+        }
+        .Hurt { entity, .. } => add(mut o, bedrock.wire.packet.ActorEvent { runtime_id: entity.raw.to_u64(), event: .Hurt }),
+        .Die { entity, .. } => {
+            put_health(mut o, s, entity)
+            add(mut o, bedrock.wire.packet.ActorEvent { runtime_id: entity.raw.to_u64(), event: .Death })
+        }
+        .Health { entity } => put_health(mut o, s, entity),
+        .Attribute { entity, kind } => {
+            put_attribute(mut o, s, entity, kind)
+            add(mut o, bedrock.wire.packet.SetActorData { runtime_id: entity.raw.to_u64(), metadata: looks(s, entity) })
+        }
+        .Effect { entity, effect } => {
+            put_effect(mut o, s, entity, effect)
+            add(mut o, bedrock.wire.packet.SetActorData { runtime_id: entity.raw.to_u64(), metadata: looks(s, entity) })
+        }
+        .Act { entity, act } => if event(act) is .Some(event) { add(mut o, bedrock.wire.packet.ActorEvent { runtime_id: entity.raw.to_u64(), event }) },
+        .Wake { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64(), action: .WakeUp }),
+        .Taken { entity, by, .. } => add(mut o, bedrock.wire.packet.TakeItemActor { item_runtime_id: entity.raw.to_u64(), taker_runtime_id: by.raw.to_u64() }),
+        .Look { entity } | .Leash { entity } => put_look(mut o, s, entity),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64() }),
-        .Say { text } => add(mut o, bedrock.wire.packet.Text { body: .Message { message: text.to_legacy() } }),
+        .Say { text } => add(mut o, if text.translate.is_empty() { bedrock.wire.packet.Text { body: .Message { message: text.to_legacy() } } } else {
+            // Its key goes with its style, and what goes into it apart.
+            bedrock.wire.packet.Text { needs_translation: true, body: .WithParameters { message: text.to_legacy(), parameters: [a.to_legacy() for a in text.args] } }
+        }),
         .ActionBar { text } => add(mut o, bedrock.wire.packet.SetTitle { action: .ActionBar, text: text.to_legacy() }),
         .Display(d) => put_display(mut o, skins, s, d),
         .Form { number, form } => add(mut o, bedrock.wire.packet.ModalFormRequest { id: number, json: std.bytes.of_str(form_json(form)).clone() }),
         .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
-        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. } | .Item { .. }
-        | .Status { .. } => (),
+        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. }
+            | .Item { .. } | .Status { .. } | .Correct { .. } | .Experience | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
     }
 }
 
@@ -154,69 +244,17 @@ priv fn put_actor(mut o: Vec<Vec<u8>>, at: mc.BlockPos, block: mc.Block, nbt: mc
     if actor_of(at, block, nbt) is .Some(nbt) { add(mut o, bedrock.wire.packet.BlockActorData { pos: at, nbt }) }
 }
 
-priv fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
-    let .Some(e) = s.entities.get_view(id) else { return }
-    let (runtime_id, metadata) = (id.raw.to_u64(), looks(s, id))
-    let .Some(p) = s.players.get_view(id) else {
-        // Bedrock doesn't have everything.
-        if bedrock.data.ACTOR[e.kind.id].is_empty() { return }
-        return add(mut o, bedrock.wire.packet.AddActor {
-            unique_id: id.raw.to_i64(), runtime_id, kind: bedrock.data.ACTOR[e.kind.id].clone(), pos: at.at, pitch: at.pitch, yaw: at.yaw, head_yaw: at.yaw,
-            body_yaw: at.yaw, metadata, velocity: e.velocity,
-        })
-    }
-    add(mut o, bedrock.wire.packet.AddPlayer {
-        uuid: p.uuid, name: p.name.clone(), runtime_id, pos: at.at, pitch: at.pitch, yaw: at.yaw, head_yaw: at.yaw, held: item(p.holding()),
-        game_mode: mode(p.mode), metadata, abilities: abilities(id, p.mode).abilities,
-    })
-    put_worn(mut o, s, id)
-}
-
-priv fn put_worn(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let .Some(p) = s.players.get_view(id) else { return }
-    let runtime_id = id.raw.to_u64()
-    add(mut o, bedrock.wire.packet.MobEquipment { runtime_id, item: item(p.holding()), slot: p.held.to_u8(), hotbar_slot: p.held.to_u8() })
-    add(mut o, bedrock.wire.packet.MobEquipment { runtime_id, item: item(p.slots[40]), slot: 0, hotbar_slot: 0, window: 119 })
-    add(mut o, bedrock.wire.packet.MobArmorEquipment {
-        runtime_id, helmet: item(p.slots[39]), chestplate: item(p.slots[38]), leggings: item(p.slots[37]), boots: item(p.slots[36]),
-    })
-}
-
-priv fn looks(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<bedrock.wire.Meta> {
-    let .Some(e) = s.entities.get_view(id) else { return [] }
-    let on: Vec<bedrock.wire.ActorFlag> = [.HasGravity, .HasCollision, .Breathing, .Climb]
-    if e.on_fire { on.push(.OnFire) }
-    if e.sneaking { on.push(.Sneaking) }
-    if e.sprinting { on.push(.Sprinting) }
-    if e.invisible { on.push(.Invisible) }
-    if e.name.is_some() {
-        on.push(.ShowName)
-        on.push(.AlwaysShowName)
-    }
-    let m = bedrock.wire.flags(on)
-    let size = mc.data.SIZES[e.kind.id]
-    m.push(bedrock.wire.Meta { key: .Width, value: .Float(size.width) })
-    m.push(bedrock.wire.Meta { key: .Height, value: .Float(size.height) })
-    let name = if e.name is .Some(n) { n.to_legacy() } else if s.players.get_view(id) is .Some(p) { p.name.clone() } else { "" }
-    m.push(bedrock.wire.Meta { key: .Name, value: .Str(name) })
-    m
-}
-
-priv fn eyes(at: mc.Vec3) -> mc.Vec3 { mc.Vec3.new(at.x, at.y + EYES, at.z) }
+fn eyes(at: mc.Vec3) -> mc.Vec3 { mc.Vec3.new(at.x, at.y + EYES, at.z) }
 
 /// What Bedrock shows in the second layer of a block's place.
-priv fn water(b: mc.Block) -> mc.Block { if is_soaked(b) { mc.block.WATER } else { mc.block.AIR } }
-
-priv fn attribute(name: str, value: f32, max: f32) -> bedrock.wire.Attribute {
-    bedrock.wire.Attribute { name: name.clone(), value, max, default: value, default_max: max }
-}
+fn water(b: mc.Block) -> mc.Block { if is_soaked(b) { mc.block.WATER } else { mc.block.AIR } }
 
 /// Sends a packet whose body the generator has already written.
 priv fn Link.send_ready(mut l: Link, id: i32, body: [u8]) {
     let o = std.bytes.Bytes.new()
     mc.put_varint(mut o, id)
     o.push_bytes(body)
-    l.out.push(o.into_vec())
+    l.push(o.into_vec())
 }
 
 /// Clients count these blocks into the numbers of all others, so they have to hear of them.
@@ -227,18 +265,6 @@ priv fn vanilla_blocks() -> Vec<bedrock.wire.BlockEntry> {
     out
 }
 
-priv fn mode(m: bloodyhell.GameMode) -> bedrock.wire.GameMode {
+fn mode(m: bloodyhell.GameMode) -> bedrock.wire.GameMode {
     match m { .Survival => .Survival, .Creative => .Creative, .Adventure => .Adventure, .Spectator => .Spectator }
-}
-
-priv fn abilities(id: bloodyhell.EntityId, m: bloodyhell.GameMode) -> bedrock.wire.packet.UpdateAbilities {
-    let on: Vec<bedrock.wire.Ability> = []
-    if m is .Survival | .Creative { on.append_move([.Build, .Mine, .DoorsAndSwitches, .OpenContainers, .AttackPlayers, .AttackMobs]) }
-    if m is .Adventure { on.append_move([.DoorsAndSwitches, .OpenContainers, .AttackPlayers, .AttackMobs]) }
-    if m is .Creative { on.push(.InstantBuild) }
-    if m is .Creative | .Spectator { on.append_move([.MayFly, .Invulnerable]) }
-    if m is .Spectator { on.append_move([.Flying, .NoClip]) }
-    bedrock.wire.packet.UpdateAbilities { abilities: bedrock.wire.Abilities {
-        unique_id: id.raw.to_i64(), layers: [bedrock.wire.AbilityLayer { allowed: 0xfffff, on: bedrock.wire.abilities(on) }],
-    } }
 }
