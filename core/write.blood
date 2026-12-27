@@ -57,9 +57,10 @@ pub fn Server.wrote<G: Game>(mut s: Server, mut g: G, id: EntityId, slot: u32, p
     if slot > 8 && slot != OFF_HAND { return }
     let old = p.slots[slot].clone()
     if old.item != mc.item.WRITABLE_BOOK { return }
-    let book = Book { pages: [mc.Text.of(p) for p in pages], title: title.clone() ?? "", author: if title.is_some() { p.name.clone() } else { "" } }
-    let fits = pages.len() <= MAX_PAGES && !pages.any { p => std.text.char_count(p) > 1024 } && std.text.char_count(book.title) <= 32
-    if !fits || g.on(mut s, .Write { player: id, slot, book: book.clone(), signed: title.is_some() }) is .Deny { return s.set_slot(id, slot, old) }
+    let named = title.clone() ?? ""
+    if pages.len() > MAX_PAGES || pages.any({ p => std.text.char_count(p) > 1024 }) || std.text.char_count(named) > 32 { return s.set_slot(id, slot, old) }
+    let book = Book { pages: [mc.Text.of(p) for p in pages], title: named, author: if title.is_some() { p.name.clone() } else { "" } }
+    if g.on(mut s, .Write { player: id, slot, book: book.clone(), signed: title.is_some() }) is .Deny { return s.set_slot(id, slot, old) }
     let new = old.with { x => x.book = .Some(book.clone()) }
     s.set_slot(id, slot, if title.is_some() { Stack { item: mc.item.WRITTEN_BOOK, ..new } } else { new })
 }

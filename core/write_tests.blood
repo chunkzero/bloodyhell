@@ -170,3 +170,15 @@ test "a death by the game's own cause has its words" {
     let words = s.obituary(a, bloodyhell.Damage { kind: zap, amount: 1.0 })
     assert words.translate == "death.attack.magic" && s.obituary(a, bloodyhell.Damage { kind: mc.DamageType { id: 60000 }, amount: 1.0 }).translate == "death.attack.generic"
 }
+
+test "what someone wears is told once a turn" {
+    let (s, g, id) = start()
+    let _ = s.join(mut g, .Java, "Bob", mc.name_uuid("Bob"))?
+    s.tick(mut g)
+    s.clear()
+    for i in 0..100u32 { s.hold(id, i % 9) }
+    assert s.updates.count { u => u is .Worn { .. } } == 1
+    s.clear()
+    s.hold(id, 5)
+    assert s.updates.count { u => u is .Worn { .. } } == 1
+}

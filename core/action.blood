@@ -47,9 +47,11 @@ pub fn Server.swing(mut s: Server, id: EntityId) { s.post(s.viewers(id), .Swing 
 
 pub fn Server.hold(mut s: Server, id: EntityId, slot: u32) {
     if slot > 8 { return }
-    if s.players.get_view(id) is .Some(p) && p.held != slot && p.using is .Some(u) && u.hand is .Main { let _ = s.stop_using(id) }
+    let .Some(p) = s.players.get_view(id) else { return }
+    if p.held == slot { return }
+    if p.using is .Some(u) && u.hand is .Main { let _ = s.stop_using(id) }
     let _ = s.players.modify(id) { p => p.held = slot }
-    s.post(s.viewers(id), .Worn { entity: id })
+    s.show_worn(id)
     s.geared(id)
 }
 

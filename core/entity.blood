@@ -56,6 +56,8 @@ pub struct Entity {
     seen: mc.Pos
     /// Tells a player apart from the same one before `spawn` was called again.
     epoch: u32 = 0
+    /// The place in `Server.updates` that last told of what it wears.
+    worn_at: u64 = 0
 }
 
 @derive(Copy, Eq)
@@ -203,9 +205,18 @@ pub fn Server.act(mut s: Server, id: EntityId, act: Act) { s.post(s.viewers(id, 
 /// Dresses anything but a player, whose slots say what they wear.
 pub fn Server.set_gear(mut s: Server, id: EntityId, gear: Gear) {
     if (s.entities.modify(id) { e => e.worn = gear.clone() }) {
-        s.post(s.viewers(id), .Worn { entity: id })
+        s.show_worn(id)
         s.geared(id)
     }
+}
+
+/// Shows what it holds and wears. Once a turn is enough, because front ends look at it when they send, and it can be large.
+fn Server.show_worn(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (last, now) = (e.worn_at, s.updates.len())
+    if last < now && s.updates[last] is .Worn { entity } && entity == id { return }
+    let _ = s.entities.modify(id) { e => e.worn_at = now }
+    s.post(s.viewers(id), .Worn { entity: id })
 }
 
 pub fn Server.gear(s: Server, id: EntityId) -> Gear {
