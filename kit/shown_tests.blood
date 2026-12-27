@@ -222,3 +222,10 @@ test "the dead aren't hurt again, and lose their effects for everyone" {
     k.server.hurt(mut k.game, a, bloodyhell.Damage { amount: 1.0 })
     assert k.got(b).is_empty()
 }
+
+test "a block can be made to carry nothing" {
+    let (k, _, _) = hall()
+    let (w, at) = (k.game.game.world, mc.BlockPos.new(2, 1, 2))
+    assert k.server.set_block(w, at, mc.block.CHEST, .Compound([("a", .Int(1))]))
+    assert k.server.set_block_nbt(w, at, .End) && k.server.block_nbt(w, at) == .End
+}
