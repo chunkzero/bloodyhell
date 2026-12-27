@@ -50,3 +50,18 @@ test "a copy that nobody is in leaves the chunks of its world alone" {
     k.turn(700)
     assert k.server.chunk(home, at).is_some() && k.server.entities.contains(cow) && k.server.entities.contains(a)
 }
+
+test "a rope is let go when who held it is gone or in another world" {
+    let (k, a, b) = hall()
+    let (one, two) = (pig(mut k, 2.0), pig(mut k, 3.0))
+    k.server.leash(one, .Some(two))
+    k.server.leash(two, .Some(a))
+    let away = k.server.add_world(bloodyhell.World {})
+    k.server.spawn(a, away, mc.Pos.new(0.5, 1.0, 0.5))
+    k.turn()
+    assert k.server.entities.get(two)?.leash.is_none() && k.server.entities.get(one)?.leash == .Some(two)
+    assert k.got(b).any { u => u is .Leash { entity } && entity == two }
+    k.server.remove_entity(two)
+    k.turn()
+    assert k.server.entities.get(one)?.leash.is_none()
+}
