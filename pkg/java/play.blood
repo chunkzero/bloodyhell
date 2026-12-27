@@ -105,6 +105,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .SignUpdate(u) => s.signed(mut g, id, block_pos(u.pos), [u.lines[i].clone() for i in 0..4u64]),
         .EditBook(b) => if b.slot >= 0 { s.wrote(mut g, id, b.slot.to_u32(), b.pages, b.title) },
         .CookieResponse(c) => s.cookie_answered(mut g, id, c.key, c.value),
+        .PingRequest(p) => l.send(java.wire.server.PongResponse { time: p.time }),
         _ => (),
     }
 }
