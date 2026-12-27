@@ -19,9 +19,10 @@ pub struct Server {
     pub players: Map<EntityId, Player>
     /// Those who aren't in yet.
     pub logins: Map<EntityId, Login> = Map.new()
-    /// The turn so far, and the one before. Front ends add their part.
-    pub timing: Timing = Timing {}
-    pub last: Timing = Timing {}
+    /// What to tell those who had to leave this turn, for the front ends.
+    pub parted: Map<EntityId, mc.Text> = Map.new()
+    /// How long the last tick took, in nanoseconds. A turn has 50 ms, which the front ends' `timing` goes into too.
+    pub tick_time: u64 = 0
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
     next: u32
@@ -80,8 +81,11 @@ pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
 pub fn Server.clear(mut s: Server) {
     s.updates.clear()
     let ps = s.players.values_view_mut()
-    for p in mut ps { p.mail.clear() }
-    s.last = std.mem.take(mut s.timing)
+    for p in mut ps {
+        p.mail.clear()
+        p.sent = false
+    }
+    s.parted.clear()
 }
 
 pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
@@ -92,7 +96,7 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     let _ = g.on(mut s, .Tick)
     s.settle(mut g)
     s.stream(mut g)
-    s.timing.tick += std.perf.now_ns() - from
+    s.tick_time = std.perf.now_ns() - from
 }
 
 /// How long to sleep before the next turn. A server that fell behind by more than a second doesn't catch up.

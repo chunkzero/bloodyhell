@@ -24,6 +24,8 @@ pub struct Player {
     pub view: i32 = 8
     /// Chunks they have yet to get, the nearest last.
     queue: Vec<mc.ChunkPos> = []
+    /// They were put somewhere else this turn, so what they say about where they are is outdated.
+    sent: bool = false
     center: mc.ChunkPos = mc.ChunkPos { x: 0, z: 0 }
 }
 
@@ -41,6 +43,7 @@ pub struct Refused { pub why: mc.Text }
 
 /// Lets someone in without `Event.Login`.
 pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> EntityId fails { Refused } {
+    if s.find(name, uuid).is_some() { fail Refused { why: mc.Text.of("You are already playing here") } }
     let id = s.next_id()
     s.add_player(mut g, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })?
     id
@@ -78,13 +81,17 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         s.forget_view(id)
         s.remove_entity(id)
     }
-    let _ = s.players.modify(id) { p => p.entered = true }
+    let _ = s.players.modify(id) { p =>
+        p.entered = true
+        p.sent = true
+    }
     s.post([id], .Enter { world, at })
     if first {
         for other in s.everyone() { if other != id && s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
         s.post(s.everyone(), .ListAdd { player: id })
     }
-    s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at })
+    s.next += 1
+    s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, epoch: s.next })
     s.look_from(id, at.at.block().chunk())
 }
 
@@ -187,17 +194,24 @@ fn Server.forget_view(mut s: Server, id: EntityId) {
 fn Server.stream<G: Game>(mut s: Server, mut g: G) {
     for id in s.everyone() {
         let .Some(e) = s.entities.get_view(id) else { continue }
-        let (world, here) = (e.world, e.seen.at.block().chunk())
+        let (world, here, epoch) = (e.world, e.seen.at.block().chunk(), e.epoch)
         let .Some(p) = s.players.get_view(id) else { continue }
         if p.center != here { s.look_from(id, here) }
         let queue: Vec<mc.ChunkPos> = []
         let _ = s.players.modify(id) { p => queue = std.mem.take(mut p.queue) }
         let given: u64 = 0
+        // The game gave them another place meanwhile, with a queue of its own.
+        let moved = false
         let later: Vec<mc.ChunkPos> = []
         while given < CHUNK_RATE && queue.try_pop() is .Some(at) {
-            if s.needs_asking(world, at) { let _ = g.on(mut s, .NeedChunk { world, at }) }
+            if s.needs_asking(world, at) {
+                let _ = g.on(mut s, .NeedChunk { world, at })
+                moved = if s.entities.get_view(id) is .Some(e) { e.epoch != epoch } else { true }
+                if moved { break }
+            }
             if s.watch(id, world, at) { given += 1 } else { later.push(at) }
         }
+        if moved { continue }
         later.reverse()
         queue.append_move(later)
         let _ = s.players.modify(id) { p => p.queue = std.mem.take(mut queue) }

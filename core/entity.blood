@@ -16,12 +16,15 @@ pub struct Entity {
     pub name: Option<mc.Text> = .None
     /// Where players last saw it.
     seen: mc.Pos
+    /// Tells a player apart from the same one before `spawn` was called again.
+    epoch: u32 = 0
 }
 
-/// Adds an entity to a world and shows it to whoever is near.
+/// Adds an entity to a world and shows it to whoever is near. Without a `uuid` it gets one that holds until
+/// the server stops.
 pub fn Server.add_entity(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, uuid: std.Uuid = std.Uuid.nil()) -> EntityId {
     let id = s.next_id()
-    s.insert_entity(Entity { id, kind, uuid, world, pos, seen: pos })
+    s.insert_entity(Entity { id, kind, uuid: if uuid.hi | uuid.lo == 0 { std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 | id.raw.to_u64() } } else { uuid }, world, pos, seen: pos })
     id
 }
 
@@ -39,16 +42,21 @@ pub fn Server.remove_entity(mut s: Server, id: EntityId) {
     s.post(to, .Hide { entity: id })
 }
 
-/// Changes how an entity looks and tells whoever sees it. False if there is no such entity.
+/// Changes how an entity looks and tells whoever sees it, itself included. False if there is no such entity.
 pub fn Server.edit_entity(mut s: Server, id: EntityId, f: (mut Entity) -> ()) -> bool {
     let found = s.entities.modify(id) { e => f(mut e) }
-    if found { s.post(s.viewers(id), .Look { entity: id }) }
+    if found {
+        let to = s.viewers(id)
+        to.push(id)
+        s.post(to, .Look { entity: id })
+    }
     found
 }
 
 /// Moves anything, players included, within its world.
 pub fn Server.teleport(mut s: Server, id: EntityId, to: mc.Pos) {
     let _ = s.entities.modify(id) { e => e.pos = to }
+    let _ = s.players.modify(id) { p => p.sent = true }
     s.post([id], .Teleport { at: to })
 }
 
@@ -84,10 +92,12 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
     for e in s.entities.values_view() { if e.pos != e.seen { moved.push(e.id) } }
     for id in moved {
         let .Some(e) = s.entities.get_cloned(id) else { continue }
-        if s.players.contains(id) && g.on(mut s, .Move { player: id, from: e.seen, to: e.pos }) is .Deny { s.teleport(id, e.seen) }
-        // The game may have moved it again, or removed it.
+        let denied = s.players.contains(id) && g.on(mut s, .Move { player: id, from: e.seen, to: e.pos }) is .Deny
+        // The game may have moved it again, removed it, or given it another place.
         let .Some(now) = s.entities.get_cloned(id) else { continue }
-        if now.world != e.world || now.pos == e.seen { continue }
+        if now.epoch != e.epoch { continue }
+        if denied { s.teleport(id, e.seen) }
+        if denied || now.pos == e.seen { continue }
         let (from, to) = (e.seen.at.block().chunk(), now.pos.at.block().chunk())
         let before = s.viewers(id)
         let _ = s.entities.modify(id) { x => x.seen = now.pos }

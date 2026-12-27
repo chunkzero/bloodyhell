@@ -14,15 +14,14 @@ priv enum Frame {
     Packet(Vec<u8>)
 }
 
-/// Takes the next whole packet, id first, off the front of `input`.
-fn next_frame(mut input: std.bytes.Bytes, compressed: bool) -> Frame {
-    let r = std.bytes.Reader.new(input)
-    let .Some(n) = mc.get_varint(mut r) else { return if input.len() < 5 { .More } else { .Broken } }
+/// Reads the whole packet at `at`, id first, and moves on to the one after it.
+fn next_frame(input: std.bytes.Bytes, mut at: u64, compressed: bool) -> Frame {
+    let r = std.bytes.Reader.new(input.view_range(at, input.len()))
+    let .Some(n) = mc.get_varint(mut r) else { return if input.len() - at < 5 { .More } else { .Broken } }
     if n <= 0 || n.to_u64() > LONGEST { return .Broken }
     let .Some(body) = r.take(n.to_u64()) else { return .More }
     let out: Option<Vec<u8>> = if compressed { unpack(body) } else { .Some(std.slice.to_vec(body)) }
-    let used = r.pos()
-    input.consume(used)
+    at += r.pos()
     match move out { .Some(p) => .Packet(p), .None => .Broken }
 }
 
@@ -60,11 +59,12 @@ test "packets come out of a stream one by one" {
         put_frame(mut wire, long, compressed)
         let input = std.bytes.Bytes.new()
         let got: Vec<u64> = []
+        let at: u64 = 0
         for i in 0..wire.len() {
             input.push_byte(wire.byte(i))
-            if next_frame(mut input, compressed) is .Packet(p) { got.push(p.len()) }
+            if next_frame(input, mut at, compressed) is .Packet(p) { got.push(p.len()) }
         }
-        assert got == [3, 5000] && input.is_empty()
+        assert got == [3, 5000] && at == wire.len()
     }
 }
 
@@ -74,7 +74,9 @@ test "a packet that lies about its size is refused" {
     mc.put_varint(mut inner, 300)
     inner.push_bytes(std.compress.deflate.deflate_zlib(Vec.filled(100_000, 0u8)))
     mc.put_bytes(mut wire, inner)
-    assert next_frame(mut wire, true) is .Broken
+    let at: u64 = 0
+    assert next_frame(wire, mut at, true) is .Broken
     let wire = std.bytes.Bytes.from_vec([255u8, 255, 255, 255, 255, 255])
-    assert next_frame(mut wire, false) is .Broken
+    at = 0
+    assert next_frame(wire, mut at, false) is .Broken
 }

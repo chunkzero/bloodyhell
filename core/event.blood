@@ -12,7 +12,7 @@ pub enum Reply { Allow, Deny }
 pub enum Event {
     /// Twenty times a second.
     Tick
-    /// Someone wants to play. `Server.logins` has who. `Deny` or `refuse` turns them away, `hold` lets them wait.
+    /// Someone wants to play. `Server.logins` has who. `Deny` or `refuse` turns them away, `delay` lets them wait.
     Login { login: EntityId }
     /// Someone logged in. They have to be given a place with `spawn` before this returns; `Deny` refuses them.
     Join { player: EntityId }

@@ -10,8 +10,11 @@ pub struct Login {
     pub name: str
     pub uuid: std.Uuid
     pub textures: Option<Textures> = .None
+    /// Whether an account service or a trusted proxy vouched for who they are.
+    pub verified: bool = false
     /// Where they connect from. Java connections only tell it behind a proxy.
     pub address: Option<std.sys.IpAddr> = .None
+    /// Starts as a refusal if the server is full. `admit` lets them in anyway.
     pub answer: Answer = .Allowed
     /// Packets of their edition to send before they are in.
     pub raw: Vec<Vec<u8>> = []
@@ -35,7 +38,7 @@ pub fn Server.log_in<G: Game>(mut s: Server, mut g: G, move l: Login) -> EntityI
 }
 
 /// Lets someone wait until `admit` or `refuse`. Java clients give up after 30 seconds, Bedrock ones later.
-pub fn Server.hold(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Waiting } }
+pub fn Server.delay(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Waiting } }
 
 pub fn Server.admit(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Allowed } }
 
@@ -43,17 +46,25 @@ pub fn Server.refuse(mut s: Server, login: EntityId, why: mc.Text) {
     let _ = s.logins.modify(login) { l => l.answer = .Refused { why: why.clone() } }
 }
 
-/// Whoever plays under this name or id. A second login can't join while they are here; a game that prefers
-/// the newcomer kicks them in `Event.Login`.
+/// Whoever plays under this name or id.
 pub fn Server.find(s: Server, name: str, uuid: std.Uuid) -> Option<EntityId> {
     for p in s.players.values_view() { if p.name == name || p.uuid == uuid { return .Some(p.id) } }
     .None
 }
 
-/// Front ends call this once an allowed login's client is ready to play.
+/// Front ends call this once an allowed login's client is ready to play. If they are already here, the new
+/// connection takes over, but only if it was `verified`: else anyone could throw out anyone. Two accounts can
+/// have one name when both editions play, and the second is refused. A game that wants it otherwise can kick,
+/// refuse or rename in `Event.Login`.
 pub fn Server.enter<G: Game>(mut s: Server, mut g: G, login: EntityId) fails { Refused } {
     let .Some(l) = s.logins.remove(login) else { fail Refused { why: mc.Text.of("Disconnected") } }
-    if s.find(l.name, l.uuid).is_some() { fail Refused { why: mc.Text.of("You are already playing here") } }
+    while s.find(l.name, l.uuid) is .Some(old) {
+        let same = if s.players.get_view(old) is .Some(p) { p.uuid == l.uuid } else { false }
+        if !same { fail Refused { why: mc.Text.of("Someone called ${l.name} is already playing here") } }
+        if !l.verified { fail Refused { why: mc.Text.of("You are already playing here") } }
+        s.parted.insert(old, mc.Text.of("You logged in from another place"))
+        s.leave(mut g, old)
+    }
     s.add_player(mut g, Player { id: login, edition: l.edition, name: l.name, uuid: l.uuid, textures: l.textures, slots: Vec.filled(SLOTS, Stack {}) })?
 }
 

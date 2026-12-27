@@ -3,7 +3,7 @@
 ///     let front = java.open(java.Options {})?
 ///     front.receive(mut server, mut game)
 ///     server.tick(mut game)
-///     front.flush(mut server, mut game)
+///     front.flush(server, mut game)
 ///     server.clear()
 namespace java
 
@@ -41,6 +41,9 @@ struct Link {
     uuid: std.Uuid = std.Uuid.nil()
     /// How far the client wants to see, in chunks.
     view: i32 = 8
+    /// `view` changed. A client may change it many times a turn, but only the last one is worth the work.
+    resized: bool = true
+    configured: bool = false
     player: Option<bloodyhell.EntityId> = .None
     /// It got the packet that starts the game.
     entered: bool = false
@@ -55,8 +58,13 @@ struct Link {
     closing: bool = false
 }
 
-/// A client may queue this much before its turn ends.
-const READ_LIMIT: u64 = 1_048_576
+/// A client may queue this much before its turn ends. The longest packet has to fit.
+const READ_LIMIT: u64 = 2_200_000
+
+/// How much of it is handled each turn, in bytes after decompression. Even an empty packet counts as `PACKET_COST`.
+const WORK_LIMIT: u64 = 2_097_152
+
+const PACKET_COST: u64 = 4096
 
 /// A client that lets this much pile up is too slow to keep.
 const WRITE_LIMIT: u64 = 33_554_432
@@ -86,35 +94,50 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
     for i in 0..f.links.len() {
         if f.links[i].closing { continue }
         if !read(mut f.links[i]) { f.links[i].closing = true }
-        while !f.links[i].closing {
-            match next_frame(mut f.links[i].input, f.links[i].packs_in) {
+        let used: u64 = 0
+        let work: u64 = 0
+        while !f.links[i].closing && work < WORK_LIMIT {
+            match next_frame(f.links[i].input, mut used, f.links[i].packs_in) {
                 .More => break,
                 .Broken => f.links[i].closing = true,
                 .Packet(p) => {
                     f.links[i].silent = 0
+                    work += p.len() + PACKET_COST
                     if !handle(mut f.links[i], f.options, mut s, mut g, p) { f.links[i].closing = true }
                 }
             }
         }
+        f.links[i].input.consume(used)
+        if f.links[i].resized && f.links[i].player is .Some(id) {
+            s.set_view(id, f.links[i].view)
+            f.links[i].resized = false
+        }
     }
+    f.drop_closed(mut s, mut g)
 }
 
-/// Sends everyone their updates.
-pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
-    let cache = Cache {}
-    for i in 0..f.links.len() {
-        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, mut s, mut g) }
-        if !write(mut f.links[i]) { f.links[i].closing = true }
-    }
+/// Ends connections that failed last turn or this one. It is part of receiving, so that others get to see
+/// who left.
+priv fn Front.drop_closed<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
     let i: u64 = 0
     while i < f.links.len() {
         if !f.links[i].closing {
             i += 1
             continue
         }
+        let _ = write(mut f.links[i])
         if f.links[i].player is .Some(id) { s.leave(mut g, id) }
         std.sys.Net.close_quiet(std.os.from_raw(f.links[i].fd))
         let _ = try f.links.swap_remove(i)
+    }
+}
+
+/// Sends everyone their updates.
+pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net } {
+    let cache = Cache {}
+    for i in 0..f.links.len() {
+        if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.known, s, mut g) }
+        if !write(mut f.links[i]) { f.links[i].closing = true }
     }
 }
 
