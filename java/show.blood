@@ -31,8 +31,7 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut chunks: Chu
             if s.updates[i] is .Chunk { world, at } { chunks.get(s, world, at, l.packs_out, mut cache.bytes) } else {
                 let plain = std.bytes.Bytes.new()
                 encode(mut plain, s, s.updates[i])
-                let at: u64 = 0
-                while next_frame(plain, mut at, false) is .Packet(raw) { put_frame(mut cache.bytes, raw, l.packs_out) }
+                reframe(mut cache.bytes, plain, l.packs_out)
             }
             cache.spans[i] = .Some((from, cache.bytes.len()))
         }
@@ -68,6 +67,12 @@ priv fn tap<G: bloodyhell.Game + Tap>(mut l: Link, s: bloodyhell.Server, mut g: 
         let .Some(p) = java.wire.server.Any.get(mut r) else { continue }
         if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
     }
+}
+
+/// What `put` wrote, framed the way the connection wants it.
+fn reframe(mut o: std.bytes.Bytes, plain: std.bytes.Bytes, packs: Option<u32>) {
+    let at: u64 = 0
+    while next_frame(plain, mut at, false) is .Packet(raw) { put_frame(mut o, raw, packs) }
 }
 
 fn put<P: java.wire.server.Packet>(mut o: std.bytes.Bytes, p: P) {

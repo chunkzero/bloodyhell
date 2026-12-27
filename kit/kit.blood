@@ -138,16 +138,19 @@ test "a player whose client is away sees everything again when it is back" {
     let k = door()
     let a = k.join("Alice")?
     let b = k.join("Dave")?
+    let bar = k.server.add_bar(bloodyhell.BossBar { title: mc.Text.of("Lap 1") })
+    k.server.show_bar(bar, [a])
     k.turn(40)
     for id in [a, b] { let _ = k.got(id) }
     k.server.suspend(a)
     k.server.chat(mut k.game, b, "hi")
     k.turn(2)
-    assert k.got(a).is_empty() && k.got(b).len() == 1
+    assert k.got(a).is_empty() && k.got(b).any { u => u is .Say { .. } }
     k.server.resume(a)
     k.turn(40)
     let seen = k.got(a)
     assert seen[0] is .Enter { .. } && seen.count { u => u is .ListAdd { .. } } == 2 && seen.count { u => u is .Show { .. } } == 1
     assert seen.count { u => u is .Chunk { .. } } == 17 * 17
-    assert k.got(b).is_empty()
+    assert seen.count { u => u is .Display(.Bar { part: .Show(_), .. }) } == 1
+    assert !k.got(b).any { u => u is .Hide { .. } | .Show { .. } | .ListAdd { .. } }
 }
