@@ -1,0 +1,487 @@
+/// Commands. A game writes them as an enum of its own and gets that enum back to `match` on:
+///
+///     @derive(bloodyhell.Arg)
+///     enum Cmd {
+///         /// Gives items to players.
+///         @bloodyhell.Arg(alias: "g", needs: "builder")
+///         Give { to: bloodyhell.Players, item: mc.Item, @bloodyhell.Arg(min: 1, max: 64) count: u32 = 1 }
+///         Warp(WarpCmd)
+///     }
+///
+/// `Game.commands` shows it to players, and `s.parse<Cmd>(player, line)` reads a line.
+namespace bloodyhell
+
+/// Something that can stand in a command. Derived for an enum it is a choice of words, each followed by
+/// its fields, which makes subcommands and named values the same thing. Derived for a struct it is its
+/// fields in order. A field with a default, or of type `Option`, may be left out if nothing required
+/// follows. `Vec<T>` repeats up to the end of the line. Doc comments of an enum's words become descriptions.
+@deriver(derive_arg, attrs: ArgAttrs, uses: [Draft, draft, Draft.word, Draft.field, Draft.shape, limits, Line.pick, Line.is_end])
+pub trait Arg {
+    /// What clients are told about it.
+    fn shape(o: Limits) -> Shape
+    fn read(mut r: Line, s: Server, o: Limits) -> Self from {} fails { BadCommand }
+}
+
+/// What `@bloodyhell.Arg(..)` can say about a word or a field.
+pub struct ArgAttrs {
+    /// Instead of the name in the code, which is written as `snake_case`.
+    pub name: str = ""
+    /// Other names of a word, separated by spaces.
+    pub alias: str = ""
+    /// Only for players who were given this with `Server.allow`. Others don't see the word and can't use it.
+    pub needs: str = ""
+    /// The game is asked for suggestions with `Event.Suggest`.
+    pub ask: bool = false
+    /// A text takes the rest of the line.
+    pub rest: bool = false
+    pub min: i64 = -9223372036854775808
+    pub max: i64 = 9223372036854775807
+}
+
+/// The attributes that change how a value is read.
+@derive(Copy, Eq)
+pub struct Limits { pub min: i64 = std.i64.MIN, pub max: i64 = std.i64.MAX, pub rest: bool = false }
+
+/// What a command, or a part of one, looks like.
+@derive(Eq)
+pub enum Shape {
+    Value(Kind)
+    /// `title` is what Bedrock calls the choice.
+    Choice { title: str, words: Vec<Word> }
+    Group(Vec<Field>)
+    /// The one field in it, again and again.
+    Many(Vec<Field>)
+}
+
+@derive(Eq)
+pub struct Word { pub names: Vec<str>, pub needs: str = "", pub about: str = "", pub then: Vec<Field> = [] }
+
+@derive(Eq)
+pub struct Field {
+    pub name: str
+    pub shape: Shape
+    pub optional: bool = false
+    pub ask: bool = false
+    /// What the game suggested ahead of time. Only filled in for Bedrock players.
+    pub options: Vec<str> = []
+}
+
+/// A single value. Clients check and complete most of these on their own.
+@derive(Eq)
+pub enum Kind {
+    Bool
+    Int { min: i64, max: i64 }
+    Float { min: i64, max: i64 }
+    /// One word, or several in quotes.
+    Text
+    Rest
+    Entities { one: bool, players: bool }
+    Point
+    BlockPos
+    Rotation
+    Block
+    Item
+    /// An entry of a registry such as `entity_type`.
+    Entry(str)
+    Styled
+    Nbt
+    Ticks
+    Uuid
+    Color
+    IntRange
+    FloatRange
+}
+
+/// How many words a value takes.
+fn Kind.width(k: Kind) -> u64 { match k { .Point | .BlockPos => 3, .Rotation => 2, _ => 1 } }
+
+pub struct BadCommand { pub why: str, pub at: u64 }
+
+/// The error with the place in the line it is about.
+pub fn BadCommand.text(b: BadCommand, line: str) -> mc.Text {
+    let at = line.floor_char_boundary(std.num.min(b.at, line.len()))
+    let from = line.floor_char_boundary(if at > 10 { at - 10 } else { 0 })
+    let t = mc.Text.of("${b.why}\n").colored(RED).then(mc.Text.of("${if from > 0 { "..." } else { "" }}${line[from..at]}").colored(0xaaaaaa))
+    if at < line.len() { t = t.then(mc.Text { underlined: .Some(true), ..mc.Text.of(line[at..].clone()) }) }
+    t.then(mc.Text { italic: .Some(true), ..mc.Text.of("<--[HERE]") })
+}
+
+const RED: u32 = 0xff5555
+
+/// The server's own console where a command names a player. It may do everything and is nowhere.
+pub const CONSOLE: EntityId = EntityId { raw: 0 }
+
+/// What came of a command.
+pub struct Outcome { pub ok: bool, pub answers: Vec<mc.Text> }
+
+/// Runs a command as a player or as `CONSOLE`. A front end's players come through here too.
+pub fn Server.command<G: Game>(mut s: Server, mut g: G, id: EntityId, line: str) -> Outcome {
+    // A command may run others, so what the outer one answered is put aside.
+    let outer = std.mem.replace(mut s.outcome, Outcome { ok: true, answers: [] })
+    if g.on(mut s, .Command { player: id, line: line.clone() }) is .Allow { s.refuse(id, mc.Text.of("Unknown command: $line")) }
+    std.mem.replace(mut s.outcome, move outer)
+}
+
+/// Answers whoever runs a command. Bedrock shows it as the command's output.
+pub fn Server.answer(mut s: Server, id: EntityId, text: mc.Text) {
+    s.outcome.answers.push(text.clone())
+    s.post([id], .Answer { text: text.clone(), ok: true })
+}
+
+/// Says why a command didn't work.
+pub fn Server.refuse(mut s: Server, id: EntityId, text: mc.Text) {
+    let text = if text.color.is_none() { text.clone().colored(RED) } else { text.clone() }
+    s.outcome.ok = false
+    s.outcome.answers.push(text.clone())
+    s.post([id], .Answer { text, ok: false })
+}
+
+/// Reads a line as the game's commands. If it is none, the player is told where it went wrong.
+pub fn Server.parse<C: Arg>(mut s: Server, id: EntityId, line: str) -> Option<C> {
+    match try read_command<C>(s, id, line) {
+        .Ok(c) => .Some(c),
+        .Err(e) => {
+            s.refuse(id, e.text(line))
+            .None
+        }
+    }
+}
+
+pub fn read_command<C: Arg>(s: Server, id: EntityId, line: str) -> C fails { BadCommand } {
+    let r = Line { text: line.clone(), who: id }
+    let c = Arg.read<C>(mut r, s, Limits {})?
+    if !r.is_end() {
+        let _ = r.token()
+        fail r.bad("Nothing more was expected here")
+    }
+    c
+}
+
+/// The shape of an enum, for `Game.commands`.
+pub fn commands<C: Arg>() -> Shape { Arg.shape<C>(Limits {}) }
+
+/// Lets a player use the words that need this, and shows them.
+pub fn Server.allow(mut s: Server, id: EntityId, what: str) {
+    let _ = s.players.modify(id) { p => if !p.allowed.contains(what) {
+        p.allowed.push(what.clone())
+        p.listed = false
+    } }
+}
+
+pub fn Server.disallow(mut s: Server, id: EntityId, what: str) {
+    let _ = s.players.modify(id) { p =>
+        p.allowed.retain { x => x != what }
+        p.listed = false
+    }
+}
+
+pub fn Server.may(s: Server, id: EntityId, what: str) -> bool {
+    if what.is_empty() || id == CONSOLE { return true }
+    if s.players.get_view(id) is .Some(p) { p.allowed.contains(what) } else { false }
+}
+
+/// Sends the commands again, for Bedrock players whose suggestions would be others now.
+pub fn Server.refresh_commands(mut s: Server, to: [EntityId]) {
+    for id in to { let _ = s.players.modify(id) { p => p.listed = false } }
+}
+
+/// Tells players which commands they have, when that changed. New code may bring others.
+fn Server.list_commands<G: Game>(mut s: Server, mut g: G) {
+    if s.ticks % 20 == 1 {
+        let now = g.commands()
+        if now != s.commands {
+            s.commands = now
+            s.refresh_commands(s.everyone())
+        }
+    }
+    let .Choice { words, .. } = s.commands else { return }
+    if words.is_empty() { return }
+    let shape = s.commands.clone()
+    for id in s.everyone() {
+        let .Some(p) = s.players.get_view(id) else { continue }
+        if p.listed || !p.entered { continue }
+        let ask = p.edition is .Bedrock
+        let _ = s.players.modify(id) { p => p.listed = true }
+        if s.offer(mut g, id, shape, "", ask) is .Choice { words, .. } { s.post([id], .Commands { words }) }
+    }
+}
+
+/// The part of a shape a player may use. Bedrock can't ask while someone types, so for it the game is asked now.
+priv fn Server.offer<G: Game>(mut s: Server, mut g: G, id: EntityId, shape: Shape, path: str, ask: bool) -> Shape {
+    match shape {
+        .Value(k) => .Value(k.clone()),
+        .Choice { title, words } => {
+            let out: Vec<Word> = []
+            for w in words {
+                if s.may(id, w.needs) { out.push(Word { then: s.offer_fields(mut g, id, w.then, "$path${w.names[0]} ", ask), ..w.clone() }) }
+            }
+            .Choice { title: title.clone(), words: out }
+        }
+        .Group(fs) => .Group(s.offer_fields(mut g, id, fs, path, ask)),
+        .Many(fs) => .Many(s.offer_fields(mut g, id, fs, path, ask)),
+    }
+}
+
+priv fn Server.offer_fields<G: Game>(mut s: Server, mut g: G, id: EntityId, fields: Vec<Field>, path: str, ask: bool) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for f in fields {
+        let options: Vec<str> = []
+        if ask && f.ask { for x in s.ask(mut g, id, f.name, path) { options.push(x.text.clone()) } }
+        out.push(Field { shape: s.offer(mut g, id, f.shape, path, ask), options, ..f.clone() })
+    }
+    out
+}
+
+/// Something to type next. Bedrock doesn't show the tip.
+pub struct Suggestion { pub text: str, pub tip: Option<mc.Text> = .None }
+
+/// What could stand in a line from `from` on.
+pub struct Completion { pub from: u64, pub options: Vec<Suggestion> }
+
+/// Answers `Event.Suggest`. What doesn't fit what was typed is left out later.
+pub fn Server.suggest(mut s: Server, options: [str]) { for o in options { s.suggested.push(Suggestion { text: o.clone() }) } }
+
+priv fn Server.ask<G: Game>(mut s: Server, mut g: G, id: EntityId, field: str, line: str) -> Vec<Suggestion> {
+    s.suggested.clear()
+    let _ = g.on(mut s, .Suggest { player: id, field: field.clone(), line: line.clone() })
+    std.mem.take(mut s.suggested)
+}
+
+/// Completes a line that is still being typed.
+pub fn Server.complete<G: Game>(mut s: Server, mut g: G, id: EntityId, line: str) -> Completion {
+    let r = Line { text: line.clone(), who: id }
+    let top = [Field { name: "", shape: s.offer(mut g, id, s.commands.clone(), "", false) }]
+    let .Here { field, from } = find(top, mut r) else { return Completion { from: line.len(), options: [] } }
+    let options = if field.ask { s.ask(mut g, id, field.name, line) } else { [Suggestion { text: t.clone() } for t in s.values(field.shape)] }
+    let typed = std.text.ascii_lower_str(line[from..].clone())
+    options.retain { o => std.text.ascii_lower_str(o.text).starts_with(typed) }
+    Completion { from, options }
+}
+
+priv enum Spot {
+    /// The line goes on after these fields.
+    Past
+    Here { field: Field, from: u64 }
+    Lost
+}
+
+/// Finds what is being typed at the end of a line.
+priv fn find(fields: [Field], mut r: Line) -> Spot {
+    for f in fields {
+        match f.shape {
+            .Value(k) => for _ in 0..k.width() {
+                let _ = r.is_end()
+                let from = r.at
+                let _ = if k is .Rest { r.rest() } else { r.token() }
+                if r.at == r.text.len() { return .Here { field: f.clone(), from } }
+            },
+            .Choice { words, .. } => {
+                let word = r.token()
+                if r.at == r.text.len() { return .Here { field: f.clone(), from: r.from } }
+                let next = for w in words { if w.names.contains(word) { break find(w.then, mut r) } } else { Spot.Lost }
+                if !(next is .Past) { return next }
+            }
+            .Group(fs) => {
+                let next = find(fs, mut r)
+                if !(next is .Past) { return next }
+            }
+            .Many(fs) => loop {
+                let from = r.at
+                let next = find(fs, mut r)
+                if !(next is .Past) { return next }
+                if r.at == from { return .Lost }
+            },
+        }
+    }
+    .Past
+}
+
+/// What can be suggested without the game.
+priv fn Server.values(s: Server, shape: Shape) -> Vec<str> {
+    match shape {
+        .Choice { words, .. } => {
+            let out: Vec<str> = []
+            for w in words { for n in w.names { out.push(n.clone()) } }
+            out
+        }
+        .Value(k) => match k {
+            .Bool => ["true", "false"],
+            .Entities { players, .. } => {
+                let out: Vec<str> = ["@p", "@a", "@r", "@s"]
+                if !players { out.append_move(["@e", "@n"]) }
+                for p in s.players.values_view() { out.push(p.name.clone()) }
+                out
+            }
+            .Color => [c.0.clone() for c in mc.COLORS],
+            _ => names(k),
+        },
+        _ => [],
+    }
+}
+
+/// Every name a value of a registry can have.
+pub fn names(k: Kind) -> Vec<str> {
+    std.slice.to_vec(match k {
+        .Block => mc.block.NAMES[..],
+        .Item => mc.item.NAMES[..],
+        .Entry(registry) => match registry {
+            "entity_type" => mc.entity.NAMES[..],
+            "mob_effect" => mc.effect.NAMES[..],
+            "particle_type" => mc.particle.NAMES[..],
+            "sound_event" => mc.sound.NAMES[..],
+            "attribute" => mc.attribute.NAMES[..],
+            "potion" => mc.potion.NAMES[..],
+            _ => return [],
+        },
+        _ => return [],
+    })
+}
+
+// What derived code calls.
+
+/// A shape that is being put together: a choice if it has a title, or else a group.
+pub struct Draft { title: str, words: Vec<Word> = [], fields: Vec<Field> = [] }
+
+pub fn draft(title: str) -> Draft { Draft { title: title.clone() } }
+
+pub fn Draft.shape(move d: Draft) -> Shape { if d.title.is_empty() { .Group(d.fields) } else { .Choice { title: d.title, words: d.words } } }
+
+pub fn limits(min: i64, max: i64, rest: bool) -> Limits { Limits { min, max, rest } }
+
+/// `names` is separated by spaces.
+pub fn Draft.word(mut d: Draft, names: str, needs: str, about: str) {
+    d.words.push(Word { names: names.split(" "), needs: needs.clone(), about: about.clone() })
+}
+
+/// Adds a field to the last word, or to the group.
+pub fn Draft.field(mut d: Draft, name: str, optional: bool, ask: bool, move shape: Shape) {
+    let f = Field { name: name.clone(), shape, optional, ask }
+    if d.words.is_empty() { d.fields.push(f) } else {
+        let last = d.words.len() - 1
+        d.words[last].then.push(f)
+    }
+}
+
+/// Which of these words comes next: `give g:builder|warp` are two, the first with an alias and a need.
+pub fn Line.pick(mut r: Line, s: Server, words: str) -> u64 fails { BadCommand } {
+    let word = r.some_token()?
+    let all = words.split("|")
+    for i in 0..all.len() {
+        let parts = all[i].split(":")
+        if parts[0].split(" ").contains(word) && (parts.len() < 2 || s.may(r.who, parts[1])) { return i }
+    }
+    fail r.bad(if r.from == 0 { "Unknown command" } else { "Not one of the words that fit here" })
+}
+
+@budget(max_steps: 8000000)
+pub fn derive_arg(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let info = std.meta.def_info(s, s.target)
+    let target = s.target
+    let shape: std.meta.Expr = std.meta.local(mut b, "shape")
+    let title = std.meta.str_lit(mut b, if info.shape is .Enum { .. } { info.name } else { "" })
+    let ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "bloodyhell.Draft")?)
+    let start = std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.draft")?, [std.meta.read_arg(title)])
+    let steps: Vec<std.meta.Step> = [.Let { name: "shape", ty, value: start }]
+    let read = match info.shape {
+        .Struct { linear: false, fields } => {
+            arg_fields(mut b, s, mut steps, "", fields)?
+        }
+        .Enum { linear: false, variants } if variants.len() > 0 => {
+            let table = ""
+            let arms: Vec<std.meta.MatchArm> = []
+            for i in 0..variants.len() {
+                let v = variants[i]
+                let names = snake(std.meta.attr_str(v.attrs, "name", v.name)?)
+                let alias = std.meta.attr_str(v.attrs, "alias", "")?
+                if !alias.is_empty() { names = "$names $alias" }
+                let needs = std.meta.attr_str(v.attrs, "needs", "")?
+                if names.contains(":") || names.contains("|") || needs.contains(":") || needs.contains("|") {
+                    fail std.meta.Refused { field: v.name.clone(), reason: "names can't contain `:` or `|`" }
+                }
+                if i > 0 { table.push("|") }
+                table.push(names)
+                if !needs.is_empty() { table.push(":$needs") }
+                let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(shape)]
+                for t in [names, needs, v.doc.trim()] { args.push(std.meta.read_arg(std.meta.str_lit(mut b, t))) }
+                steps.push(.Do { expr: std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.Draft.word")?, args) })
+                let body = arg_fields(mut b, s, mut steps, v.name, v.fields)?
+                // The last one takes the wildcard: `pick` gives no other numbers.
+                let pat = if i + 1 == variants.len() { std.meta.wild_pat(mut b) } else { std.meta.push_pat(mut b, .U64 { value: i }) }
+                arms.push(std.meta.arm(mut b, pat, body))
+            }
+            let r = std.meta.param(mut b, 0)
+            let server = std.meta.param(mut b, 1)
+            let words = std.meta.str_lit(mut b, table)
+            let pick = std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.Line.pick")?, [std.meta.inout_arg(r), std.meta.read_arg(server), std.meta.read_arg(words)])
+            let which = std.meta.push_expr(mut b, .Propagate { value: pick })
+            std.meta.match_expr(mut b, which, arms)
+        }
+        _ => fail std.meta.Refused { field: "", reason: "commands are enums and structs" },
+    }
+    let done = std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.Draft.shape")?, [std.meta.CallArg { convention: .Move, value: shape }])
+    let built = std.meta.seq(mut b, steps, done)
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "shape", overflow: .Default, body: built },
+        std.meta.ImplFn { name: "read", overflow: .Default, body: read },
+    ])
+}
+
+/// Adds to `shape` what builds these fields' shapes, and gives what reads them into the target.
+priv fn arg_fields(mut b: std.meta.Builder, s: std.meta.Schema, mut shape: Vec<std.meta.Step>, variant: str, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let steps: Vec<std.meta.Step> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    let left_out = false
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let has_default = !(f.default is .Required)
+        let optional = has_default || std.meta.instance_item(s, f.ty, "std.Option").is_some()
+        if left_out && !optional { fail std.meta.Refused { field: f.name.clone(), reason: "a required field can't follow one that may be left out" } }
+        left_out = optional
+        let own = if f.name == "0" && fields.len() == 1 { snake(variant) } else { f.name.clone() }
+        let name = std.meta.str_lit(mut b, std.meta.attr_str(f.attrs, "name", own)?)
+        let min = std.meta.push_expr(mut b, .LitI64 { value: std.meta.attr_int(f.attrs, "min", std.i64.MIN)? })
+        let max = std.meta.push_expr(mut b, .LitI64 { value: std.meta.attr_int(f.attrs, "max", std.i64.MAX)? })
+        let rest = std.meta.bool_lit(mut b, std.meta.attr_bool(f.attrs, "rest")?)
+        let limits = std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.limits")?, [std.meta.read_arg(min), std.meta.read_arg(max), std.meta.read_arg(rest)])
+
+        let inner = std.meta.trait_call_typed(mut b, s.trait_def, "shape", [f.ty], [std.meta.read_arg(limits)])
+        let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.local(mut b, "shape")), std.meta.read_arg(name)]
+        for on in [optional, std.meta.attr_bool(f.attrs, "ask")?] { args.push(std.meta.read_arg(std.meta.bool_lit(mut b, on))) }
+        args.push(std.meta.CallArg { convention: .Move, value: inner })
+        shape.push(.Do { expr: std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.Draft.field")?, args) })
+
+        let r = std.meta.param(mut b, 0)
+        let server = std.meta.param(mut b, 1)
+        if has_default {
+            // Returning early leaves the defaults to the language, whatever they are.
+            let ends = std.meta.fn_call(mut b, std.meta.declared_use(s, "bloodyhell.Line.is_end")?, [std.meta.inout_arg(r)])
+            let early = std.meta.push_expr(mut b, .Return { value: arg_value(mut b, s, variant, inits.clone()) })
+            let unit = std.meta.unit(mut b)
+            steps.push(.Do { expr: std.meta.if_expr(mut b, ends, early, unit) })
+        }
+        let call = std.meta.trait_call_typed(mut b, s.trait_def, "read", [f.ty], [std.meta.inout_arg(r), std.meta.read_arg(server), std.meta.read_arg(limits)])
+        let local = std.meta.numbered("f", i)
+        steps.push(.Let { name: local.clone(), ty: f.ty, value: std.meta.push_expr(mut b, .Propagate { value: call }) })
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value: std.meta.local(mut b, local) })
+    }
+    let whole = arg_value(mut b, s, variant, inits)
+    std.meta.seq(mut b, steps, whole)
+}
+
+priv fn arg_value(mut b: std.meta.Builder, s: std.meta.Schema, variant: str, move inits: Vec<std.meta.FieldInit>) -> std.meta.Expr {
+    let target = s.target
+    if variant.is_empty() { return quote { $target { ..$inits } } }
+    if inits.len() > 0 && inits[0].name == "0" { return std.meta.positional_variant(mut b, target, variant, inits) }
+    quote { $target.$variant { ..$inits } }
+}
+
+/// `SetSpawn` as `set_spawn`.
+priv fn snake(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        if i > 0 && std.text.is_ascii_upper(name.byte(i)) { out.push("_") }
+        out.push(std.text.ascii_lower_str(name[i..i + 1].clone()))
+    }
+    out
+}

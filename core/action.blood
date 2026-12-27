@@ -36,10 +36,6 @@ pub fn Server.chat<G: Game>(mut s: Server, mut g: G, id: EntityId, text: str) {
     if g.on(mut s, .Chat { player: id, text: text.clone() }) is .Allow { s.say(s.everyone(), line) }
 }
 
-pub fn Server.command<G: Game>(mut s: Server, mut g: G, id: EntityId, line: str) {
-    if g.on(mut s, .Command { player: id, line: line.clone() }) is .Allow { s.say([id], mc.Text.of("Unknown command: $line").colored(0xff5555)) }
-}
-
 /// Whether a player can reach a block of a loaded chunk, and in which world.
 priv fn Server.reach(s: Server, id: EntityId, at: mc.BlockPos) -> Option<WorldId> {
     let e = s.entities.get_view(id)?

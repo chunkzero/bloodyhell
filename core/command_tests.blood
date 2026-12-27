@@ -1,0 +1,200 @@
+namespace bloodyhell.command_tests
+
+@derive(Eq, bloodyhell.Arg)
+enum Warp {
+    Set { name: str, at: mc.BlockPos }
+    @bloodyhell.Arg(alias: "delete rm")
+    Remove(str)
+    List
+}
+
+@derive(Eq, bloodyhell.Arg)
+struct Prize { item: bloodyhell.ItemData, count: u32 }
+
+@derive(Eq, bloodyhell.Arg)
+enum Cmd {
+    /// Gives items.
+    @bloodyhell.Arg(alias: "g", needs: "builder")
+    Give { to: bloodyhell.Players, item: mc.Item, @bloodyhell.Arg(min: 1, max: 64) count: u32 = 1 }
+    Warp(Warp)
+    GameMode { mode: bloodyhell.GameMode, who: Option<bloodyhell.OnePlayer> }
+    Goto { @bloodyhell.Arg(ask: true) place: str }
+    Say { @bloodyhell.Arg(rest: true) text: str }
+    Raffle { prizes: Vec<Prize> }
+    Fill { from: mc.BlockPos, to: mc.BlockPos, block: mc.Block, hollow: bool = false }
+    Tp { who: bloodyhell.Entities, to: mc.Vec3, look: Option<bloodyhell.Rotation> }
+    Values { time: bloodyhell.Ticks, color: bloodyhell.Color, levels: bloodyhell.IntRange, near: bloodyhell.Range, id: std.Uuid, text: mc.Text, tag: mc.Nbt }
+    Small { @bloodyhell.Arg(max: 10) n: i32, x: f64 = 0.5, effect: mc.Effect = mc.effect.SPEED }
+}
+
+struct Game { world: bloodyhell.WorldId, ran: Vec<Cmd> = [] }
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new((player.raw.to_f64() - 1.0) * 10.0, 64.0, 0.0)),
+            .Command { player, line } => {
+                if s.parse<Cmd>(player, line) is .Some(c) {
+                    if c == .Warp(.List) { s.answer(player, mc.Text.of("none")) }
+                    g.ran.push(c.clone())
+                }
+                return .Deny
+            }
+            .Suggest { field, line, .. } => s.suggest(["spawn", "shop", "${field}:$line"]),
+            _ => (),
+        }
+        .Allow
+    }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
+}
+
+// The world is 1.
+const ANN: bloodyhell.EntityId = bloodyhell.EntityId { raw: 2 }
+
+const BEN: bloodyhell.EntityId = bloodyhell.EntityId { raw: 3 }
+
+fn start() -> (bloodyhell.Server, Game) {
+    let s = bloodyhell.Server.new()
+    let world = s.add_world(bloodyhell.World {})
+    let g = Game { world }
+    for (name, edition) in [("Ann", bloodyhell.Edition.Java), ("Ben", .Bedrock)] { let _ = try s.join(mut g, edition, name, std.Uuid.nil()) }
+    let _ = s.add_entity(mc.entity.COW, world, mc.Pos.new(12.0, 64.0, 0.0))
+    (s, g)
+}
+
+fn read(s: bloodyhell.Server, line: str) -> Cmd { (try bloodyhell.read_command<Cmd>(s, bloodyhell.CONSOLE, line)).ok() ?? Cmd.Warp(.List) }
+
+fn why(s: bloodyhell.Server, who: bloodyhell.EntityId, line: str) -> str {
+    match try bloodyhell.read_command<Cmd>(s, who, line) { .Ok(_) => "", .Err(e) => "${e.at} ${e.why}" }
+}
+
+fn to(s: bloodyhell.Server, line: str) -> mc.Vec3 {
+    if (try bloodyhell.read_command<Cmd>(s, ANN, line)).ok() is .Some(.Tp { to, .. }) { to } else { mc.Vec3 {} }
+}
+
+fn who(s: bloodyhell.Server, text: str) -> Vec<bloodyhell.EntityId> {
+    if (try bloodyhell.read_command<Cmd>(s, ANN, "tp $text 0 0 0")).ok() is .Some(.Tp { who, .. }) { who.ids.clone() } else { [] }
+}
+
+/// The commands someone was sent this turn.
+fn listed(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Option<Vec<bloodyhell.Word>> {
+    let .Some(p) = s.players.get_view(id) else { return .None }
+    for m in p.mail { if s.updates[m] is .Commands { words } { return .Some(words.clone()) } }
+    .None
+}
+
+fn done(mut s: bloodyhell.Server, mut g: Game, line: str) -> str {
+    let c = s.complete(mut g, ANN, line)
+    let out = "${c.from}"
+    for o in c.options { out.push(" ${o.text}") }
+    out
+}
+
+test "lines become the game's own commands" {
+    let (s, _) = start()
+    assert read(s, "give ann stone") == .Give { to: bloodyhell.Players { ids: [ANN] }, item: mc.item.STONE, count: 1 }
+    assert read(s, "  g  @a minecraft:stone 64 ") == .Give { to: bloodyhell.Players { ids: [ANN, BEN] }, item: mc.item.STONE, count: 64 }
+    assert read(s, "warp set \"the shop\" 1 -2 3") == .Warp(.Set { name: "the shop", at: mc.BlockPos.new(1, -2, 3) })
+    assert read(s, "warp rm it's") == .Warp(.Remove("it's"))
+    assert read(s, "game_mode creative") == .GameMode { mode: .Creative, who: .None }
+    assert read(s, "game_mode survival Ben") == .GameMode { mode: .Survival, who: .Some(bloodyhell.OnePlayer { id: BEN }) }
+    assert read(s, "say  hi [ there") == .Say { text: "hi [ there" }
+    assert read(s, "raffle stone 1 diamond_sword[damage=5,custom_name=\"a, b\"] 2") == .Raffle { prizes: [
+        Prize { item: bloodyhell.ItemData { item: mc.item.STONE }, count: 1 },
+        Prize { item: bloodyhell.ItemData { item: mc.item.DIAMOND_SWORD, data: [("damage", .Int(5)), ("custom_name", .Str("a, b"))] }, count: 2 },
+    ] }
+    let log = mc.block.OAK_LOG.with("axis", "x") ?? mc.block.AIR
+    assert read(s, "fill 0 0 0 1 1 1 oak_log[axis=x] true") == .Fill { from: mc.BlockPos.new(0, 0, 0), to: mc.BlockPos.new(1, 1, 1), block: log, hollow: true }
+    assert read(s, "values 1.5s red 1..5 ..2.5 00000000-0000-0000-0000-000000000000 {text:\"a b\",color:red} [1, 2]") == .Values {
+        time: bloodyhell.Ticks { count: 30 }, color: bloodyhell.Color { rgb: 0xff5555 }, levels: bloodyhell.IntRange { min: .Some(1), max: .Some(5) },
+        near: bloodyhell.Range { max: .Some(2.5) }, id: std.Uuid.nil(), text: mc.Text.of("a b").colored(0xff5555), tag: .List([.Int(1), .Int(2)]),
+    }
+    assert read(s, "small -3") == .Small { n: -3, x: 0.5, effect: mc.effect.SPEED }
+    assert read(s, "small 3 2 haste") == .Small { n: 3, x: 2.0, effect: mc.effect.HASTE }
+}
+
+test "errors point at the place" {
+    let (s, _) = start()
+    let me = bloodyhell.CONSOLE
+    assert why(s, me, "fly") == "0 Unknown command"
+    assert why(s, me, "warp fly") == "5 Not one of the words that fit here"
+    assert why(s, me, "give ann") == "8 Something is missing here"
+    assert why(s, me, "give ann stone 65") == "15 This has to be from 1 to 64"
+    assert why(s, me, "give ann stone 1 x") == "17 Nothing more was expected here"
+    assert why(s, me, "give cal stone") == "5 No player was found"
+    assert why(s, me, "give @e stone") == "5 Only players can be chosen here"
+    assert why(s, me, "game_mode creative @a") == "19 Only one can be chosen here"
+    assert why(s, me, "fill 0 0 0 ^ 0 0 stone") == "13 Coordinates with ^ can't be mixed with others"
+    assert why(s, me, "fill 0 0 0 1 1 1 stone[axis=x]") == "17 stone can't have axis=x"
+    assert why(s, me, "warp set \"open") == "9 These quotes don't close"
+    let e = bloodyhell.BadCommand { why: "No", at: 15 }
+    assert e.text("give ann stone 65").to_plain() == "No\n...ann stone 65<--[HERE]"
+    assert e.text("ä".concat("ääääääää")).to_plain().ends_with("<--[HERE]")
+}
+
+test "places start at the player" {
+    let (s, _) = start()
+    s.teleport(ANN, mc.Pos.new(10.0, 64.0, 0.0, 90.0, 0.0))
+    assert to(s, "tp @s ~ ~1.5 ~-2") == mc.Vec3.new(10.0, 65.5, -2.0)
+    // Yaw 90 looks west, so left is south.
+    assert to(s, "tp @s ^1 ^2 ^5").distance(mc.Vec3.new(5.0, 66.0, 1.0)) < 0.0001
+    assert why(s, ANN, "tp @s ~1e9 0 0") == "13 This is outside of the world"
+}
+
+test "selectors" {
+    let (s, _) = start()
+    let cow = bloodyhell.EntityId { raw: 4 }
+    assert who(s, "@s") == [ANN] && who(s, "@p") == [ANN] && who(s, "@a") == [ANN, BEN] && who(s, "@e") == [ANN, BEN, cow]
+    assert who(s, "@e[type=cow]") == [cow] && who(s, "@e[type=!cow,name=!Ann]") == [BEN]
+    assert who(s, "@e[sort=furthest,limit=2]") == [BEN, cow] && who(s, "@e[c=-1]") == [BEN]
+    assert who(s, "@a[distance=5..]") == [BEN] && who(s, "@e[r=5]") == [ANN, cow] && who(s, "@e[x=20,y=64,z=0,dx=1]") == [BEN]
+    assert who(s, "@a[gamemode=creative]") == [] && who(s, "@a[m=!creative]") == [ANN, BEN]
+    assert who(s, "@r").len() == 1 && who(s, "@e[") == [] && who(s, "@e[bad=1]") == [] && who(s, "@") == []
+}
+
+test "players see and use what they are allowed" {
+    let (s, g) = start()
+    s.tick(mut g)
+    let words = listed(s, ANN) ?? []
+    assert words.len() == 9 && words[0].names == ["warp"] && words[0].then[0].shape is .Choice { .. }
+    // Bedrock players get what the game suggests ahead of time.
+    assert (listed(s, BEN) ?? [])[2].then[0].options == ["spawn", "shop", "place:goto "] && words[2].then[0].options.is_empty()
+    assert !s.command(mut g, ANN, "give @s stone").ok && g.ran.is_empty()
+    s.clear()
+    s.allow(ANN, "builder")
+    s.tick(mut g)
+    let words = listed(s, ANN) ?? []
+    assert words.len() == 10 && words[0].names == ["give", "g"] && words[0].about == "Gives items." && words[0].then[2].optional
+    assert listed(s, BEN).is_none()
+    assert s.command(mut g, ANN, "give @s stone").ok && g.ran.len() == 1
+    let out = s.command(mut g, bloodyhell.CONSOLE, "warp list")
+    assert out.ok && out.answers == [mc.Text.of("none")]
+}
+
+test "half a line is completed" {
+    let (s, g) = start()
+    s.tick(mut g)
+    assert done(mut s, mut g, "") == "0 warp game_mode goto say raffle fill tp values small"
+    assert done(mut s, mut g, "WA") == "0 warp" && done(mut s, mut g, "warp ") == "5 set remove delete rm list" && done(mut s, mut g, "warp r") == "5 remove rm"
+    assert done(mut s, mut g, "game_mode s") == "10 survival spectator" && done(mut s, mut g, "game_mode survival b") == "19 Ben"
+    assert done(mut s, mut g, "goto sh") == "5 shop" && done(mut s, mut g, "raffle stone 1 diamond_sw") == "15 diamond_sword"
+    assert done(mut s, mut g, "fill 0 0 0 1 1 1 acacia_p") == "17 acacia_planks acacia_pressure_plate" && done(mut s, mut g, "fill 0 0") == "7"
+    assert done(mut s, mut g, "give @s sto") == "11" && done(mut s, mut g, "nothing here") == "12" && done(mut s, mut g, "warp list x") == "11"
+}
+
+test "any line is survived" {
+    let (s, g) = start()
+    s.allow(ANN, "builder")
+    s.tick(mut g)
+    let dice = std.rand.seeded(7)
+    let parts = ["give", "@e[", "type=", "]", "fill", "values", "raffle", "tp", "@s", "\"", "'", "\\", "{", "}", "~", "^", "ä", "..", "-", "1e308", "9223372036854775808", " ", " ", " ", "a", "[", "=", ",", "!", "@", ":", "t", "stone", "red", "#"]
+    for _ in 0..3000u64 {
+        let line = ""
+        for _ in 0..dice.below(12) { line.push(parts[dice.below(parts.len())]) }
+        let _ = s.command(mut g, ANN, line)
+        let _ = s.complete(mut g, ANN, line)
+        s.clear()
+    }
+    assert s.players.len() == 2
+}

@@ -1,6 +1,6 @@
 namespace bloodyhell
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Arg)
 pub enum GameMode { Survival, Creative, Adventure, Spectator }
 
 pub struct Player {
@@ -16,6 +16,10 @@ pub struct Player {
     pub held: u32 = 0
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
+    /// The words in commands' `needs` they may use.
+    allowed: Vec<str> = []
+    /// Whether they were sent the commands they have now.
+    listed: bool = false
     /// Why they can't join, if someone kicked them before they were in.
     refused: mc.Text = mc.Text { text: "Disconnected" }
     /// How far they see, in chunks.
