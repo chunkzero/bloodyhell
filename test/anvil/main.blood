@@ -121,7 +121,7 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails 
             for (at, c) in all {
                 let .Some(got) = to.read(at)? else { fail anvil.Error.Damaged { what: "a chunk is missing" } }
                 if got.entities != c.entities || got.chunk.data != c.chunk.data || got.chunk.nbt.len() != c.chunk.nbt.len() { wrong += 1 }
-                for i in 0..c.chunk.sections.len() { if got.chunk.sections[i].ids() != c.chunk.sections[i].ids() { wrong += 1 } }
+                for i in 0..c.chunk.sections.len() { if got.chunk.sections[i].ids() != c.chunk.sections[i].ids() || got.chunk.sections[i].biome_ids() != c.chunk.sections[i].biome_ids() { wrong += 1 } }
             }
             std.sys.Stdio.write_out("${all.len()} chunks, ${std.sys.Fs.stat(args[args.len() - 1])?.len} bytes, $wrong wrong\n")?
         }
