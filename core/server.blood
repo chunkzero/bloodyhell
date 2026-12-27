@@ -43,6 +43,8 @@ pub enum Update {
     Show { entity: EntityId, at: mc.Pos }
     Hide { entity: EntityId }
     Move { entity: EntityId, from: mc.Pos, to: mc.Pos, on_ground: bool }
+    /// Its velocity became another than its gravity and drag explain.
+    Velocity { entity: EntityId }
     /// Something about how it looks changed: sneaking, its name, being on fire.
     Look { entity: EntityId }
     Swing { entity: EntityId }
@@ -77,6 +79,7 @@ pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
 pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.ticks += 1
     let _ = g.on(mut s, .Tick)
+    s.step(mut g)
     s.settle(mut g)
     s.stream(mut g)
 }

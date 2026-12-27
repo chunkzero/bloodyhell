@@ -14,6 +14,14 @@ pub struct Entity {
     pub glowing: bool = false
     /// Shown above it. A player's own name is shown without this.
     pub name: Option<mc.Text> = .None
+    /// Blocks per tick.
+    pub velocity: mc.Vec3 = mc.Vec3 {}
+    /// Set for what moves by itself, such as `Motion.of(kind)`.
+    pub motion: Option<Motion> = .None
+    /// Its own size, if it isn't that of its kind. Only the server's collisions know it.
+    pub size: Option<mc.data.Size> = .None
+    /// The velocity that players know of.
+    told: mc.Vec3 = mc.Vec3 {}
     /// Where players last saw it.
     seen: mc.Pos
 }
@@ -84,6 +92,7 @@ fn Server.settle<G: Game>(mut s: Server, mut g: G) {
     let moved: Vec<EntityId> = []
     for e in s.entities.values_view() { if e.pos != e.seen { moved.push(e.id) } }
     for id in moved {
+        if s.glide(id) { continue }
         let .Some(e) = s.entities.get_cloned(id) else { continue }
         if s.players.contains(id) && g.on(mut s, .Move { player: id, from: e.seen, to: e.pos }) is .Deny { s.teleport(id, e.seen) }
         // The game may have moved it again, or removed it.

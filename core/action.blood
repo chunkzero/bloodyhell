@@ -72,18 +72,16 @@ priv fn Server.place<G: Game>(mut s: Server, mut g: G, id: EntityId, w: WorldId,
     let (slot, mode) = (p.held, p.mode)
     if stack.is_empty() || mode is .Adventure | .Spectator { return }
     let .Some(block) = mc.Block.find(stack.item.name()) else { return }
-    if !s.block(w, at).kind().replaceable || (block.is_solid() && s.is_occupied(w, at)) { return }
+    if !s.block(w, at).kind().replaceable || s.is_occupied(w, at, block) { return }
     if g.on(mut s, .Place { player: id, at, block }) is .Deny || !s.set_block(w, at, block) { return }
     if mode is .Survival { s.set_slot(id, slot, Stack { count: stack.count - 1, ..stack }) }
 }
 
-/// Whether someone stands where a full block would go.
-priv fn Server.is_occupied(s: Server, w: WorldId, at: mc.BlockPos) -> bool {
-    let (x, y, z) = (at.x.to_f64(), at.y.to_f64(), at.z.to_f64())
+/// Whether someone stands where a block would go.
+priv fn Server.is_occupied(s: Server, w: WorldId, at: mc.BlockPos, block: mc.Block) -> bool {
+    let boxes = shape(block, at)
     for id in s.players.keys_view() {
-        let .Some(e) = s.entities.get_view(id) else { continue }
-        let p = e.pos.at
-        if e.world == w && p.x > x - 0.3 && p.x < x + 1.3 && p.z > z - 0.3 && p.z < z + 1.3 && p.y > y - 1.8 && p.y < y + 1.0 { return true }
+        if s.entities.get_view(id) is .Some(e) && e.world == w && boxes.any({ b => b.overlaps(e.bounds()) }) { return true }
     }
     false
 }

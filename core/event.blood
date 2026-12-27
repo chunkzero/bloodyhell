@@ -26,6 +26,9 @@ pub enum Event {
     Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// A click on a block. `Deny` also keeps the held block from being placed.
     Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
+    /// Something shot is about to hit a block or something living. It gets stuck in a block unless denied, and
+    /// goes on through an entity. Remove it, move it or change its velocity here for anything else.
+    Hit { shot: EntityId, hit: Hit }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
 }
