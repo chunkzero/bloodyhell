@@ -1,1 +1,0 @@
-Package { name: "bloodyhell", caps: [], deps: [Dep { name: "mc" }, Dep { name: "mc.data" }] }

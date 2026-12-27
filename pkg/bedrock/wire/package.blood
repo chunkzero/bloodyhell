@@ -1,0 +1,2 @@
+/// `bedrock.wire`: every Bedrock packet as a type, generated from `bedrock.schema`.
+Package { name: "bedrock.wire", caps: [], deps: [Dep { name: "mc" }] }

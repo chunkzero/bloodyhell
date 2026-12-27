@@ -1,0 +1,6 @@
+/// `web`: HTTPS requests off the tick, for games that check accounts. Optional.
+Package {
+    name: "web",
+    caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler],
+    deps: [Dep { name: "http", source: .Blood, caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler] }],
+}

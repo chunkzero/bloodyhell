@@ -1,0 +1,6 @@
+/// `java`: the front end for Java players: connections, server updates to packets, packets to server calls.
+Package {
+    name: "java",
+    caps: [.Net, .Random],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java.wire" }],
+}

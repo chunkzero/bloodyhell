@@ -1,0 +1,7 @@
+/// `bedrock.net`: NetherNet, Bedrock's transport: signaling, ICE, DTLS and SCTP. Uses Blood's TLS, which nobody has audited.
+Package {
+    name: "bedrock.net"
+    caps: [.Net, .Clock, .Random, .Fs]
+    test_caps: [.Net, .Clock, .Random, .Fs]
+    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+}

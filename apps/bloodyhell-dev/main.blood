@@ -1,0 +1,116 @@
+/// Runs a game and swaps its code when a source file changes, without losing the world or a player.
+///
+///     bloodyhell-dev room
+///
+/// The game's package `room` has a struct `room.App` with everything the game keeps, and exports
+/// `room.turn(app: u64, op: u64) -> u64` as the symbol `bloodyhell_turn`. `op` 0 starts the game and
+/// returns the app, 1 runs one turn, 2 stops it, and 3 returns 0 if the app's shape is not the one this
+/// code was built for.
+///
+/// This is the only unsafe code here: it calls into a library it has just built.
+namespace bloodyhell_dev
+
+priv extern service Loader {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    @indirect fn turn(code: u64, app: u64, op: u64) -> u64;
+}
+
+const START: u64 = 0
+
+const TURN: u64 = 1
+
+const STOP: u64 = 2
+
+const FITS: u64 = 3
+
+struct Host { game: str, code: u64 = 0, app: u64 = 0, newest: i64 = 0, builds: u64 = 0 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe } { provide { Loader } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: bloodyhell-dev PACKAGE")
+            return 2
+        }
+        try {
+            run(Host { game: args[0].clone() })?
+            0
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("dev: $path: ${std.text.show(kind)}")
+                1
+            }
+        }
+    } }
+}
+
+priv fn run(move h: Host) needs { std.sys.Host, Loader } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(".cache/dev")?
+    h.newest = newest(".")?
+    // At most one build at a time.
+    let building = Vec.new_linear<std.sys.IoChild>()
+    defer Vec.drain_with(move building, std.sys.IoChild.abort)
+    building.push_linear(build(mut h)?)
+    let started = std.perf.now_ns()
+    let checked: u64 = 0
+    loop {
+        if !building.is_empty() {
+            if building[0].try_wait()?.is_some() && building.try_pop() is .Some(child) {
+                if child.close_exit()? is .Code(c) && c == 0 { load(mut h, started) }
+            }
+        } else if std.perf.now_ns() - checked > 100_000_000 {
+            checked = std.perf.now_ns()
+            let now = newest(".")?
+            if now != h.newest {
+                h.newest = now
+                started = checked
+                building.push_linear(build(mut h)?)
+            }
+        }
+        if h.code == 0 { std.sys.Clock.sleep(std.time.millis(10)) } else { h.app = Loader.turn(h.code, h.app, TURN) }
+        if h.code != 0 && h.app == 0 { return }
+    }
+}
+
+priv fn library(h: Host) -> str { ".cache/dev/${h.game}-${h.builds}" }
+
+priv fn build(mut h: Host) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    h.builds += 1
+    let c = std.sys.command("blood")
+    c.args = ["build", "${h.game}.turn", "--dev", "--emit", "dylib", "-o", library(h)]
+    std.sys.spawn_io(c, std.sys.SpawnOptions { stdout: .Null, stderr: .Inherit, ..std.sys.SpawnOptions.piped() })?
+}
+
+/// Runs the new code from the next turn on. State whose shape changed can't be kept, so then the game
+/// starts over. Old libraries stay loaded, because the state may still point at their constants.
+priv fn load(mut h: Host, started: u64) needs { std.sys.Stdio, Loader } {
+    let path = library(h)
+    let code: u64 = provide { std.mem.Arena } {
+        let library = Loader.dlopen(std.ffi.CStr.from_str("./$path") ?? c"", 2)
+        if library == 0 { 0 } else { Loader.dlsym(library, c"bloodyhell_turn") }
+    }
+    if code == 0 {
+        std.sys.Stdio.eprintln("dev: $path has no bloodyhell_turn")
+        return
+    }
+    let fits = h.code != 0 && Loader.turn(code, h.app, FITS) != 0
+    if h.code != 0 && !fits { let _ = Loader.turn(h.code, h.app, STOP) }
+    if !fits { h.app = Loader.turn(code, 0, START) }
+    let what = if h.code == 0 { "started" } else if fits { "reloaded" } else { "restarted, because its state changed shape," }
+    h.code = code
+    std.sys.Stdio.eprintln("dev: $what after ${(std.perf.now_ns() - started) / 1_000_000} ms")
+}
+
+/// When a source file last changed. Editors make files that are gone again before we look.
+priv fn newest(dir: str) -> i64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let last: i64 = 0
+    for e in std.sys.Fs.list(dir)? {
+        if e.name.starts_with(".") { continue }
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir { last = std.num.max(last, newest(path)?) } else if e.name.ends_with(".blood") {
+            last = std.num.max(last, (std.sys.Fs.stat(path) catch { _ => continue }).modified.ns)
+        }
+    }
+    last
+}

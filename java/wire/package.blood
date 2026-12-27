@@ -1,1 +1,0 @@
-Package { name: "java.wire", caps: [], deps: [Dep { name: "mc" }] }

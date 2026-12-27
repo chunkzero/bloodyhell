@@ -1,0 +1,2 @@
+/// `mc`: what both editions share: bytes, NBT, text and positions.
+Package { name: "mc", caps: [] }

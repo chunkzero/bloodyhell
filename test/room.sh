@@ -10,7 +10,7 @@ restore() {
 }
 trap restore EXIT
 
-${BLOOD:-blood} build bloodyhell.dev.main --dev --export-rt -o .cache/bloodyhell-dev >/dev/null
+${BLOOD:-blood} build bloodyhell_dev.main --dev --export-rt -o .cache/bloodyhell-dev >/dev/null
 touch "$work"/{java,bedrock,host,carol}.log
 .cache/bloodyhell-dev room 2> "$work/host.log" &
 # The first build takes longer than anything after it.

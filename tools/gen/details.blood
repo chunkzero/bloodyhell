@@ -1,0 +1,443 @@
+/// What only some kinds of entity have, from Minestom's list of their metadata: a typed `Detail` for the
+/// core, and where Java keeps each.
+namespace gen
+
+/// Types that Minestom has as an enum, or not at all, by number.
+const CHOICES: [(str, str, str); 18] = [
+    ("dye", "Dye", "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black"),
+    ("billboard", "Billboard", "fixed vertical horizontal center"),
+    ("item_view", "ItemView", "none left_hand right_hand first_person_left_hand first_person_right_hand head gui ground fixed on_shelf"),
+    ("text_align", "TextAlign", "center left right"),
+    ("horse_coat", "HorseCoat", "white creamy chestnut brown black gray dark_brown"),
+    ("horse_marking", "HorseMarking", "none white white_field white_dots black_dots"),
+    ("llama_variant", "LlamaVariant", "creamy white brown gray"),
+    ("axolotl_variant", "AxolotlVariant", "lucy wild gold cyan blue"),
+    ("fox_variant", "FoxVariant", "red snow"),
+    ("parrot_variant", "ParrotVariant", "red_blue blue green yellow_blue gray"),
+    ("mooshroom_variant", "MooshroomVariant", "red brown"),
+    ("rabbit_variant", "RabbitVariant", "brown white black black_and_white gold salt_and_pepper killer_bunny"),
+    ("salmon_size", "SalmonSize", "small medium large"),
+    ("fish_pattern", "FishPattern", "kob sunstreak snooper dasher brinely spotty flopper stripey glitter blockfish betty clayfish"),
+    ("sniffer_state", "SnifferState", "idling feeling_happy scenting sniffing searching digging rising"),
+    ("armadillo_state", "ArmadilloState", "idle rolling scared unrolling"),
+    ("copper_golem_state", "CopperGolemState", "idle getting_item getting_no_item dropping_item dropping_no_item"),
+    ("weathering", "Weathering", "unaffected exposed weathered oxidized"),
+]
+
+/// Registries that Java clients are told of, which `named` numbers the same way.
+const VARIANTS: str = "cat_variant cat_sound_variant cow_variant cow_sound_variant chicken_variant chicken_sound_variant pig_variant pig_sound_variant wolf_variant wolf_sound_variant frog_variant zombie_nautilus_variant painting_variant damage_type"
+
+/// For each of Minestom's metadata types, ours and how it becomes a Java value. `$` is the value. Those of
+/// `tagged` are a number inside, and name their place in `java.wire.MetaValue`.
+const KINDS_OF_VALUE: [(str, str, str); 39] = [
+    ("Byte", "i8", ".Byte($)"), ("VarInt", "i32", ".Int($)"), ("VarLong", "i64", ".Long($)"), ("Float", "f32", ".Float($)"),
+    ("String", "str", ".String($.clone())"), ("Component", "mc.Text", ".Text($.clone())"), ("OptComponent", "Option<mc.Text>", ".OptionalText($.clone())"),
+    ("ItemStack", "Stack", ".Item(slot($))"), ("Boolean", "bool", ".Bool($)"), ("Rotation", "mc.Vec3", ".Rotation(vec3f($))"),
+    ("BlockPosition", "mc.BlockPos", ".Pos(wire_pos($))"), ("OptBlockPosition", "Option<mc.BlockPos>", ".OptionalPos(maybe_pos($))"),
+    ("Direction", "mc.Face", "tagged(12, $.id())"), ("OptUUID", "Option<std.Uuid>", ".OptionalUuid($)"), ("BlockState", "mc.Block", ".Block($.id.to_i32())"),
+    ("OptBlockState", "Option<mc.Block>", ".OptionalBlock(maybe_block($))"), ("VillagerData", "Villager", "villager($)"),
+    ("OptVarInt", "Option<EntityId>", ".OptionalInt(maybe_id($))"), ("Vector3", "mc.Vec3", ".Vector(vec3f($))"),
+    ("Quaternion", "Quaternion", "turn($)"), ("ResolvableProfile", "Profile", "profile($)"),
+    ("CatVariant", "mc.CatVariant", "tagged(21, $.id)"), ("CatSoundVariant", "mc.CatSoundVariant", "tagged(22, $.id)"),
+    ("CowVariant", "mc.CowVariant", "tagged(23, $.id)"), ("CowSoundVariant", "mc.CowSoundVariant", "tagged(24, $.id)"),
+    ("WolfVariant", "mc.WolfVariant", "tagged(25, $.id)"), ("WolfSoundVariant", "mc.WolfSoundVariant", "tagged(26, $.id)"),
+    ("FrogVariant", "mc.FrogVariant", "tagged(27, $.id)"), ("PigVariant", "mc.PigVariant", "tagged(28, $.id)"),
+    ("PigSoundVariant", "mc.PigSoundVariant", "tagged(29, $.id)"), ("ChickenVariant", "mc.ChickenVariant", "tagged(30, $.id)"),
+    ("ChickenSoundVariant", "mc.ChickenSoundVariant", "tagged(31, $.id)"), ("ZombieNautilusVariant", "mc.ZombieNautilusVariant", "tagged(32, $.id)"),
+    ("PaintingVariant", "mc.PaintingVariant", "tagged(34, $.id + 1)"), ("SnifferState", "mc.SnifferState", "tagged(35, $.id)"),
+    ("ArmadilloState", "mc.ArmadilloState", "tagged(36, $.id)"), ("CopperGolemState", "mc.CopperGolemState", "tagged(37, $.id)"),
+    ("WeatherState", "mc.Weathering", "tagged(38, $.id)"), ("DyeColor", "mc.Dye", "tagged(43, $.id)"),
+]
+
+/// Better names, and types where Minestom has only a number: `name`, or `name type value`. `-` leaves out
+/// what `Entity` and `Player` have fields for.
+const BETTER: str = "
+Entity.ENTITY_FLAGS -
+Entity.IS_* -
+Entity.HAS_* -
+Entity.CUSTOM_* -
+Entity.POSE -
+Entity.AIR_TICKS Air
+Entity.TICKS_FROZEN Frozen
+Interaction.RESPONSIVE Responsive
+Display.BILLBOARD_CONSTRAINTS Billboard mc.Billboard .Byte($.id.to_i8())
+Display.BRIGHTNESS_OVERRIDE Brightness Option<Brightness> .Int(brightness($))
+Display.GLOW_COLOR_OVERRIDE GlowColor
+Display.TRANSFORMATION_INTERPOLATION_DURATION TransformTicks
+Display.POSITION_ROTATION_INTERPOLATION_DURATION MoveTicks
+BlockDisplay.DISPLAYED_BLOCK_STATE Block
+PrimedTnt.BLOCK_STATE Block
+PrimedTnt.FUSE_TIME Fuse
+ItemDisplay.DISPLAYED_ITEM Item
+ItemDisplay.DISPLAY_TYPE ItemView mc.ItemView .Byte($.id.to_i8())
+TextDisplay.TEXT_DISPLAY_FLAGS -
+TextDisplay.USE_DEFAULT_BACKGROUND_COLOR DefaultBackground
+TextDisplay.IS_SEE_THROUGH SeeThrough
+TextDisplay.ALIGNMENT TextAlign mc.TextAlign $.id
+TextDisplay.ALIGN_* -
+ExperienceOrb.VALUE Experience
+AreaEffectCloud.PARTICLE Cloud Particles .Particle(particle($))
+FishingHook.HOOKED Hooked Option<EntityId> .Int(next_id($))
+Arrow.COLOR ArrowColor
+AbstractArrow.ARROW_FLAGS -
+AbstractMinecart.CUSTOM_BLOCK_STATE CarriedBlock
+AbstractMinecart.CUSTOM_BLOCK_Y_POSITION CarriedBlockHeight
+Enderman.CARRIED_BLOCK CarriedBlock
+WitherSkull.IS_INVULNERABLE Dangerous
+FireworkRocketEntity.SHOOTER_ENTITY_ID Shooter
+Hanging.DIRECTION Facing
+Shulker.ATTACH_FACE Facing
+Painting.VARIANT Painting
+LivingEntity.LIVING_ENTITY_FLAGS -
+LivingEntity.IS_HAND_ACTIVE -
+LivingEntity.ACTIVE_HAND -
+LivingEntity.HEALTH -
+LivingEntity.POTION_EFFECT_PARTICLES -
+LivingEntity.IS_POTION_EFFECT_AMBIANT -
+LivingEntity.LOCATION_OF_BED -
+LivingEntity.NUMBER_OF_ARROWS Arrows
+LivingEntity.NUMBER_OF_BEE_STINGERS BeeStingers
+Avatar.MAIN_HAND LeftHanded bool tagged(42,if($){0}else{1})
+Avatar.DISPLAYED_MODEL_PARTS_FLAGS SkinParts u8 .Byte($.to_i8())
+Avatar.IS_* -
+Mannequin.IS_* -
+Player.ADDITIONAL_HEARTS -
+Player.LEFT_SHOULDER_ENTITY_DATA LeftShoulder Option<mc.ParrotVariant> .OptionalInt(parrot($))
+Player.RIGHT_SHOULDER_ENTITY_DATA RightShoulder Option<mc.ParrotVariant> .OptionalInt(parrot($))
+ArmorStand.ARMOR_STAND_FLAGS -
+Mob.MOB_FLAGS -
+Armadillo.STATE Armadillo
+Bat.BAT_FLAGS -
+Salmon.SIZE Salmon mc.SalmonSize .Int($.id.to_i32())
+TropicalFish.VARIANT TropicalFish TropicalFish .Int(fish($))
+Sniffer.STATE Sniffer
+AbstractHorse.ABSTRACT_HORSE_FLAGS -
+AbstractHorse.IS_TAME Tamed
+Horse.VARIANT Horse Horse .Int(horse($))
+Llama.VARIANT Llama mc.LlamaVariant .Int($.id.to_i32())
+Axolotl.VARIANT Axolotl mc.AxolotlVariant .Int($.id.to_i32())
+Bee.BEE_FLAGS -
+Fox.VARIANT Fox mc.FoxVariant .Int($.id.to_i32())
+Fox.FOX_FLAGS -
+Fox.FIRST_UUID Trusts
+Fox.SECOND_UUID AlsoTrusts
+Frog.VARIANT Frog
+Panda.PANDA_FLAGS -
+Chicken.VARIANT Chicken
+Chicken.SOUND_VARIANT ChickenSound
+Cow.VARIANT Cow
+Cow.SOUND_VARIANT CowSound
+Pig.VARIANT Pig
+Pig.SOUND_VARIANT PigSound
+Rabbit.TYPE Rabbit mc.RabbitVariant .Int(rabbit($))
+Mooshroom.VARIANT Mooshroom mc.MooshroomVariant .Int($.id.to_i32())
+Sheep.SHEEP_FLAGS -
+Sheep.COLOR_ID Color mc.Dye $.id
+TameableAnimal.TAMEABLE_ANIMAL_FLAGS -
+TameableAnimal.OWNER Owner
+Cat.VARIANT Cat
+Cat.COLLAR_COLOR Collar mc.Dye .Int($.id.to_i32())
+Cat.SOUND_VARIANT CatSound
+Wolf.VARIANT Wolf
+Wolf.COLLAR_COLOR Collar mc.Dye .Int($.id.to_i32())
+Wolf.SOUND_VARIANT WolfSound
+Parrot.VARIANT Parrot mc.ParrotVariant .Int($.id.to_i32())
+ZombieNautilus.VARIANT ZombieNautilus
+Villager.VARIANT Villager
+ZombieVillager.VILLAGER_DATA Villager
+IronGolem.IRON_GOLEM_FLAGS -
+SnowGolem.SNOW_GOLEM_FLAGS -
+Shulker.COLOR ShellColor Option<mc.Dye> .Byte(shell($))
+CopperGolem.WEATHER_STATE Weathering
+CopperGolem.STATE CopperGolem
+Piglin.IS_CHARGING_CROSSBOW ChargingCrossbow
+Pillager.IS_CHARGING ChargingCrossbow
+Blaze.BLAZE_FLAGS -
+Blaze.IS_ON_FIRE Blazing
+Creeper.STATE Swelling bool .Int(if($){1}else{-1})
+Creeper.IS_CHARGED Charged
+Guardian.TARGET_EID Beam Option<EntityId> .Int(plain_id($))
+Spider.SPIDER_FLAGS -
+Vex.VEX_FLAGS -
+Wither.CENTER_HEAD_TARGET CenterHead Option<EntityId> .Int(plain_id($))
+Wither.LEFT_HEAD_TARGET LeftHead Option<EntityId> .Int(plain_id($))
+Wither.RIGHT_HEAD_TARGET RightHead Option<EntityId> .Int(plain_id($))
+Zombie.SPECIAL_TYPE -
+"
+
+/// What Minestom calls the classes that Mojang names differently.
+const RENAMED: str = "VehicleEntity=AbstractVehicle AbstractBoat=Boat ThrowableItemProjectile=ThrownItemProjectile MushroomCow=Mooshroom Pufferfish=PufferFish TamableAnimal=TameableAnimal AbstractChestedHorse=ChestedHorse AbstractPiglin=BasePiglin WitherBoss=Wither FallingBlockEntity=FallingBlock HangingEntity=Hanging"
+
+/// What Minestom's list lacks.
+const MISSING: str = "
+ class Skeleton extends Mob {
+ IS_FREEZING = index(0, Metadata::Boolean, false);"
+
+/// `first` counts the entries of the classes above it. The classes below it have the numbers up to `last`.
+struct Class { name: str, parent: str, first: u64 = 0, count: u64 = 0, number: u64 = 0, last: u64 = 0 }
+
+struct Entry { class: str, name: str, index: u64, call: str, args: Vec<str> }
+
+/// A case of `Detail`: its type, whose it is, and for each of them the code that writes it for Java.
+struct Case { ty: str, of: Vec<str>, arms: Vec<str> }
+
+fn details() needs { std.sys.Fs, std.sys.Process } fails { Bad, std.sys.IoError, std.Malformed, std.json.Bad } {
+    for i in 0..CHOICES.len() { named(CHOICES[i].0, CHOICES[i].0, CHOICES[i].1, CHOICES[i].2.split(" "))? }
+    for v in VARIANTS.split(" ") {
+        let xs = files(".cache/vanilla/out/data/minecraft/$v", "")?
+        xs.sort()
+        named(v, v, camel(v), xs)?
+    }
+    let classes: Map<str, Class> = Map.new()
+    let entries = read_classes("${std.sys.Fs.read_text(".cache/minestom_metadata.java")?}$MISSING", mut classes)
+    let next: u64 = 0
+    number_classes(mut classes, "Entity", 0, mut next)
+    let of = kinds(classes)?
+    let living = classes.get("LivingEntity") catch { _ => fail Bad { what: "no living entities" } }
+    let o = "namespace mc.data\n\n/// The class of each kind of entity. A class and what derives from it are neighbors.\npub const CLASS: [u8; ${of.len()}] = ${array(["$n" for n in of])}\n\n"
+    o.push("pub const LIVING: (u8, u8) = (${living.number}, ${living.last})\n")
+    save("pkg/mc/data/generated", "classes", o)?
+    let cases: Map<str, Case> = Map.new()
+    for e in entries { add_case(mut cases, e, entries, classes)? }
+    let (kinds, keys, puts) = ("", "", "")
+    for i in 0..cases.len() {
+        let name = cases.keys_view()[i].clone()
+        let c = cases.values_view()[i].clone()
+        kinds.push("    /// Of ${std.text.join(c.of, ", ")}.\n    $name(${c.ty})\n")
+        keys.push("        .$name(_) => $i,\n")
+        puts.push("        .$name(v) => ${std.text.join(c.arms, " else ")},\n")
+    }
+    let core = "namespace bloodyhell\n\n/// What only some kinds of entity have. Those that don't have it show nothing of it.\npub enum Detail {\n$kinds}\n\n"
+    core.push("/// Tells the cases apart, whatever they hold.\npub fn Detail.key(d: Detail) -> u16 {\n    match d {\n$keys    }\n}\n")
+    save("pkg/bloodyhell/generated", "detail", core)?
+    let zoo: Vec<str> = []
+    for i in 0..cases.len() { zoo.push(".${cases.keys_view()[i]}(${sample(cases.values_view()[i].ty)?})") }
+    save("examples/arena/generated", "zoo", "namespace arena\n\n/// One of each, for tests.\nfn every_detail() -> Vec<bloodyhell.Detail> {\n    ${array(zoo).replace("\n", " ")}\n}\n")?
+    save("pkg/java/generated", "detail", "namespace java\n\nfn put_detail(mut m: Metadata, c: u8, d: bloodyhell.Detail) {\n    match d {\n$puts    }\n}\n")?
+}
+
+priv fn read_classes(source: str, mut classes: Map<str, Class>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let own = ""
+    for line in source.lines() {
+        if after(line, " class ", " {") is .Some(head) {
+            let words = head.split(" ")
+            own = if words[0] == "MetadataDef" { "Entity" } else { words[0].clone() }
+            let parent = if own == "Entity" { "" } else if words[2] == "MetadataDef" { "Entity" } else { words[2].clone() }
+            classes.insert(own.clone(), Class { name: own.clone(), parent })
+        }
+        for kind in ["index", "bitMask", "byteMask"] {
+            let call = kind.clone()
+            let .Some(inner) = after(line, " = $call(", ";") else { continue }
+            let args = [a.replace("(byte", "").replace("Metadata::", "").trim() for a in inner.replace(")", "").split(",")]
+            // Below zero it stands for an entry of the parent.
+            if args[0].starts_with("-") { continue }
+            let index = std.num.parse_u64(args[0]) ?? 0
+            if call == "index" { let _ = classes.modify(own) { c => c.count += 1 } }
+            let left = line.split(" = ")[0].split(" ")
+            out.push(Entry { class: own.clone(), name: left[left.len() - 1].clone(), index, call, args })
+        }
+    }
+    out
+}
+
+priv fn number_classes(mut classes: Map<str, Class>, name: str, first: u64, mut next: u64) {
+    let own = next
+    next += 1
+    let below = first + (if classes.get_view(name) is .Some(c) { c.count } else { 0 })
+    for k in classes.keys() { if classes.get_view(k) is .Some(c) && c.parent == name { number_classes(mut classes, k, below, mut next) } }
+    let _ = classes.modify(name) { c =>
+        c.first = first
+        c.number = own
+        c.last = next - 1
+    }
+}
+
+/// The class of each kind of entity, by id. Mojang's own classes say so, and how many entries it must have.
+priv fn kinds(classes: Map<str, Class>) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } fails { Bad, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let java = std.sys.command("java")
+    let jars = "vanilla/versions/26.4.1/server-26.4.1.jar"
+    for f in under(".cache/vanilla/libraries")? { jars.push(":${f[7..]}") }
+    java.args = ["-cp", jars, "../tools/gen/Kinds.java"]
+    // Mojang's code writes a log where it runs.
+    java.cwd = ".cache"
+    let run = std.sys.Process.run(java) catch { std.sys.Nonzero { .. } => fail Bad { what: "gen/Kinds.java failed" }, e => fail e }
+    let ids = by_id(read_json(".cache/vanilla/out/reports/registries.json")?.get("minecraft:entity_type") catch { _ => fail Bad { what: "no entities" } })?
+    let out = Vec.filled(ids.len(), 0u64)
+    let found: u64 = 0
+    for line in run.stdout.lines() {
+        let words = line.split(" ")
+        for w in words[2..] {
+            let name = w.clone()
+            for r in RENAMED.split(" ") { if r.starts_with("$w=") { name = r.split("=")[1].clone() } }
+            let .Some(c) = classes.get_view(name) else { continue }
+            if "${c.first + c.count}" != words[1] { fail Bad { what: "${words[0]} has ${words[1]} metadata entries, but $name has ${c.first + c.count}" } }
+            for i in 0..ids.len() { if plain(ids[i]) == words[0] { out[i] = c.number } }
+            found += 1
+            break
+        }
+    }
+    if found != ids.len() { fail Bad { what: "only $found of ${ids.len()} entities have a class" } }
+    out
+}
+
+/// The jars anywhere under a folder.
+priv fn under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if e.name.ends_with(".jar") { out.push("$dir/${e.name}") } else { for f in under("$dir/${e.name}")? { out.push(f.clone()) } }
+    }
+    out
+}
+
+/// The words of the line in `BETTER` about this entry, after its name.
+priv fn better(e: Entry) -> Vec<str> {
+    for line in BETTER.lines() {
+        let words = line.split(" ")
+        let at = words[0].split(".")
+        if at.len() < 2 || at[0] != e.class { continue }
+        if at[1] == e.name || (at[1].ends_with("*") && e.name.starts_with(at[1][..at[1].len() - 1])) { return words.slice(1, words.len()) }
+    }
+    []
+}
+
+priv fn add_case(mut cases: Map<str, Case>, e: Entry, all: Vec<Entry>, classes: Map<str, Class>) fails { Bad } {
+    let words = better(e)
+    if !words.is_empty() && words[0] == "-" { return }
+    let lower_name = lower(e.name)
+    for start in ["is_", "has_"] { if lower_name.starts_with(start) { lower_name = lower_name[start.len()..].clone() } }
+    let name = if words.is_empty() { camel(lower_name) } else { words[0].clone() }
+    let (ty, value) = ("bool", "v")
+    if e.call == "index" {
+        value = ""
+        for i in 0..KINDS_OF_VALUE.len() { if KINDS_OF_VALUE[i].0 == e.args[1] {
+            ty = KINDS_OF_VALUE[i].1.clone()
+            value = KINDS_OF_VALUE[i].2.clone()
+        } }
+    }
+    if words.len() > 2 {
+        ty = words[1].clone()
+        value = std.text.join(words.slice(2, words.len()), " ")
+    }
+    if value.is_empty() { fail Bad { what: "no type for ${e.class}.${e.name}" } }
+    value = value.replace("$", "v")
+    let c = classes.get(e.class) catch { _ => fail Bad { what: "no class ${e.class}" } }
+    let index = c.first + e.index
+    let put = "m.put($index, $value)"
+    if e.call != "index" {
+        // The bits that are on until someone sets one of them.
+        let usual: u64 = 0
+        for x in all { if x.class == e.class && x.index == e.index && x.call == "bitMask" && x.args[2] == "true" { usual |= hex(x.args[1]) } }
+        put = if e.call == "bitMask" { "m.bits($index, ${hex(e.args[1])}, if v { ${hex(e.args[1])} } else { 0 }, $usual)" } else {
+            "m.bits($index, ${hex(e.args[1])}, ($value << ${e.args[2]}).to_u8(), $usual)"
+        }
+    }
+    if !cases.contains(name) { cases.insert(name.clone(), Case { ty: ty.clone(), of: [], arms: [] }) }
+    if cases.get_view(name) is .Some(had) && had.ty != ty { fail Bad { what: "$name is both ${had.ty} and $ty" } }
+    let _ = cases.modify(name) { x =>
+        x.of.push(e.class.clone())
+        x.arms.push("if c >= ${c.number} && c <= ${c.last} { $put }")
+    }
+}
+
+/// Some value of a type that a `Detail` holds.
+priv fn sample(ty: str) -> str fails { Bad } {
+    if ty.starts_with("Option<") { return ".Some(${sample(ty[7..ty.len() - 1].clone())?})" }
+    match ty {
+        "bool" => "true", "i8" | "i32" | "i64" | "u8" => "1", "f32" => "1.0", "str" => "\"say hi\"", "mc.Text" => "mc.Text.of(\"sign\")", "mc.Vec3" => "mc.Vec3.new(1.0, 2.0, 3.0)",
+        "mc.BlockPos" => "mc.BlockPos.new(1, 2, 3)", "mc.Face" => ".Up", "std.Uuid" => "std.Uuid { hi: 1, lo: 2 }", "mc.Block" => "mc.block.STONE",
+        "Stack" => "bloodyhell.Stack { item: mc.item.EGG, count: 1 }", "EntityId" => "bloodyhell.EntityId { raw: 1 }", "Quaternion" | "Villager" | "Profile" => "bloodyhell.$ty {}",
+        "Particles" => "bloodyhell.Particles { kind: mc.particle.FLAME }",
+        "Brightness" => "bloodyhell.Brightness { block: 15, sky: 15 }", "Horse" => "bloodyhell.Horse { coat: mc.horse_coat.BLACK }",
+        "TropicalFish" => "bloodyhell.TropicalFish { pattern: mc.fish_pattern.CLAYFISH, base: mc.dye.RED, color: mc.dye.BLUE }",
+        _ if ty.starts_with("mc.") => "$ty { id: 1 }",
+        _ => fail Bad { what: "no sample of $ty" },
+    }
+}
+
+priv fn hex(s: str) -> u64 {
+    let n: u64 = 0
+    for c in std.bytes.of_str(s[2..].clone()) { n = n * 16 + (if c >= 'a' { c - 87 } else if c >= 'A' { c - 55 } else { c - '0' }).to_u64() }
+    n
+}
+
+/// Facts about living entities and items in use.
+fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad, zip.Error } {
+    let attributes = std.json.Value.parse_bytes(jar.bytes("$JAR/attribute.json", zip.Options.default())?)?
+    let ids = Vec.filled(members(attributes).len(), "")
+    for k in members(attributes) { if attributes.get_view(k) is .Some(a) { ids[number(a, "id").to_u64()] = k.clone() } }
+    let ranges: Vec<str> = []
+    for k in ids {
+        let .Some(a) = attributes.get_view(k) else { continue }
+        ranges.push("Range { usual: ${float(a, "defaultValue")}, min: ${float(a, "minValue")}, max: ${float(a, "maxValue")}, shown: ${yes(a, "clientSync")} }")
+    }
+    let entities = std.json.Value.parse_bytes(jar.bytes("$JAR/entity_type.json", zip.Options.default())?)?
+    let kinds = Vec.filled(members(entities).len(), "")
+    for k in members(entities) { if entities.get_view(k) is .Some(e) { kinds[number(e, "id").to_u64()] = k.clone() } }
+    let (bases, starts, seats): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for k in kinds {
+        starts.push("${bases.len()}")
+        let .Some(e) = entities.get_view(k) else { continue }
+        seats.push("(${height(e, "PASSENGER", float(e, "height"))}, ${height(e, "VEHICLE", "0.0")})")
+        let .Some(own) = e.get_view("defaultAttributes") else { continue }
+        for i in 0..ids.len() {
+            let .Some(a) = attributes.get_view(ids[i]) else { continue }
+            if own.get_view(ids[i]).is_some() && float(own, ids[i]) != float(a, "defaultValue") { bases.push("($i, ${float(own, ids[i])})") }
+        }
+    }
+    starts.push("${bases.len()}")
+    let items = std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?
+    let ticks = Vec.filled(members(items).len(), "0")
+    let own: Vec<Vec<str>> = Vec.filled(ticks.len(), [])
+    for k in members(items) {
+        let .Some(x) = items.get_view(k) else { continue }
+        let .Some(parts) = x.get_view("components") else { continue }
+        if parts.get_view("minecraft:attribute_modifiers") is .Some(.List { items: ms }) { for i in 0..ms.len() {
+            let m = ms[i]
+            // Horses' armor has no place here.
+            let slot = "any mainhand offhand feet legs chest head".split(" ").index_of(text(m, "slot")) catch { _ => continue }
+            let attribute = ids.index_of(text(m, "type")) catch { _ => continue }
+            own[number(x, "id").to_u64()].push("($attribute, $slot, ${float(m, "amount")}, ${text(m, "operation") == "add_multiplied_total"}, \"${text(m, "id")}\")")
+        } }
+        // Vanilla keeps the time of the last ones in code. They are held until let go.
+        let held = "bow trident spyglass brush crossbow".split(" ").contains(plain(k))
+        if parts.get_view("minecraft:consumable") is .Some(c) {
+            let seconds = if c.get_view("consume_seconds") is .Some(s) { s.as_f64() ?? 1.6 } else { 1.6 }
+            let hungry = if parts.get_view("minecraft:food") is .Some(f) { !yes(f, "can_always_eat") } else { false }
+            ticks[number(x, "id").to_u64()] = "${(seconds * 20.0 + 0.5).to_u64() + (if hungry { 16384 } else { 0 })}"
+        } else if held || parts.get_view("minecraft:blocks_attacks").is_some() || parts.get_view("minecraft:kinetic_weapon").is_some() || parts.get_view("minecraft:instrument").is_some() {
+            ticks[number(x, "id").to_u64()] = "65535"
+        }
+    }
+    let damage = std.json.Value.parse_bytes(jar.bytes("$JAR/damage_type.json", zip.Options.default())?)?
+    let kinds_of_damage = members(damage)
+    kinds_of_damage.sort()
+    let messages = [if damage.get_view(k) is .Some(d) { "\"${text(d, "message_id")}\"" } else { "" } for k in kinds_of_damage]
+    let effects = std.json.Value.parse_bytes(jar.bytes("$JAR/mob_effect.json", zip.Options.default())?)?
+    let colors = Vec.filled(members(effects).len(), "0")
+    for k in members(effects) { if effects.get_view(k) is .Some(e) { colors[number(e, "id").to_u64()] = "${number(e, "color")}" } }
+    let o = "namespace mc.data\n\n/// By `mc.Attribute`.\npub const RANGES: [Range; ${ranges.len()}] = ${array(ranges)}\n\n"
+    o.push("/// Attributes of a kind of entity that aren't the usual ones. `BASE` says where those of each kind start.\npub const BASES: [(u16, f64); ${bases.len()}] = ${array(bases)}\n\n")
+    o.push("pub const BASE: [u16; ${starts.len()}] = ${array(starts)}\n\n")
+    o.push("/// How high above its feet a kind carries a rider, and sits itself.\npub const SEATS: [(f32, f32); ${seats.len()}] = ${array(seats)}\n\n")
+    o.push("/// Ticks it takes to eat or drink an item, plus 16384 if only the hungry can. 65535 can be used until let
+/// go, 0 can't be held in use.\npub const USE_TICKS: [u16; ${ticks.len()}] = ${array(ticks)}\n\n")
+    let (first, modifiers): (Vec<str>, Vec<str>) = (["0"], [])
+    for xs in own {
+        modifiers.append_move(xs.clone())
+        first.push("${modifiers.len()}")
+    }
+    o.push("/// What items do to attributes by themselves: which one, worn where (0 is anywhere, then main hand, off hand, feet, legs, chest and head), how much,\n/// whether that multiplies the total instead of adding, and the modifier's name. `OWN` says where those of each item start.\n")
+    o.push("pub const MODIFIERS: [(u16, u8, f64, bool, str); ${modifiers.len()}] = ${array(modifiers)}\n\npub const OWN: [u16; ${first.len()}] = ${array(first)}\n\n")
+    o.push("/// What follows `death.attack.` for each `mc.DamageType`.\npub const DEATHS: [str; ${messages.len()}] = ${array(messages)}\n\n")
+    o.push("pub const EFFECT_COLORS: [i32; ${colors.len()}] = ${array(colors)}\n")
+    save("pkg/mc/data/generated", "living", o)?
+}
+
+/// Where a kind has its first seat, or `usual` if it doesn't say.
+priv fn height(e: std.json.Value, side: str, usual: str) -> str {
+    let .Some(all) = e.get_view("attachments") else { return usual.clone() }
+    let .Some(of) = all.get_view(side) else { return usual.clone() }
+    let .Some(first) = of.at_view(0) else { return usual.clone() }
+    if first.at_view(1) is .Some(y) { std.text.show(y.as_f64() ?? 0.0) } else { usual.clone() }
+}

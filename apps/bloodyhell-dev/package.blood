@@ -1,0 +1,7 @@
+/// `bloodyhell-dev`: runs a game and reloads its code while players are in.
+/// `ffi` opens the library it has just built, which is the only unsafe code here.
+Package {
+    name: "bloodyhell-dev",
+    entry: "bloodyhell_dev.main",
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "@indirect"], linux: Link { libs: ["dl"] } },
+}

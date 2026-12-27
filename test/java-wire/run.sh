@@ -5,10 +5,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$root/.cache/java-wire-test
 mkdir -p "$work/mc" "$work/java/wire"
 cp -u "$root"/test/java-wire/*.blood "$work/"
-cp -u "$root"/mc/*.blood "$work/mc/"
-cp -u "$root"/java/registry.blood "$work/registry.blood"
-cp -u "$root"/java/generated/registry.blood "$work/synced.blood"
-cp -ru "$root"/java/wire/*.blood "$root/java/wire/generated" "$work/java/wire/"
+cp -u "$root"/pkg/mc/*.blood "$work/mc/"
+cp -u "$root"/pkg/java/registry.blood "$work/registry.blood"
+cp -u "$root"/pkg/java/generated/registry.blood "$work/synced.blood"
+cp -ru "$root"/pkg/java/wire/*.blood "$root/pkg/java/wire/generated" "$work/java/wire/"
 (cd "$work" && "${BLOOD:-blood}" build java_wire_test.main -o java-wire-test >&2)
 if [ "${1:-}" = serve ]; then
   # The registries a client knows can't load without the tags they refer to. Empty ones will do.

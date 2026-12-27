@@ -5,9 +5,9 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work="$root/.cache/bedrock-wire"
 mkdir -p "$work/mc" "$work/bedrock/wire/generated" "$work/wiretest"
-cp -u "$root"/mc/*.blood "$work/mc/"
-cp -u "$root"/bedrock/wire/*.blood "$work/bedrock/wire/"
-cp -u "$root"/bedrock/wire/generated/*.blood "$work/bedrock/wire/generated/"
+cp -u "$root"/pkg/mc/*.blood "$work/mc/"
+cp -u "$root"/pkg/bedrock/wire/*.blood "$work/bedrock/wire/"
+cp -u "$root"/pkg/bedrock/wire/generated/*.blood "$work/bedrock/wire/generated/"
 cp -u "$root"/test/bedrock-wire/*.blood "$work/wiretest/"
 cat > "$work/workspace.blood" <<'W'
 Workspace {

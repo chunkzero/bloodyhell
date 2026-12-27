@@ -1,0 +1,2 @@
+/// `aghast`: worlds in files of our own format, described in `docs/aghast.md`. Optional.
+Package { name: "aghast", caps: [], test_caps: [.Fs, .Scheduler], deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }] }

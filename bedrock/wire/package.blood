@@ -1,1 +1,0 @@
-Package { name: "bedrock.wire", caps: [], deps: [Dep { name: "mc" }] }

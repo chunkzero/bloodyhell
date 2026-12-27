@@ -1,0 +1,73 @@
+/// What Bedrock plays and draws for Java's sounds, particles and world events.
+namespace gen
+
+fn world_events(events: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let o = "namespace mc\n\n/// A sound, particles or both that clients know by a number.\n@derive(Copy, Eq, Hash)\npub struct WorldEvent { pub id: u16 }\n\nnamespace mc.world_event\n\n"
+    for i in 0..events.len() { if events.at_view(i) is .Some(e) { o.push("pub const ${upper(text(e, "name"))}: mc.WorldEvent = mc.WorldEvent { id: ${number(e, "id")} }\n") } }
+    save("pkg/mc/data/generated", "world_event", o)?
+}
+
+fn bedrock_shows(registries: std.json.Value, events: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let map = read_json(".cache/geyser_sounds.json")?
+    let sounds: Vec<str> = []
+    let tuned: Vec<str> = []
+    for name in by_id(registries.get("minecraft:sound_event") catch { _ => fail Bad { what: "no sounds" } })? {
+        let own = text(map, name)
+        if map.get_view(name) is .Some(m) && own.is_empty() {
+            own = text(m, "play_sound")
+            tuned.push("Tuned { sound: ${sounds.len()}, volume: ${float(m, "volume", 1.0)}, pitch: ${float(m, "pitch", 1.0)} }")
+        }
+        sounds.push("\"$own\"")
+    }
+    let o = "namespace bedrock.data\n\n/// The Bedrock sound for each `mc.Sound`. Empty when there is none.\npub const SOUND: [str; ${sounds.len()}] = ${array(sounds)}\n\n"
+    o.push("pub struct Tuned { pub sound: u16, pub volume: f32, pub pitch: f32 }\n\n/// Those that sound right only when played differently.\npub const TUNED: [Tuned; ${tuned.len()}] = ${array(tuned)}\n\n")
+    let drawn = read_json(".cache/geyser_particles.json")?
+    let particles: Vec<str> = []
+    let colors: Vec<str> = []
+    for name in by_id(registries.get("minecraft:particle_type") catch { _ => fail Bad { what: "no particles" } })? {
+        let own = if drawn.get_view(name) is .Some(p) { text(p, "bedrock_id") } else { "" }
+        let color: i64 = -1
+        if drawn.get_view(name) is .Some(p) && p.get_view("color") is .Some(c) {
+            color = c.as_i64() ?? -1
+            if c.get_view("values") is .Some(v) && v.at_view(0) is .Some(first) { color = first.as_i64() ?? -1 }
+        }
+        colors.push("$color")
+        // The rest is in a resource pack of Geyser's.
+        particles.push("\"${if own.starts_with("minecraft:") { own } else { "" }}\"")
+    }
+    o.push("/// The Bedrock particle for each `mc.Particle`. Empty when there is none, or it takes data.\npub const PARTICLE: [str; ${particles.len()}] = ${array(particles)}\n\n")
+    o.push("/// The color some of them have to be told, or -1.\npub const PARTICLE_COLOR: [i32; ${colors.len()}] = ${array(colors)}\n\n")
+    let (levels, noises) = (go_consts("bedrock_level_event.go", "LevelEvent")?, go_consts("bedrock_sound_event.go", "SoundEvent")?)
+    let effects = read_json(".cache/geyser_effects.json")?
+    let played: Vec<str> = []
+    for i in 0..events.len() {
+        let .Some(e) = events.at_view(i) else { continue }
+        let .Some(m) = effects.get_view(upper(text(e, "name"))) else { continue }
+        let name = text(m, "name")
+        let what = match text(m, "type") {
+            "soundLevel" => if levels.get_cloned(flat(name)) is .Some(id) { "level: $id" } else { "" },
+            "soundEvent" => if noises.get_cloned(flat(name)) is .Some(id) { "event: $id, actor: \"${text(m, "identifier")}\"" } else { "" },
+            "playSound" => "sound: \"$name\", volume: ${float(m, "volume", 1.0)}, pitch: ${float(m, "pitch_add", 1.0)}",
+            _ => "",
+        }
+        if !what.is_empty() { played.push("\n    Played { world_event: ${number(e, "id")}, $what }") }
+    }
+    o.push("/// A level event, the sound of an event or a sound by its name.\n")
+    o.push("pub struct Played { pub world_event: u16, pub level: i32 = 0, pub event: str = \"\", pub actor: str = \"\", pub sound: str = \"\", pub volume: f32 = 1.0, pub pitch: f32 = 1.0 }\n\n")
+    o.push("/// What Bedrock plays for the world events that are sounds.\npub const PLAYED: [Played; ${played.len()}] = ${array(played)}\n")
+    save("pkg/bedrock/generated", "shows", o)?
+}
+
+/// `Name = value` lines of gophertunnel's packets, which has the only list of these.
+priv fn go_consts(file: str, prefix: str) -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Map<str, str> = Map.new()
+    for line in std.sys.Fs.read_text(".cache/$file")?.split("\n") {
+        let parts = line.split("=")
+        let name = parts[0].trim()
+        if parts.len() == 2 && name.starts_with(prefix) { out.insert(flat(name[prefix.len()..].clone()), parts[1].trim()) }
+    }
+    out
+}
+
+/// `EXTINGUISH_FIRE` and `ExtinguishFire` alike.
+priv fn flat(name: str) -> str { lower(name).replace("_", "") }

@@ -8,7 +8,7 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 
 | | |
 |---|---|
-| `just gen` | downloads pinned data and writes every `generated/` folder; needs Java. Run it once per checkout and after changing `gen/` or a `.schema` |
+| `just gen` | downloads pinned data and writes every `generated/` folder; needs Java. Run it once per checkout and after changing `tools/gen/` or a `.schema` |
 | `just share PATH` | links another checkout's downloads into this one |
 | `blood check`, `blood test PACKAGE` | |
 | `just dev room` | runs `examples/room` and reloads it on save. `HOST=ADDRESS` lets others than this machine join |
@@ -16,34 +16,42 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 | `test/alone COMMAND` | runs it in a network of its own, so checkouts can test at the same time |
 | `test/java/run.sh`, `test/bedrock/run.sh` | the independent clients and packet decoders behind it |
 
-## Modules
+## Layout
 
-Each may use only what is listed. The core knows neither edition, and the editions don't know each other, so a game leaves one out by not depending on it.
+Blood's own repository is the model, and its [style guide](https://github.com/anomalyco/blood/blob/main/docs/style.md) decides what isn't said here. A folder with a `package.blood` is a package, and `a.b` is in `a/b/`.
 
-| Folder | Package | Holds | May use |
-|---|---|---|---|
-| `mc/` | `mc` | bytes, NBT, text, positions | |
-| `data/` | `mc.data` | blocks, items, entity kinds and other registries | `mc` |
-| `core/` | `bloodyhell` | the server: worlds, entities, players, events | `mc`, `mc.data` |
-| `aghast/` | `aghast` | worlds in files, `docs/aghast.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
-| `anvil/` | `anvil` | vanilla's worlds, read and written, and Polar files, read. Used like `aghast/` | `mc`, `mc.data`, `bloodyhell` |
-| `java/wire/`, `bedrock/wire/` | `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
-| `bedrock/net/` | `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
-| `java/`, `bedrock/` | `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |
-| `web/` | `web` | HTTPS requests off the tick, for games that check accounts | |
-| `kit/` | `bloodyhell.kit` | a server without sockets, for a game's tests | `mc`, `mc.data`, `bloodyhell` |
-| `dev/` | `bloodyhell.dev` | the live reload host | |
-| `gen/` | `gen` | the generator, a workspace of its own | `mc` |
+| Folder | Holds |
+|---|---|
+| `pkg/` | what games use |
+| `apps/` | programs: folder and package in kebab-case, `main` in `main.blood` |
+| `examples/` | games, one for each part of the library |
+| `tools/gen/` | the generator |
+| `test/` | clients and tests that aren't only Blood. Blood's tests are in `*_tests.blood` beside the code |
+
+Each package may use only what is listed. The core knows neither edition, and the editions don't know each other, so a game leaves one out by not depending on it.
+
+| Package | Holds | May use |
+|---|---|---|
+| `mc` | bytes, NBT, text, positions | |
+| `mc.data` | blocks, items, entity kinds and other registries | `mc` |
+| `bloodyhell` | the core: worlds, entities, players, events | `mc`, `mc.data` |
+| `bloodyhell.kit` | a server without sockets, for a game's tests | `mc`, `mc.data`, `bloodyhell` |
+| `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
+| `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
+| `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |
+| `aghast` | worlds in files, `docs/aghast.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
+| `anvil` | vanilla's worlds, read and written, and Polar files, read. Used like `aghast` | `mc`, `mc.data`, `bloodyhell` |
+| `web` | HTTPS requests off the tick, for games that check accounts | |
 
 ## Rules
 
 - A turn is `front.receive`, `server.tick`, `front.flush`, `server.clear`. Rest with `bedrock.rest(server.rest())`: a plain sleep loses Bedrock datagrams. The core posts an `Update` once and players hold places in the list; a front end encodes each update once for all its players.
 - Events are matched, not registered: a running game's state has to be plain data (`std.Storable`), or it can't survive a reload.
 - Nothing from a client may trap, because a trap ends the server. Read with the `Option` readers, bound every count, and check indexes.
-- Unsafe code only in `dev/host.blood`. Say so in the report if that ever changes.
-- Repetitive code comes from `gen/` or a schema. Handwritten lines are a budget.
+- Unsafe code only in `apps/bloodyhell-dev`. Say so in the report if that ever changes.
+- Repetitive code comes from `tools/gen/` or a schema. Handwritten lines are a budget.
 - Judge packets with the clients in `test/`, never with our own readers. A bot is not a real client; say which one was used.
-- Never commit Mojang's or Microsoft's files or what is extracted from them. New inputs go into `gen/main.blood` with a hash, and into `docs/data-licenses.md`.
+- Never commit Mojang's or Microsoft's files or what is extracted from them. New inputs go into `tools/gen/main.blood` with a hash, and into `docs/data-licenses.md`.
 - Bugs and gaps in Blood go into `docs/blood-gaps.md`.
 - Tests bind to 127.0.0.1 and never to port 25565.
 - A slower reload is a bug. Put a game's event code in a plain function that the `impl` calls.

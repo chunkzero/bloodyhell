@@ -1,1 +1,0 @@
-Package { name: "aghast", caps: [], test_caps: [.Fs, .Scheduler], deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }] }

@@ -1,5 +1,0 @@
-Package {
-    name: "web",
-    caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler],
-    deps: [Dep { name: "http", source: .Blood, caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler] }],
-}

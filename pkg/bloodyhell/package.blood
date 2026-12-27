@@ -1,0 +1,2 @@
+/// `bloodyhell`: the server: worlds, entities, players and events. It knows neither edition.
+Package { name: "bloodyhell", caps: [], deps: [Dep { name: "mc" }, Dep { name: "mc.data" }] }

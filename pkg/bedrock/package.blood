@@ -1,0 +1,6 @@
+/// `bedrock`: the front end for Bedrock players: connections, server updates to packets, packets to server calls.
+Package {
+    name: "bedrock",
+    caps: [.Net, .Clock, .Random, .Fs],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "bedrock.wire" }, Dep { name: "bedrock.net", caps: [.Net, .Clock, .Random, .Fs] }],
+}

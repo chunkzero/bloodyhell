@@ -1,0 +1,281 @@
+/// What Bedrock calls Java's things, and the packets that tell a joining client about the vanilla game.
+namespace gen
+
+/// The Bedrock block for each Java state, as its place in Bedrock's own list of states.
+fn bedrock_blocks(states: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
+    let palette = read_json(".cache/bedrock_blockStates.json")?
+    let named: Map<str, Vec<u64>> = Map.new()
+    for i in 0..palette.len() {
+        let .Some(p) = palette.at_view(i) else { continue }
+        let name = text(p, "name")
+        if !named.contains(name) { named.insert(name.clone(), []) }
+        let _ = named.modify(name) { mut v => v.push(i) }
+    }
+    let maps = list(read_nbt("geyser_blocks.nbt", .Big)?, "bedrock_mappings")
+    let out: Vec<str> = []
+    let kinds: Vec<str> = []
+    for i in 0..maps.len() {
+        let name = if maps[i].get_view("bedrock_identifier") is .Some(n) { plain(n.as_str() ?? "") } else { states[i].clone() }
+        let found: Vec<u64> = []
+        for at in named.get_cloned(name) ?? [] {
+            if palette.at_view(at) is .Some(p) && same_state(p, maps[i]) { found.push(at) }
+        }
+        if found.len() != 1 { fail Bad { what: "${states[i]} state $i matches ${found.len()} Bedrock states of $name" } }
+        out.push("${found[0]}")
+        if i == 0 || states[i] != states[i - 1] { kinds.push("\"minecraft:$name\"") }
+    }
+    save("pkg/bedrock/generated", "blocks", "namespace bedrock.data\n\npub const BLOCKS: [u16; ${out.len()}] = ${array(out)}\n\n/// By Java's kinds of blocks.\npub const BLOCK_NAMES: [str; ${kinds.len()}] = ${array(kinds)}\n")?
+}
+
+priv fn same_state(p: std.json.Value, m: mc.Nbt) -> bool {
+    let .Some(want) = m.get_view("state") else { return true }
+    let .Compound(es) = want else { return false }
+    let .Some(states) = p.get_view("states") else { return false }
+    for i in 0..es.len() {
+        let .Some(have) = states.get_view(es[i].0) else { return false }
+        let .Some(v) = have.get_view("value") else { return false }
+        let ok = if es[i].1 is .Str(s) { v.as_str() == .Some(s.clone()) } else { v.as_i64() == .Some(whole(es[i].1)) }
+        if !ok { return false }
+    }
+    true
+}
+
+fn bedrock_items(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
+    let .Compound(items) = read_nbt("bedrock_items.nbt", .Var)? else { fail Bad { what: "bedrock_items.nbt has no items" } }
+    let map = read_json(".cache/geyser_items.json")?
+    items.sort_by { a, b => whole_at(a.1, "runtime_id").cmp(whole_at(b.1, "runtime_id")) }
+    let ids: Map<str, i64> = Map.new()
+    let packet = std.bytes.Bytes.new()
+    mc.put_varint(mut packet, items.len().to_i32())
+    for i in 0..items.len() {
+        let id = whole_at(items[i].1, "runtime_id")
+        ids.insert(items[i].0.clone(), id)
+        mc.put_string(mut packet, items[i].0)
+        packet.push_u16_le(id.to_u16())
+        packet.push_byte(whole_at(items[i].1, "component_based").to_u8())
+        mc.put_zigzag32(mut packet, whole_at(items[i].1, "version").to_i32())
+        put_member(mut packet, items[i].1, "data")
+    }
+    let of: Vec<str> = []
+    let data: Vec<str> = []
+    for name in by_id(registries.get("minecraft:item") catch { _ => fail Bad { what: "no items" } })? {
+        let .Some(m) = map.get_view(name) else { fail Bad { what: "$name has no Bedrock item" } }
+        let .Some(id) = ids.get_cloned(text(m, "bedrock_identifier")) else { fail Bad { what: "$name maps to an unknown Bedrock item" } }
+        of.push("$id")
+        data.push("${number(m, "bedrock_data")}")
+    }
+    let o = "namespace bedrock.data\n\n/// The Bedrock item for each Java item, and its damage value.\n"
+    o.push("pub const ITEM: [i16; ${of.len()}] = ${array(of)}\n\npub const ITEM_DATA: [u8; ${data.len()}] = ${array(data)}\n\n")
+    o.push("/// Bedrock's own items.\npub const ITEM_NAMES: [str; ${items.len()}] = ${array(["\"${plain(x.0)}\"" for x in items])}\n\n")
+    o.push("pub const ITEM_IDS: [i16; ${items.len()}] = ${array(["${whole_at(x.1, "runtime_id")}" for x in items])}\n\n")
+    o.push(byte_const("The body of item_registry.", "ITEM_REGISTRY", packet))
+    save("pkg/bedrock/generated", "items", o)?
+}
+
+/// The same for potions, whose places are an item's damage value.
+const POTIONS: str = "water mundane long_mundane thick awkward night_vision long_night_vision invisibility long_invisibility leaping long_leaping strong_leaping fire_resistance long_fire_resistance swiftness long_swiftness strong_swiftness slowness long_slowness water_breathing long_water_breathing healing strong_healing harming strong_harming poison long_poison strong_poison regeneration long_regeneration strong_regeneration strength long_strength strong_strength weakness long_weakness wither turtle_master long_turtle_master strong_turtle_master slow_falling long_slow_falling strong_slowness wind_charged weaving oozing infested"
+
+/// Bedrock's enchantments in the order of their ids, by Java's names.
+const ENCHANTMENTS: str = "protection fire_protection feather_falling blast_protection projectile_protection thorns respiration depth_strider aqua_affinity sharpness smite bane_of_arthropods knockback fire_aspect looting efficiency silk_touch unbreaking fortune power punch flame infinity luck_of_the_sea lure frost_walker mending binding_curse vanishing_curse impaling riptide loyalty channeling multishot piercing quick_charge soul_speed swift_sneak wind_burst density breach lunge"
+
+/// The creative inventory in Bedrock's order, as Java items. What Java can't name by item and enchantment alone is left out.
+fn bedrock_creative(registries: std.json.Value, enchantments: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
+    let map = read_json(".cache/geyser_items.json")?
+    let java: Map<(str, i64), u64> = Map.new()
+    let names = by_id(registries.get("minecraft:item") catch { _ => fail Bad { what: "no items" } })?
+    for i in 0..names.len() {
+        let .Some(m) = map.get_view(names[i]) else { continue }
+        let key = (text(m, "bedrock_identifier"), number(m, "bedrock_data"))
+        // Where Bedrock has one item for several of Java's, the one with the same name is it.
+        if !java.contains(key) || names[i] == key.0 { java.insert(key, i) }
+    }
+    let file = read_nbt("bedrock_creative.nbt", .Var)?
+    let bedrock = ENCHANTMENTS.split(" ")
+    let potions = POTIONS.split(" ")
+    let groups = ["(${whole_at(g, "category")}, \"${text_at(g, "name")}\", ${icon(java, g)})" for g in list(file, "groups")]
+    let items: Vec<str> = []
+    for x in list(file, "items") {
+        let .Some(item) = java.get_cloned((text_at(x, "name"), whole_at(x, "meta"))) else { continue }
+        let (enchantment, level): (u64, i64) = (0, 0)
+        if x.get_view("nbt") is .Some(n) {
+            let ench = list(n, "ench")
+            if ench.len() != 1 { continue }
+            level = whole_at(ench[0], "lvl")
+            let name = bedrock[whole_at(ench[0], "id").to_u64()]
+            for i in 0..enchantments.len() { if enchantments[i] == name { enchantment = i } }
+        }
+        items.push("(${whole_at(x, "group_index")}, $item, $enchantment, $level)")
+    }
+    let ids: Vec<str> = []
+    for e in enchantments {
+        let id = 255u64
+        for i in 0..bedrock.len() { if bedrock[i] == e { id = i } }
+        ids.push("$id")
+    }
+    let brews: Vec<str> = []
+    for p in by_id(registries.get("minecraft:potion") catch { _ => fail Bad { what: "no potions" } })? {
+        let id = 0u64
+        for i in 0..potions.len() { if potions[i] == plain(p) { id = i } }
+        brews.push("$id")
+    }
+    let o = "namespace bedrock.data\n\n/// Bedrock's id for each `mc.Potion`, or 0 for water when it has none.\npub const POTION: [u8; ${brews.len()}] = ${array(brews)}\n\n/// Bedrock's id for each `mc.Enchantment`, or 255 when it has none.\npub const ENCHANTMENT: [u8; ${ids.len()}] = ${array(ids)}\n\n"
+    o.push("/// The groups of the creative inventory: tab, name, and the Java item shown for it.\n")
+    o.push("pub const CREATIVE_GROUPS: [(u8, str, u16); ${groups.len()}] = ${array(groups)}\n\n")
+    o.push("/// The creative inventory: group, Java item, and the enchantment of a book with its level, or 0.\n")
+    o.push("pub const CREATIVE: [(u8, u16, u8, u8); ${items.len()}] = ${array(items)}\n")
+    save("pkg/bedrock/generated", "creative", o)?
+}
+
+priv fn icon(java: Map<(str, i64), u64>, group: mc.Nbt) -> u64 {
+    if group.get_view("icon") is .Some(i) { java.get((text_at(i, "name"), whole_at(i, "meta"))) ?? 0 } else { 0 }
+}
+
+fn bedrock_join(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let blocks = std.bytes.Bytes.new()
+    let found = list(read_nbt("bedrock_vanilla_blocks.nbt", .Little)?, "blocks")
+    mc.put_varint(mut blocks, found.len().to_i32())
+    for b in found {
+        put_member(mut blocks, b, "name")
+        put_member(mut blocks, b, "components")
+    }
+    let shapes = std.bytes.Bytes.new()
+    put_plain(mut shapes, read_nbt("bedrock_voxel_shapes.nbt", .Var)?)
+    let o = "namespace bedrock.data\n\n"
+    o.push(byte_const("The `blocks` of start_game: the vanilla blocks a client only knows when told.", "VANILLA_BLOCKS", blocks))
+    o.push(byte_const("The body of voxel_shapes.", "VOXEL_SHAPES", shapes))
+    o.push(byte_const("The body of available_actor_identifiers.", "ACTORS", std.sys.Fs.read(".cache/bedrock_actors.nbt")?))
+    o.push(byte_const("The body of biome_definition_list.", "BIOMES", biome_packet(read_json(".cache/bedrock_biomes.json")?)))
+    let actors = actor_names(by_id(registries.get("minecraft:entity_type") catch { _ => fail Bad { what: "no entities" } })?)?
+    o.push("/// The Bedrock entity for each `mc.EntityKind`, or the one that comes closest. Empty when there is none.\n")
+    o.push("pub const ACTOR: [str; ${actors.len()}] = ${array(["\"$a\"" for a in actors])}\n\n")
+    let biomes = files(".cache/vanilla/out/data/minecraft/worldgen/biome", "")?
+    biomes.sort()
+    let map = read_json(".cache/geyser_biomes.json")?
+    let ids: Vec<str> = []
+    for name in biomes {
+        let .Some(b) = map.get_view("minecraft:$name") else { fail Bad { what: "$name has no Bedrock biome" } }
+        ids.push("${number(b, "bedrock_id")}")
+    }
+    o.push("/// Bedrock's id for each `mc.Biome`.\npub const BIOME: [u16; ${ids.len()}] = ${array(ids)}\n\n")
+    save("pkg/bedrock/generated", "join", o)?
+}
+
+/// Names and tags are places in a list of strings at the end of the packet.
+priv fn biome_packet(biomes: std.json.Value) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    let strings: Vec<str> = []
+    let keys = members(biomes)
+    mc.put_varint(mut o, keys.len().to_i32())
+    for key in keys {
+        let .Some(b) = biomes.get_view(key) else { continue }
+        o.push_u16_le(place(mut strings, key))
+        // A vanilla biome has no id here, because the client knows it.
+        o.push_u16_le(0xffff)
+        for part in ["temperature", "downfall", "foliageSnow", "depth", "scale"] {
+            o.push_u32_le((if b.get_view(part) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }).to_f32().to_bits())
+        }
+        for part in ["b", "g", "r", "a"] { o.push_byte(if b.get_view("mapWaterColor") is .Some(c) { number(c, part).to_u8() } else { 0 }) }
+        mc.put_bool(mut o, yes(b, "rain"))
+        mc.put_bool(mut o, true)
+        let tags = if b.get_view("tags") is .Some(ts) { [string_at(ts, i) for i in 0..ts.len()] } else { [] }
+        mc.put_varint(mut o, tags.len().to_i32())
+        for t in tags { o.push_u16_le(place(mut strings, t)) }
+        // What a client would need to generate chunks itself.
+        mc.put_bool(mut o, false)
+    }
+    mc.put_varint(mut o, strings.len().to_i32())
+    for s in strings { mc.put_string(mut o, s) }
+    o
+}
+
+priv fn string_at(v: std.json.Value, i: u64) -> str { if v.at_view(i) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn place(mut known: Vec<str>, s: str) -> u16 {
+    for i in 0..known.len() { if known[i] == s { return i.to_u16() } }
+    known.push(s.clone())
+    (known.len() - 1).to_u16()
+}
+
+/// Geyser's source holds the only list of entities that Bedrock names differently: `EntityType.EVOKER`
+/// is followed by `bedrockIdentifier("...")`, or by the definition of a stand-in when Bedrock lacks it.
+priv fn actor_names(kinds: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
+    let known = [text_at(e, "id") for e in list(read_nbt("bedrock_actors.nbt", .Var)?, "idlist")]
+    let parts = std.sys.Fs.read_text(".cache/geyser_entities.java")?.split("EntityType.")
+    let out: Vec<str> = []
+    for kind in kinds {
+        let own = upper(kind)
+        let name = kind.clone()
+        for p in parts {
+            if !p.starts_with("$own)") { continue }
+            if after(p, "bedrockIdentifier(\"", "\"") is .Some(id) { name = id } else if !known.contains(name) {
+                if after(p, "BedrockEntityDefinitions.", ")") is .Some(id) { name = "minecraft:${lower(id)}" }
+            }
+        }
+        if name.ends_with("_boat") || name.ends_with("_raft") { name = if name.contains("_chest_") { "minecraft:chest_boat" } else { "minecraft:boat" } }
+        out.push(if known.contains(name) { name } else { "" })
+    }
+    out
+}
+
+/// What stands between two marks.
+fn after(s: str, from: str, to: str) -> Option<str> {
+    let parts = s.split(from)
+    if parts.len() < 2 { .None } else { .Some(parts[1].split(to)[0].clone()) }
+}
+
+fn lower(s: str) -> str {
+    let o = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(s) { o.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    o.into_str_lossy()
+}
+
+/// A const as a byte string, which compiles much faster than an array of numbers.
+fn byte_const(doc: str, name: str, bytes: [u8]) -> str {
+    let digits = b"0123456789abcdef"
+    let o = std.bytes.Bytes.new()
+    for c in bytes {
+        if c == '"' || c == '\\' { o.push_byte('\\') }
+        if c >= ' ' && c <= '~' { o.push_byte(c) } else {
+            o.push_str("\\x")
+            o.push_byte(digits[c >> 4])
+            o.push_byte(digits[c & 15])
+        }
+    }
+    "/// $doc\npub const $name: [u8; ${bytes.len()}] = b\"${o.into_str_lossy()}\"\n\n"
+}
+
+priv fn read_nbt(file: str, form: mc.NbtForm) -> mc.Nbt needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
+    let raw = std.sys.Fs.read(".cache/$file")?
+    if raw[0] == 0x1f { raw = std.compress.gzip.decompress(raw, 100_000_000) catch { _ => fail Bad { what: "$file is damaged" } } }
+    let r = std.bytes.Reader.new(raw)
+    let .Some(root) = mc.get_named_nbt(mut r, form) else { fail Bad { what: "$file is damaged" } }
+    root
+}
+
+priv fn list(n: mc.Nbt, key: str) -> Vec<mc.Nbt> { if n.get_view(key) is .Some(x) && x is .List(xs) { xs.clone() } else { [] } }
+
+priv fn text_at(n: mc.Nbt, key: str) -> str { if n.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn whole(n: mc.Nbt) -> i64 { match n { .Byte(v) => v.to_i64(), .Short(v) => v.to_i64(), .Int(v) => v.to_i64(), _ => -1 } }
+
+priv fn whole_at(n: mc.Nbt, key: str) -> i64 { if n.get_view(key) is .Some(x) { whole(x) } else { 0 } }
+
+/// Strings as packets have them, and compounds as NBT inside a packet.
+priv fn put_member(mut o: std.bytes.Bytes, n: mc.Nbt, key: str) {
+    let .Some(x) = n.get_view(key) else { return }
+    if x is .Str(s) { mc.put_string(mut o, s) } else { x.put_named(mut o, .Var) }
+}
+
+/// Writes the values alone, without names and tags: the files have the fields in the packet's order.
+priv fn put_plain(mut o: std.bytes.Bytes, n: mc.Nbt) {
+    match n {
+        .Compound(es) => for i in 0..es.len() { put_plain(mut o, es[i].1) },
+        .List(xs) => {
+            mc.put_varint(mut o, xs.len().to_i32())
+            for x in xs { put_plain(mut o, x) }
+        }
+        .Bytes(b) => mc.put_bytes(mut o, b),
+        .Str(s) => mc.put_string(mut o, s),
+        _ => n.put_body(mut o, .Little),
+    }
+}

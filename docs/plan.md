@@ -6,7 +6,7 @@ The bar is to manage at least what Minestom's core manages, with abstractions th
 
 1. **First milestone.** One flat room where a Java 26.4.1 and a Bedrock 1.26.70 player see each other move, chat, place and break blocks, and a code change reaches the running room.
 2. **Stage 1, 2 and 3** of the checklist.
-3. **A world format of its own**, in stage 2, as an optional module. It is `aghast/`, described in [aghast.md](aghast.md).
+3. **A world format of its own**, in stage 2, as an optional module. It is `pkg/aghast`, described in [aghast.md](aghast.md).
 
 All three are done, as far as bots can tell. Next: real clients.
 

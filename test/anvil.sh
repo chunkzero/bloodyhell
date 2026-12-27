@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compares `anvil/` with vanilla's own code and Polar's own library, then lets a Java and a Bedrock client build in a
-# vanilla world in `examples/anvil` and looks at what was saved. Needs ports 25675 to 25677. The world comes from
+# Compares `pkg/anvil` with vanilla's own code and Polar's own library, then lets a Java and a Bedrock client build in a
+# vanilla world in `examples/saved` and looks at what was saved. Needs ports 25675 to 25677. The world comes from
 # vanilla's server, once: run this with EULA=true if you agree to https://aka.ms/MinecraftEULA.
 source "$(dirname "$0")/shared.bash"
 export LC_ALL=C

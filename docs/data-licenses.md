@@ -1,6 +1,6 @@
 # Data licenses
 
-`just gen` downloads these files, pinned by commit or version and by SHA-256 in [gen/main.blood](../gen/main.blood). Neither they nor the generated code are in this repository.
+`just gen` downloads these files, pinned by commit or version and by SHA-256 in [tools/gen/main.blood](../tools/gen/main.blood). Neither they nor the generated code are in this repository.
 
 | Input | Source | License | What we take |
 | --- | --- | --- | --- |

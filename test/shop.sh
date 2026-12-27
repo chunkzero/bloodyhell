@@ -4,7 +4,7 @@
 # Needs ports 25600 and 25601.
 source "$(dirname "$0")/shared.bash"
 
-${BLOOD:-blood} build bloodyhell.dev.main --dev --export-rt -o .cache/bloodyhell-dev >/dev/null
+${BLOOD:-blood} build bloodyhell_dev.main --dev --export-rt -o .cache/bloodyhell-dev >/dev/null
 touch "$work"/{java,bedrock,host}.log
 .cache/bloodyhell-dev shop 2> "$work/host.log" &
 tries=1200 expect host started

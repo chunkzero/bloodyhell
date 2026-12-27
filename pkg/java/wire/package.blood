@@ -1,0 +1,2 @@
+/// `java.wire`: every Java packet as a type, generated from `java.schema`.
+Package { name: "java.wire", caps: [], deps: [Dep { name: "mc" }] }
