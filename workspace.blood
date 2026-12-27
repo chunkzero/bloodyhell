@@ -3,8 +3,10 @@ Workspace {
         "mc", "data", "core", "java", "java/wire", "bedrock", "bedrock/wire", "bedrock/net", "dev",
         "examples/room",
         "examples/arena",
+        "examples/shop",
         "examples/mobs",
         "examples/commands",
+        "examples/show",
         "test/bedrock-net",
     ]
     toolchain: "0.0.25"

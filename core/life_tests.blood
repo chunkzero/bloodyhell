@@ -18,7 +18,7 @@ impl bloodyhell.Game for Arena {
             }
             .Attack { .. } => "attack", .Interact { .. } => "interact", .UseItem { .. } => "use", .Release { ticks, .. } => "release $ticks", .Consume { .. } => "consume",
             .Hurt { .. } => "hurt", .Die { .. } => "die", .Respawn { .. } => "respawn", .EffectOver { effect, .. } => effect.name(), .Dismount { .. } => "dismount",
-            .Fly { .. } => "fly", .Glide { .. } => "glide", .Hit { .. } => "hit", .Pickup { .. } => "pickup", .Steer { .. } => "steer", .Input { .. } => "input", _ => return .Allow,
+            .Fly { .. } => "fly", .Glide { .. } => "glide", .Hit { .. } => "hit", .Pickup { .. } => "pickup", .Steer { .. } => "steer", .Keys { .. } => "keys", _ => return .Allow,
         }
         g.got.push(what.clone())
         if what == g.deny { .Deny } else { .Allow }
@@ -97,9 +97,9 @@ test "modifiers add, then share, then multiply, within the attribute's limits" {
     s.set_attribute(a, max, .Some(10.0))
     assert health(s, a) == 10.0
     s.add_modifier(a, max, bloodyhell.Modifier { name: "t:a", amount: 2.0 })
-    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:b", amount: 0.5, how: .AddShare })
-    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:c", amount: 1.0, how: .Multiply })
-    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:c", amount: 1.0, how: .Multiply })
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:b", amount: 0.5, how: .MultiplyBase })
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:c", amount: 1.0, how: .MultiplyTotal })
+    s.add_modifier(a, max, bloodyhell.Modifier { name: "t:c", amount: 1.0, how: .MultiplyTotal })
     assert s.attribute(a, max) == 36.0
     s.remove_modifier(a, max, "t:c")
     assert s.attribute(a, max) == 18.0
@@ -239,4 +239,20 @@ test "a shot has an owner, and hits the living but not the dead" {
     let _ = s.launch(a, mc.entity.ARROW, 3.0)
     for _ in 0..3u64 { turn(mut s, mut g) }
     assert g.got.is_empty()
+}
+
+test "what is worn changes attributes while it is worn, and any item can be food" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    let coat = bloodyhell.Stack.of(mc.item.LEATHER_CHESTPLATE).with { x => x.modifiers = [bloodyhell.ItemModifier { attribute: mc.attribute.ARMOR, id: "t:coat", amount: 4.0, worn: .Chest }] }
+    s.set_slot(a, 0, coat)
+    assert s.attribute(a, mc.attribute.ARMOR) == 0.0
+    s.set_slot(a, 38, coat)
+    assert s.attribute(a, mc.attribute.ARMOR) == 4.0
+    s.set_slot(a, 38, bloodyhell.Stack {})
+    assert s.attribute(a, mc.attribute.ARMOR) == 0.0
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.STICK).with { x => x.food = .Some(bloodyhell.Food { nutrition: 2, always: true }) })
+    s.use_item(mut g, a, .Main)
+    for _ in 0..33u64 { turn(mut s, mut g) }
+    assert g.got == ["use", "consume"]
 }

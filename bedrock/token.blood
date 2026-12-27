@@ -54,9 +54,12 @@ priv fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x
 
 priv fn blob(v: std.json.Value, key: str) -> Vec<u8> { (try std.enc.base64_decode_vec(std.bytes.of_str(text(v, key)), .Standard)).ok() ?? [] }
 
+/// Wrong sizes crash the clients of others.
+fn is_image(i: bedrock.wire.Image) -> bool { i.width <= 512 && i.height <= 512 && i.pixels.len() == i.width.to_u64() * i.height.to_u64() * 4 }
+
 priv fn picture(v: std.json.Value, width: str, height: str, data: str) -> bedrock.wire.Image {
     let i = bedrock.wire.Image { width: number(v, width), height: number(v, height), pixels: blob(v, data) }
-    if i.width <= 512 && i.height <= 512 && i.pixels.len() == (i.width * i.height * 4).to_u64() { i } else { bedrock.wire.Image {} }
+    if is_image(i) { i } else { bedrock.wire.Image {} }
 }
 
 /// Other clients draw this, so a picture whose size is a lie would hurt them.

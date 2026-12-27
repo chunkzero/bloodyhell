@@ -76,7 +76,7 @@ func (b *bot) command(verb, rest string) error {
 			return errors.New("expected a slot from 0 to 8")
 		}
 		b.held = int(n[0])
-		item, slot := b.hotbar[b.held], byte(b.held)
+		item, slot := b.win.items[place{0, uint32(b.held)}], byte(b.held)
 		b.send(&packet.MobEquipment{EntityRuntimeID: b.self, NewItem: item, InventorySlot: slot, HotBarSlot: slot})
 		emit("held", fields{"slot": b.held, "item": b.items[item.Stack.NetworkID], "count": item.Stack.Count})
 	case "sneak":
@@ -113,17 +113,17 @@ func (b *bot) command(verb, rest string) error {
 			b.swing(packet.AnimateSwingSourceAttack)
 		}
 		b.send(&packet.InventoryTransaction{TransactionData: &protocol.UseItemOnEntityTransactionData{
-			TargetEntityRuntimeID: target, ActionType: action, HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held],
+			TargetEntityRuntimeID: target, ActionType: action, HotBarSlot: int32(b.held), HeldItem: b.win.items[place{0, uint32(b.held)}],
 			Position: b.pos.Add(mgl32.Vec3{0, eyeHeight}), ClickedPosition: mgl32.Vec3{0, 0.5, 0},
 		}})
 	case "use":
 		b.send(&packet.InventoryTransaction{TransactionData: &protocol.UseItemTransactionData{
 			ActionType: protocol.UseItemActionClickAir, TriggerType: protocol.TriggerTypePlayerInput, BlockFace: 255,
-			HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held], Position: b.pos.Add(mgl32.Vec3{0, eyeHeight}), ClientPrediction: protocol.ClientPredictionSuccess,
+			HotBarSlot: int32(b.held), HeldItem: b.win.items[place{0, uint32(b.held)}], Position: b.pos.Add(mgl32.Vec3{0, eyeHeight}), ClientPrediction: protocol.ClientPredictionSuccess,
 		}})
 	case "release":
 		b.send(&packet.InventoryTransaction{TransactionData: &protocol.ReleaseItemTransactionData{
-			ActionType: protocol.ReleaseItemActionRelease, HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held], HeadPosition: b.pos.Add(mgl32.Vec3{0, eyeHeight}),
+			ActionType: protocol.ReleaseItemActionRelease, HotBarSlot: int32(b.held), HeldItem: b.win.items[place{0, uint32(b.held)}], HeadPosition: b.pos.Add(mgl32.Vec3{0, eyeHeight}),
 		}})
 	case "fly":
 		b.flags = append(b.flags, map[bool]int{true: packet.InputFlagStartFlying, false: packet.InputFlagStopFlying}[rest == "on"])
@@ -151,6 +151,15 @@ func (b *bot) command(verb, rest string) error {
 			}
 		}
 		emit("block", answer)
+	case "skin":
+		pixels := make([]byte, 64*64*4)
+		for i := range pixels {
+			pixels[i] = 0xff
+		}
+		b.send(&packet.PlayerSkin{UUID: uuid.MustParse(b.conn.IdentityData().Identity), Skin: protocol.Skin{
+			SkinID: rest, FullID: rest, SkinImageWidth: 64, SkinImageHeight: 64, SkinData: pixels,
+			SkinResourcePatch: []byte(`{"geometry":{"default":"geometry.humanoid.custom"}}`),
+		}})
 	case "form":
 		id, answer, _ := strings.Cut(rest, " ")
 		form, err := strconv.ParseUint(id, 10, 32)
@@ -168,6 +177,22 @@ func (b *bot) command(verb, rest string) error {
 			return errors.New("expected JSON, close or busy")
 		}
 		b.send(response)
+	case "request":
+		return b.ask(rest)
+	case "inventory":
+		b.send(&packet.Interact{ActionType: packet.InteractActionOpenInventory, TargetEntityRuntimeID: b.self})
+	case "close":
+		b.closeWindow()
+	case "window":
+		b.report()
+	case "throw":
+		n, err := numbers(rest, 1, 1)
+		if err != nil {
+			return err
+		}
+		b.throw(uint16(n[0]))
+	case "offhand":
+		b.send(&packet.PlayerAction{EntityRuntimeID: b.self, ActionType: protocol.PlayerActionSwapOffhand})
 	default:
 		return errors.New("unknown command")
 	}
@@ -270,7 +295,7 @@ func (b *bot) breakBlock(pos protocol.BlockPos, ticks int) {
 	}
 	finish := func(pk *packet.PlayerAuthInput) {
 		act(pk, protocol.PlayerActionPredictDestroyBlock)
-		item := b.hotbar[b.held]
+		item := b.win.items[place{0, uint32(b.held)}]
 		if item.Stack.Count == 0 {
 			return
 		}
@@ -319,7 +344,7 @@ func (b *bot) place(pos protocol.BlockPos, face int32) error {
 		b.swing(packet.AnimateSwingSourceBuild)
 		b.send(&packet.InventoryTransaction{TransactionData: &protocol.UseItemTransactionData{
 			ActionType: protocol.UseItemActionClickBlock, TriggerType: protocol.TriggerTypePlayerInput,
-			BlockPosition: pos, BlockFace: face, HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held],
+			BlockPosition: pos, BlockFace: face, HotBarSlot: int32(b.held), HeldItem: b.win.items[place{0, uint32(b.held)}],
 			Position: pk.Position, ClickedPosition: point, BlockRuntimeID: b.terrain.networkID(clicked),
 			ClientPrediction: protocol.ClientPredictionSuccess,
 		}})

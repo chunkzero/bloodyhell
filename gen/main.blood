@@ -8,7 +8,7 @@ struct Input { file: str, sha256: str, url: str }
 
 const JAVA: str = "26.4.1"
 
-const INPUTS: [Input; 13] = [
+const INPUTS: [Input; 19] = [
     Input {
         file: "server.jar",
         sha256: "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
@@ -38,6 +38,11 @@ const INPUTS: [Input; 13] = [
         file: "bedrock_items.nbt",
         sha256: "266ebcc21dc1a211e60ebff442edd76d194fa9ac51a4fce3ad937959d01905d0",
         url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/world/vanilla_items.nbt",
+    },
+    Input {
+        file: "bedrock_creative.nbt",
+        sha256: "3b237f08287e8c0a15cc3ba6e3ae929f118463ab16bbe404594942ae96196e5b",
+        url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/item/creative/creative_items.nbt",
     },
     Input {
         file: "bedrock_vanilla_blocks.nbt",
@@ -73,6 +78,31 @@ const INPUTS: [Input; 13] = [
         file: "minestom_metadata.java",
         sha256: "53710128ad35e1645cbc9699c865a45ad46d881a76f7da1a3130d63bbe659cd0",
         url: "https://raw.githubusercontent.com/Minestom/Minestom/c811ef8a4038622a862f1f5687f20a430ab99e9d/src/main/java/net/minestom/server/entity/MetadataDef.java",
+    },
+    Input {
+        file: "geyser_sounds.json",
+        sha256: "fd5127bc30f0a7b1e1f09d3463147848442234763e9426d21961c7046635617c",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/sounds.json",
+    },
+    Input {
+        file: "geyser_particles.json",
+        sha256: "24c22c79901b14a37814a2f6ed494ee7918e9f936aac9479d3e14838a69d2f35",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/particles.json",
+    },
+    Input {
+        file: "geyser_effects.json",
+        sha256: "3d309942f9c5ade8ce7a799ad2f94cc491bed8855b5d562c9ba81d262454862b",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/effects.json",
+    },
+    Input {
+        file: "bedrock_level_event.go",
+        sha256: "29db3924281ae0614fb6ab4e20add38a447d0b4b9a88a9d55086efda50b370b8",
+        url: "https://raw.githubusercontent.com/Sandertv/gophertunnel/dd47b582c155fb454ce8a747242a71c88b8502a7/minecraft/protocol/packet/level_event.go",
+    },
+    Input {
+        file: "bedrock_sound_event.go",
+        sha256: "0416f8972a17293458f5ad943db747d3c8c024e91edcc23a4bdc4c38eb770888",
+        url: "https://raw.githubusercontent.com/Sandertv/gophertunnel/dd47b582c155fb454ce8a747242a71c88b8502a7/minecraft/protocol/packet/level_sound_event.go",
     },
 ]
 

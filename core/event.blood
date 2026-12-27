@@ -61,7 +61,7 @@ pub enum Event {
     /// A player wants out of bed.
     Wake { player: EntityId }
     /// The keys a player holds changed.
-    Input { player: EntityId, keys: Keys }
+    Keys { player: EntityId, keys: Keys }
     Fly { player: EntityId, on: bool }
     Glide { player: EntityId, on: bool }
     /// A spectator wants to see through another's eyes, or their own.
@@ -70,9 +70,23 @@ pub enum Event {
     Settings { player: EntityId }
     /// `collect` is about to give a player an item, or an orb if `item` is empty.
     Pickup { player: EntityId, entity: EntityId, item: Stack }
+    /// Before a click in an inventory does anything. `at` is the slot it is about, `CURSOR` if none.
+    Click { player: EntityId, click: Click, at: Slot }
+    /// After it did. The place to work out what a crafting grid gives.
+    Clicked { player: EntityId, click: Click, at: Slot }
+    /// They threw something out, which is gone unless you put it into the world. `Deny` lets them keep it.
+    Drop { player: EntityId, stack: Stack }
+    /// They closed it. Not raised when the server did.
+    Close { player: EntityId, inventory: InventoryId }
+    /// They used what an inventory's window has besides slots.
+    Input { player: EntityId, inventory: InventoryId, input: WindowInput }
     /// Something shot is about to hit a block or something living. It gets stuck in a block unless denied, and
     /// goes on through an entity. Remove it, move it or change its velocity here for anything else.
     Hit { shot: EntityId, hit: Hit }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
+    /// On Bedrock only `Loaded`, right after `Join`, for each pack that was offered. It doesn't say whether an optional one was skipped.
+    Pack { player: EntityId, pack: std.Uuid, status: PackStatus }
+    /// The answer to `ask_cookie`.
+    Cookie { player: EntityId, key: str, value: Option<Vec<u8>> }
 }

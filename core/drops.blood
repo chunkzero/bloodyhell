@@ -3,7 +3,7 @@ namespace bloodyhell
 
 /// Drops an item. `collect` doesn't pick it up in its first half second.
 pub fn Server.drop_item(mut s: Server, world: WorldId, at: mc.Vec3, stack: Stack, velocity: mc.Vec3 = mc.Vec3 {}) -> EntityId {
-    s.add_moving(mc.entity.ITEM, world, mc.Pos { at }, velocity, [.Item(stack)])
+    s.add_moving(mc.entity.ITEM, world, mc.Pos { at }, velocity, [.Item(stack.clone())])
 }
 
 pub fn Server.drop_experience(mut s: Server, world: WorldId, at: mc.Vec3, points: u16) -> EntityId {
@@ -26,28 +26,8 @@ priv fn Server.add_moving(mut s: Server, kind: mc.EntityKind, world: WorldId, po
 }
 
 pub fn Entity.stack(e: Entity) -> Stack {
-    for d in e.details { if d is .Item(x) { return x } }
+    for d in e.details { if d is .Item(x) { return x.clone() } }
     Stack {}
-}
-
-/// Whether two stacks are of the same thing.
-pub fn Stack.fits(a: Stack, b: Stack) -> bool { Stack { count: a.count, ..b } == a }
-
-/// Puts items into a player's inventory, first where there are some of them. Returns what didn't fit.
-pub fn Server.give(mut s: Server, id: EntityId, stack: Stack) -> Stack {
-    let left = stack
-    for empty in [false, true] { for i in 0..36u32 {
-        let .Some(p) = s.players.get_view(id) else { return left }
-        let have = p.slots[i]
-        if left.is_empty() || have.is_empty() != empty || (!empty && !left.fits(have)) { continue }
-        let had = if empty { 0u8 } else { have.count }
-        let room = mc.data.STACK_SIZES[left.item.id]
-        if had >= room { continue }
-        let more = std.num.min(room - had, left.count)
-        s.set_slot(id, i, Stack { count: had + more, ..left })
-        left.count -= more
-    } }
-    left
 }
 
 /// Lets players pick up the items and experience next to them, as far as the game doesn't deny `.Pickup`.
@@ -62,8 +42,8 @@ pub fn Server.collect<G: Game>(mut s: Server, mut g: G) {
             if (x.kind != mc.entity.ITEM && !orb) || !x.audience.includes(id) || s.ticks < x.born + 10 { continue }
             let points = 0i32
             for d in x.details { if d is .Experience(n) { points = n } }
-            if g.on(mut s, .Pickup { player: id, entity: found, item: stack }) is .Deny || !s.entities.contains(found) { continue }
-            let left = if orb { Stack {} } else { s.give(id, stack) }
+            if g.on(mut s, .Pickup { player: id, entity: found, item: stack.clone() }) is .Deny || !s.entities.contains(found) { continue }
+            let left = if orb { Stack {} } else { stack.counted(stack.count - s.give(.Player(id), stack, stack.count.to_u32()).to_u8()) }
             if !orb && left == stack { continue }
             if orb { s.give_experience(id, std.num.max(points, 0).to_u32()) }
             s.post(s.viewers(found), .Taken { entity: found, by: id, count: if orb { 1 } else { stack.count - left.count } })
@@ -81,9 +61,9 @@ pub fn Server.merge_items(mut s: Server) {
             let .Some(b) = s.entities.get_view(other) else { continue }
             let (x, y) = (a.stack(), b.stack())
             let together = x.count.to_u32() + y.count.to_u32()
-            if other == id || b.kind != mc.entity.ITEM || !x.fits(y) || together > mc.data.STACK_SIZES[x.item.id].to_u32() { continue }
+            if other == id || b.kind != mc.entity.ITEM || !x.matches(y) || together > x.limit().to_u32() { continue }
             s.remove_entity(other)
-            let _ = s.set_detail(id, .Item(Stack { count: together.to_u8(), ..x }))
+            let _ = s.set_detail(id, .Item(x.counted(together.to_u8())))
         }
     }
 }

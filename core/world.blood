@@ -16,6 +16,11 @@ pub struct World {
     pub biome: str = "plains"
     /// 0 is sunrise, 6000 noon.
     pub time: i64 = 6000
+    /// How much time passes in a tick. `set_time` changes both for players too.
+    pub time_rate: f32 = 1.0
+    time_part: f32 = 0.0
+    pub weather: Weather = Weather {}
+    pub border: Option<Border> = .None
     chunks: Map<mc.ChunkPos, Chunk> = Map.new()
 }
 

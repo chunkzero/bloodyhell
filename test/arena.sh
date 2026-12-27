@@ -74,8 +74,11 @@ act bedrock 'use';                     expect java '"entity_data".*"8":"1"'; exp
 act bedrock 'hold 0'
 act bedrock 'use';                     sleep 0.6; act bedrock 'release'; expect java '"entity_added".*"minecraft:arrow"'; expect bedrock '"entity_added".*"minecraft:arrow"'
 act java 'hold 2'
-act java 'use';                        expect java '"cooldown".*"minecraft:ender_pearl","ticks":20'; expect bedrock '"entity_added".*ender_pearl'
+act java 'use';                        expect java '"cooldown".*"minecraft:ender_pearl","ticks":20'; expect bedrock '"entity_added".*ender_pearl'; expect java '"teleported"'
+act java 'move 0.5 1 0.5 0 0';         expect bedrock '"entity_moved".*"z":0.5'
 act bedrock 'command drop';            expect java '"entity_added".*"minecraft:item"'; expect bedrock '"entity_added".*"minecraft:diamond"'; expect java '"taken"'; expect bedrock '"taken"'
+act java 'hold 3'
+act java 'key drop_item';              expect java '"entity_added".*"minecraft:item"'; expect bedrock '"entity_added".*"minecraft:iron_sword"'; expect java '"entity_velocity"|"entity_moved".*"minecraft:item"'
 act java 'command orb';                expect bedrock '"entity_added".*"minecraft:xp_orb"'; expect java '"taken"'
 act java 'command clear'
 

@@ -17,6 +17,10 @@ pub struct Server {
     pub worlds: Map<WorldId, World>
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
+    pub inventories: Map<InventoryId, Inventory>
+    pub bars: Map<BarId, BossBar> = Map.new()
+    pub boards: Map<BoardId, Board> = Map.new()
+    pub teams: Map<TeamId, Team> = Map.new()
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
     /// For how many ticks after damage nothing else hurts. 0 turns that off.
@@ -33,7 +37,7 @@ pub struct Server {
 }
 
 pub fn Server.new() -> Server {
-    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), next: 1 }
+    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), inventories: Map.new(), next: 1 }
 }
 
 /// Something one or more players should see. Front ends turn it into packets of their edition.
@@ -85,9 +89,15 @@ pub enum Update {
     /// Where compasses point.
     Compass { world: WorldId, at: mc.BlockPos }
     Slot { index: u32 }
+    Open { inventory: InventoryId }
+    Close { inventory: InventoryId }
+    /// A slot of the inventory they have open.
+    Item { inventory: InventoryId, index: u32 }
+    Status { inventory: InventoryId }
     Mode { mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
+    Display(Display)
     /// What this player can type.
     Commands { words: Vec<Word> }
     /// What came of their command.
@@ -128,6 +138,7 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.live(mut g)
     let _ = g.on(mut s, .Tick)
     s.step(mut g)
+    s.pass_time()
     s.settle(mut g)
     s.stream(mut g)
     s.list_commands(mut g)

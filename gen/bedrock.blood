@@ -70,6 +70,54 @@ fn bedrock_items(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, s
     save("bedrock/generated", "items", o)?
 }
 
+/// Bedrock's enchantments in the order of their ids, by Java's names.
+const ENCHANTMENTS: str = "protection fire_protection feather_falling blast_protection projectile_protection thorns respiration depth_strider aqua_affinity sharpness smite bane_of_arthropods knockback fire_aspect looting efficiency silk_touch unbreaking fortune power punch flame infinity luck_of_the_sea lure frost_walker mending binding_curse vanishing_curse impaling riptide loyalty channeling multishot piercing quick_charge soul_speed swift_sneak wind_burst density breach lunge"
+
+/// The creative inventory in Bedrock's order, as Java items. What Java can't name by item and enchantment alone is left out.
+fn bedrock_creative(registries: std.json.Value, enchantments: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
+    let map = read_json(".cache/geyser_items.json")?
+    let java: Map<(str, i64), u64> = Map.new()
+    let names = by_id(registries.get("minecraft:item") catch { _ => fail Bad { what: "no items" } })?
+    for i in 0..names.len() {
+        let .Some(m) = map.get_view(names[i]) else { continue }
+        let key = (text(m, "bedrock_identifier"), number(m, "bedrock_data"))
+        // Where Bedrock has one item for several of Java's, the one with the same name is it.
+        if !java.contains(key) || names[i] == key.0 { java.insert(key, i) }
+    }
+    let file = read_nbt("bedrock_creative.nbt", .Var)?
+    let bedrock = ENCHANTMENTS.split(" ")
+    let groups = ["(${whole_at(g, "category")}, \"${text_at(g, "name")}\", ${icon(java, g)})" for g in list(file, "groups")]
+    let items: Vec<str> = []
+    for x in list(file, "items") {
+        let .Some(item) = java.get_cloned((text_at(x, "name"), whole_at(x, "meta"))) else { continue }
+        let (enchantment, level): (u64, i64) = (0, 0)
+        if x.get_view("nbt") is .Some(n) {
+            let ench = list(n, "ench")
+            if ench.len() != 1 { continue }
+            level = whole_at(ench[0], "lvl")
+            let name = bedrock[whole_at(ench[0], "id").to_u64()]
+            for i in 0..enchantments.len() { if enchantments[i] == name { enchantment = i } }
+        }
+        items.push("(${whole_at(x, "group_index")}, $item, $enchantment, $level)")
+    }
+    let ids: Vec<str> = []
+    for e in enchantments {
+        let id = 255u64
+        for i in 0..bedrock.len() { if bedrock[i] == e { id = i } }
+        ids.push("$id")
+    }
+    let o = "namespace bedrock.data\n\n/// Bedrock's id for each `mc.Enchantment`, or 255 when it has none.\npub const ENCHANTMENT: [u8; ${ids.len()}] = ${array(ids)}\n\n"
+    o.push("/// The groups of the creative inventory: tab, name, and the Java item shown for it.\n")
+    o.push("pub const CREATIVE_GROUPS: [(u8, str, u16); ${groups.len()}] = ${array(groups)}\n\n")
+    o.push("/// The creative inventory: group, Java item, and the enchantment of a book with its level, or 0.\n")
+    o.push("pub const CREATIVE: [(u8, u16, u8, u8); ${items.len()}] = ${array(items)}\n")
+    save("bedrock/generated", "creative", o)?
+}
+
+priv fn icon(java: Map<(str, i64), u64>, group: mc.Nbt) -> u64 {
+    if group.get_view("icon") is .Some(i) { java.get((text_at(i, "name"), whole_at(i, "meta"))) ?? 0 } else { 0 }
+}
+
 fn bedrock_join(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, std.json.Bad } {
     let blocks = std.bytes.Bytes.new()
     let found = list(read_nbt("bedrock_vanilla_blocks.nbt", .Little)?, "blocks")

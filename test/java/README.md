@@ -39,6 +39,12 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `place x y z face` | uses the held item on that face of the block |
 | `hold slot` | 0 to 8 |
 | `creative slot item[components] count` | container slot (hotbar is 36 to 44); count 0 clears it |
+| `click slot button kind`, `drag button slot...` | in the open window, with vanilla's kinds: `pickup`, `quick_move`, `swap`, `clone`, `throw`, `pickup_all`. Vanilla's own menus guess the outcome |
+| `pick slot index` | chooses an item in a bundle |
+| `button n`, `rename text`, `trade n` | what windows have besides slots |
+| `key action` | `swap_item_with_offhand`, `drop_item`, `drop_all_items` |
+| `window`, `close` | reports or closes the open window |
+| `click` | clicks the last chat line where it runs a command |
 | `swing`, `sneak on\|off`, `respawn` | |
 | `attack entity`, `interact entity` | an id, a player's name, or a type for the last one of it, like `pig` |
 | `use [off]`, `release` | the item in the main or off hand, in the air |
@@ -57,7 +63,7 @@ Events on stdout, one JSON object per line with an `event` field:
 | `spawned` | `id x y z yaw pitch dimension gameMode`; the real client would now leave the loading screen |
 | `respawned` | `dimension gameMode`; another `spawned` follows |
 | `teleported` | `id x y z yaw pitch` |
-| `chat` | `kind` (system, overlay, disguised, player) `text sender message` |
+| `chat` | `kind` (system, overlay, disguised, player) `text sender message`, and `content` with all styles for the first two |
 | `player_listed`, `player_unlisted` | `uuid name`, and `gameMode listed` when listed |
 | `entity_added`, `entity_moved`, `entity_removed` | `id type x y z yaw pitch`, `name` for players |
 | `entity_velocity` | `id x y z`, in blocks per tick |
@@ -69,12 +75,17 @@ Events on stdout, one JSON object per line with an `event` field:
 | `chunk`, `chunk_unloaded` | `x z` |
 | `block_change` | `x y z state` |
 | `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |
+| `opened`, `closed`, `content` | `id kind title`, and `size` for the content |
+| `slot`, `cursor` | `item`, `before`: the server put a guess right or changed something. `slot_confirmed` if it changed nothing |
+| `window_data`, `trades` | `property value`, `offers` |
+| `window` | `id kind slots cursor`, the answer to `window` |
 | `sent`, `block_ack` | `sequence` ties a `break` or `place` to its answer |
 | `health`, `game_event`, `status`, `abilities`, `experience` | |
 | `attributes` | `id values`, with vanilla's sum of the base and all modifiers |
 | `effect`, `effect_removed` | `id effect`, and `amplifier ticks`, -1 for forever |
 | `damaged`, `died`, `entity_event` | `id`, and `kind cause direct`, `message` or `what` |
-| `passengers`, `leashed`, `motion`, `equipment`, `camera`, `taken`, `cooldown` | |
+| `passengers`, `leashed`, `equipment`, `camera`, `taken`, `cooldown` | |
+| `shown` | `type data`: titles, sounds, particles, boards, teams, tab list, time, border, packs and cookies, with every field |
 | `packet` | `type`, for every packet without an event of its own |
 | `warning` | `message`: the real client hides this, but the server is wrong. Tests should fail on it |
 | `error` | `message`: a bad command, or a failed `status` |

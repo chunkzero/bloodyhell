@@ -387,11 +387,9 @@ fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, s
     starts.push("${bases.len()}")
     let items = std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?
     let ticks = Vec.filled(members(items).len(), "0")
-    let most = ticks.clone()
     for k in members(items) {
         let .Some(x) = items.get_view(k) else { continue }
         let .Some(parts) = x.get_view("components") else { continue }
-        most[number(x, "id").to_u64()] = "${number(parts, "minecraft:max_stack_size")}"
         // Vanilla keeps the time of the last ones in code. They are held until let go.
         let held = "bow trident spyglass brush crossbow".split(" ").contains(plain(k))
         if parts.get_view("minecraft:consumable") is .Some(c) {
@@ -415,7 +413,6 @@ fn living(jar: zip.Archive) needs { std.sys.Fs } fails { Bad, std.sys.IoError, s
     o.push("/// How high above its feet a kind carries a rider, and sits itself.\npub const SEATS: [(f32, f32); ${seats.len()}] = ${array(seats)}\n\n")
     o.push("/// Ticks it takes to eat or drink an item, plus 16384 if only the hungry can. 65535 can be used until let
 /// go, 0 can't be held in use.\npub const USE_TICKS: [u16; ${ticks.len()}] = ${array(ticks)}\n\n")
-    o.push("/// How many of an item fit in one slot.\npub const STACK_SIZES: [u8; ${most.len()}] = ${array(most)}\n\n")
     o.push("/// What follows `death.attack.` for each `mc.DamageType`.\npub const DEATHS: [str; ${messages.len()}] = ${array(messages)}\n\n")
     o.push("pub const EFFECT_COLORS: [i32; ${colors.len()}] = ${array(colors)}\n")
     save("data/generated", "living", o)?

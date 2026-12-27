@@ -1,0 +1,121 @@
+/// Stacks as Java clients have them: an item and components that differ from what it has by itself.
+namespace java
+
+fn slot(s: bloodyhell.Stack) -> java.wire.Slot { if s.is_empty() { .Empty } else { .Of(wire_stack(s)) } }
+
+fn wire_stack(s: bloodyhell.Stack) -> java.wire.Stack {
+    let o = java.wire.Stack { item: s.item.id.to_i32(), count: s.count.to_i32() }
+    if s.extra.is_none() { return o }
+    let (x, c): (bloodyhell.Extra, Vec<java.wire.Component>) = (s.more(), [])
+    if x.data is .Some(d) { c.push(.CustomData(d)) }
+    if x.limit is .Some(n) { c.push(.MaxStackSize(n.to_i32())) }
+    if x.damage > 0 { c.push(.Damage(x.damage.to_i32())) }
+    if x.unbreakable { c.push(.Unbreakable) }
+    if x.name is .Some(n) { c.push(.CustomName(n)) }
+    if x.model is .Some(m) { c.push(.ItemModel(m)) }
+    if !x.lore.is_empty() { c.push(.Lore(x.lore)) }
+    if !x.enchantments.is_empty() {
+        let all = [java.wire.Enchantment { id: e.0.id.to_i32(), level: e.1.to_i32() } for e in x.enchantments]
+        c.push(if s.item == mc.item.ENCHANTED_BOOK { .StoredEnchantments(all) } else { .Enchantments(all) })
+    }
+    if !x.modifiers.is_empty() {
+        c.push(.AttributeModifiers([java.wire.ItemAttribute {
+            attribute: m.attribute.id.to_i32(), slot: worn(m.worn),
+            modifier: java.wire.AttributeModifier { id: m.id.clone(), amount: m.amount, operation: match m.how { .Add => .AddValue, .MultiplyBase => .AddMultipliedBase, .MultiplyTotal => .AddMultipliedTotal } },
+        } for m in x.modifiers]))
+    }
+    let m = x.model_data
+    if m != (bloodyhell.ModelData {}) { c.push(.CustomModelData { floats: m.floats, flags: m.flags, strings: m.strings, colors: m.colors }) }
+    if x.glint is .Some(g) { c.push(.EnchantmentGlintOverride(g)) }
+    if x.food is .Some(f) {
+        c.push(.Food { nutrition: f.nutrition, saturation: f.saturation, can_always_eat: f.always })
+        c.push(.Consumable {})
+    }
+    if x.tool is .Some(t) {
+        let rules = [java.wire.ToolRule {
+            blocks: .Ids([mc.data.KIND[b.id].to_i32() for b in r.blocks]), speed: .Some(r.speed), correct_for_drops: .Some(r.drops),
+        } for r in t.rules]
+        c.push(.Tool { rules, default_mining_speed: t.speed, damage_per_block: t.wear })
+    }
+    if x.color is .Some(rgb) { c.push(.DyedColor(rgb.to_i32())) }
+    if !x.contents.is_empty() { c.push(.BundleContents([wire_stack(i) for i in x.contents])) }
+    java.wire.Stack { components: c, ..o }
+}
+
+/// What a creative client made up. Components the core has no word for are lost, which the client then sees.
+fn stack(s: java.wire.Slot) -> bloodyhell.Stack { if s is .Of(s) { core_stack(s) } else { bloodyhell.Stack {} } }
+
+priv fn core_stack(s: java.wire.Stack) -> bloodyhell.Stack {
+    let .Some(item) = mc.Item.from_id(s.item.to_i64()) else { return bloodyhell.Stack {} }
+    if s.count <= 0 { return bloodyhell.Stack {} }
+    let o = bloodyhell.Stack.of(item, std.num.min(s.count, 99).to_u8())
+    if s.components.is_empty() { return o }
+    let x = bloodyhell.Extra {}
+    for c in s.components { match c {
+        .CustomData(d) => x.data = .Some(d.clone()),
+        .MaxStackSize(n) => x.limit = .Some(std.num.clamp(n, 1, 99).to_u8()),
+        .Damage(n) => x.damage = std.num.clamp(n, 0, 65535).to_u16(),
+        .Unbreakable => x.unbreakable = true,
+        .CustomName(n) => x.name = .Some(n.clone()),
+        .ItemModel(m) => x.model = .Some(m.clone()),
+        .Lore(l) => x.lore = l.clone(),
+        .Enchantments(es) | .StoredEnchantments(es) => for e in es {
+            if mc.Enchantment.from_id(e.id.to_i64()) is .Some(kind) { x.enchantments.push((kind, std.num.clamp(e.level, 1, 255).to_u8())) }
+        },
+        .AttributeModifiers(ms) => for m in ms {
+            let .Some(attribute) = mc.Attribute.from_id(m.attribute.to_i64()) else { continue }
+            x.modifiers.push(bloodyhell.ItemModifier {
+                attribute, id: m.modifier.id.clone(), amount: m.modifier.amount, worn: core_worn(m.slot),
+                how: match m.modifier.operation { .AddValue => .Add, .AddMultipliedBase => .MultiplyBase, .AddMultipliedTotal => .MultiplyTotal },
+            })
+        },
+        .CustomModelData { floats, flags, strings, colors } => {
+            x.model_data = bloodyhell.ModelData { floats: floats.clone(), flags: flags.clone(), strings: strings.clone(), colors: colors.clone() }
+        }
+        .EnchantmentGlintOverride(g) => x.glint = .Some(g),
+        .Food { nutrition, saturation, can_always_eat } => x.food = .Some(bloodyhell.Food { nutrition, saturation, always: can_always_eat }),
+        .Tool { rules, default_mining_speed, damage_per_block, .. } => {
+            let own: Vec<bloodyhell.ToolRule> = []
+            for r in rules {
+                let .Ids(ids) = r.blocks else { continue }
+                let blocks: Vec<mc.Block> = []
+                for id in ids { if id >= 0 && id.to_u64() < mc.data.KINDS.len() { blocks.push(mc.Block { id: mc.data.KINDS[id.to_u64()].default }) } }
+                own.push(bloodyhell.ToolRule { blocks, speed: r.speed ?? default_mining_speed, drops: r.correct_for_drops ?? false })
+            }
+            x.tool = .Some(bloodyhell.Tool { rules: own, speed: default_mining_speed, wear: damage_per_block })
+        }
+        .DyedColor(c) => x.color = .Some(c.to_u32() & 0xffffff),
+        .BundleContents(all) => x.contents = [core_stack(i) for i in all],
+        _ => (),
+    } }
+    o.wearing(x)
+}
+
+priv fn worn(w: bloodyhell.WornAt) -> java.wire.SlotGroup {
+    match w { .Anywhere => .Any, .MainHand => .MainHand, .OffHand => .OffHand, .Feet => .Feet, .Legs => .Legs, .Chest => .Chest, .Head => .Head }
+}
+
+priv fn core_worn(g: java.wire.SlotGroup) -> bloodyhell.WornAt {
+    match g { .MainHand => .MainHand, .OffHand => .OffHand, .Feet => .Feet, .Legs => .Legs, .Chest => .Chest, .Head => .Head, _ => .Anywhere }
+}
+
+test "stacks go both ways" {
+    let s = bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).with { x =>
+        x.name = .Some(mc.Text.of("Rock"))
+        x.lore = [mc.Text.of("Old")]
+        x.enchantments = [(mc.enchantment.SHARPNESS, 5)]
+        x.damage = 7
+        x.unbreakable = true
+        x.glint = .Some(false)
+        x.color = .Some(0xabcdef)
+        x.limit = .Some(5)
+        x.model = .Some("a:b")
+        x.model_data = bloodyhell.ModelData { floats: [1.5], strings: ["x"] }
+        x.food = .Some(bloodyhell.Food { nutrition: 4 })
+        x.tool = .Some(bloodyhell.Tool { rules: [bloodyhell.ToolRule { blocks: [mc.block.STONE], speed: 9.0 }] })
+        x.modifiers = [bloodyhell.ItemModifier { attribute: mc.attribute.ATTACK_DAMAGE, id: "a:c", amount: 3.0, worn: .Head }]
+        x.contents = [bloodyhell.Stack.of(mc.item.DIRT, 2)]
+        x.data = .Some(.Compound([("owner", .Int(3))]))
+    }
+    assert stack(slot(s)) == s
+}

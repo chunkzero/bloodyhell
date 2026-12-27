@@ -61,12 +61,17 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             s.set_food(player, 14, 2.4)
             s.add_effect(player, bloodyhell.ActiveEffect { effect: mc.effect.REGENERATION, amplifier: 1, ticks: .Some(100) })
         }
+        // What they throw out flies ahead of them.
+        .Drop { player, stack } => if s.entities.get_view(player) is .Some(e) {
+            let (world, eyes, way) = (e.world, e.eyes(), e.pos.direction())
+            let _ = s.drop_item(world, eyes, stack, way.scale(0.3))
+        },
         .Die { message, .. } => s.say(s.everyone(), message),
         .Command { player, line } => {
             g.command(mut s, player, line.split(" "))
             return .Deny
         }
-        .Input { player, keys } => if keys.jump { s.say([player], mc.Text.of("boing")) },
+        .Keys { player, keys } => if keys.jump { s.say([player], mc.Text.of("boing")) },
         .Settings { player } => if s.players.get_view(player) is .Some(p) { s.say([player], mc.Text.of("You speak ${p.settings.language}")) },
         _ => (),
     }
@@ -96,7 +101,7 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, 
         }
         "hide" => s.show_to(me, .Only([])),
         "show" => s.show_to(me, .Everyone),
-        "fast" => s.add_modifier(me, mc.attribute.MOVEMENT_SPEED, bloodyhell.Modifier { name: "arena:fast", amount: 0.5, how: .AddShare }),
+        "fast" => s.add_modifier(me, mc.attribute.MOVEMENT_SPEED, bloodyhell.Modifier { name: "arena:fast", amount: 0.5, how: .MultiplyBase }),
         "slow" => s.remove_modifier(me, mc.attribute.MOVEMENT_SPEED, "arena:fast"),
         "absorb" => s.set_absorption(me, 4.0),
         "hunger" => s.set_food(me, 10, 0.0),
@@ -111,7 +116,7 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, 
         "orb" => { let _ = s.drop_experience(world, here.at, 7) }
         "watch" => for id in s.everyone() { if id != me { s.spectate(me, .Some(id)) } },
         "unwatch" => s.spectate(me, .None),
-        "ping" => if s.players.get_view(me) is .Some(p) { s.say([me], mc.Text.of("ping ${p.latency}")) },
+        "ping" => if s.players.get_view(me) is .Some(p) { s.say([me], mc.Text.of("ping ${p.listing.latency}")) },
         // Every kind of entity with everything any of them can have, to see that clients take it.
         "zoo" => for raw in 0..mc.entity.NAMES.len() {
             let .Some(kind) = mc.EntityKind.from_id(raw.to_i64()) else { continue }

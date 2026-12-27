@@ -11,7 +11,8 @@ pub struct Player {
     /// What they get to see this turn, as places in `Server.updates`.
     pub mail: Vec<u32> = []
     pub mode: GameMode = .Survival
-    /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then the off hand.
+    /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then `OFF_HAND`, then the four of `CRAFTING`,
+    /// `CRAFTED` and `CURSOR`.
     pub slots: Vec<Stack>
     pub held: u32 = 0
     pub abilities: Abilities = Abilities {}
@@ -21,8 +22,6 @@ pub struct Player {
     pub settings: Settings = Settings {}
     /// The keys they hold.
     pub keys: Keys = Keys {}
-    /// How long a message takes to them and back, in milliseconds.
-    pub latency: u32 = 0
     /// From 0 to 20.
     pub food: u8 = 20
     pub saturation: f32 = 5.0
@@ -37,6 +36,10 @@ pub struct Player {
     pub respawn: Option<Place> = .None
     /// Whose eyes they see through.
     pub camera: Option<EntityId> = .None
+    /// The inventory they look at.
+    pub open: Option<InventoryId> = .None
+    pub listing: Listing = Listing {}
+    pub skin: Skin = Skin {}
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
     /// The words in commands' `needs` they may use.
@@ -98,15 +101,21 @@ pub struct Keys {
 @derive(Copy, Eq)
 pub struct Place { pub world: WorldId, pub at: mc.Pos }
 
-pub const SLOTS: u64 = 41
+pub const SLOTS: u64 = 47
+
+pub const OFF_HAND: u32 = 40
+
+/// The four slots to craft in next to a player's own inventory.
+pub const CRAFTING: u32 = 41
+
+/// What comes out of them. The game puts it there.
+pub const CRAFTED: u32 = 45
+
+/// What hangs on the mouse while an inventory is open.
+pub const CURSOR: u32 = 46
 
 /// How many chunks a player gets each tick.
 const CHUNK_RATE: u64 = 12
-
-@derive(Copy, Eq)
-pub struct Stack { pub item: mc.Item = mc.item.AIR, pub count: u8 = 0 }
-
-pub fn Stack.is_empty(s: Stack) -> bool { s.count == 0 || s.item == mc.item.AIR }
 
 pub struct Refused { pub why: mc.Text }
 
@@ -128,12 +137,14 @@ pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str
 pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
+    s.detach(id)
     if s.entities.contains(id) {
         let _ = g.on(mut s, .Quit { player: id })
         s.forget_view(id)
         s.remove_entity(id)
         s.post(s.everyone(), .ListRemove { player: id, uuid })
     }
+    s.forget_boards(id)
     let _ = s.players.remove(id)
 }
 
@@ -147,13 +158,14 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let first = !s.entities.contains(id)
     let epoch = if s.entities.get_view(id) is .Some(e) { e.epoch + 1 } else { 0 }
     if !first {
+        s.detach(id)
         s.forget_view(id)
         s.remove_entity(id)
     }
     let was_dead = e.life.dead
     let fresh = Entity { world, pos: at, seen: at, vehicle: .None, passengers: [], leash: .None, bed: .None, gliding: false, velocity: mc.Vec3 {}, epoch, ..e }
     if was_dead {
-        fresh.life = Life { attributes: fresh.life.attributes.clone() }
+        fresh.life = Life { attributes: fresh.life.attributes.clone(), geared: fresh.life.geared.clone() }
         fresh.life.health = fresh.attribute(mc.attribute.MAX_HEALTH).to_f32()
         fresh.on_fire = false
     }
@@ -173,7 +185,9 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         for other in s.everyone() { if other != id && s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
         s.post(s.everyone(), .ListAdd { player: id })
     }
+    s.show_sky(id, world)
     s.insert_entity(fresh)
+    s.geared(id)
     s.look_from(id, at.at.block().chunk())
 }
 
@@ -220,13 +234,16 @@ pub fn Server.set_respawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Po
 
 pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
     if index.to_u64() >= SLOTS { return }
-    let worn = index >= 36
+    let worn = index >= 36 && index <= OFF_HAND
     let _ = s.players.modify(id) { p =>
-        p.slots[index] = stack
+        p.slots[index] = stack.clone()
         worn = worn || p.held == index
     }
     s.post([id], .Slot { index })
-    if worn { s.post(s.viewers(id), .Worn { entity: id }) }
+    if worn {
+        s.post(s.viewers(id), .Worn { entity: id })
+        s.geared(id)
+    }
 }
 
 /// Changes how far a player sees. The server's `max_view` is the limit.
@@ -244,7 +261,7 @@ pub fn Server.set_view(mut s: Server, id: EntityId, view: i32) {
     s.look_from(id, center)
 }
 
-pub fn Player.holding(p: Player) -> Stack { p.slots[p.held] }
+pub fn Player.holding(p: Player) -> Stack { p.slots[p.held].clone() }
 
 /// Starts over with the chunks around a new center: far ones go, missing ones are queued.
 fn Server.look_from(mut s: Server, id: EntityId, center: mc.ChunkPos) {

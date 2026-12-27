@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.particles.ParticleType;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.*;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundUpdateTagsPacket;
@@ -159,17 +161,31 @@ public final class Peer {
     }
 
     /** Lists a packet's fields, because many vanilla packets have no useful toString. */
-    static String describe(Packet<?> packet) {
+    static String describe(Object packet) { return describe(packet, 0); }
+
+    private static String describe(Object packet, int depth) {
         StringJoiner text = new StringJoiner(", ", packet.getClass().getSimpleName() + "{", "}");
+        if (packet instanceof Optional<?> some) return describe(some.get(), depth);
         for (Class<?> type = packet.getClass(); type != Object.class; type = type.getSuperclass())
             for (Field field : type.getDeclaredFields())
-                if (!Modifier.isStatic(field.getModifiers())) text.add(field.getName() + "=" + show(field(packet, type, field.getName())));
+                if (!Modifier.isStatic(field.getModifiers())) text.add(field.getName() + "=" + show(field(packet, type, field.getName()), depth));
         return text.toString().replaceAll("\\s*\\R\\s*", " | ");
     }
 
-    private static String show(Object value) {
-        String text = value instanceof byte[] bytes ? "0x" + HexFormat.of().formatHex(bytes) : String.valueOf(value);
+    private static String show(Object value, int depth) {
+        if (value instanceof ParticleType<?> kind) return String.valueOf(BuiltInRegistries.PARTICLE_TYPE.getKey(kind));
+        String text = value instanceof byte[] bytes ? "0x" + HexFormat.of().formatHex(bytes) : depth < 2 && isOpaque(value) ? describe(value, depth + 1) : String.valueOf(value);
         return text.length() <= 400 ? text : text.substring(0, 400) + "...(" + text.length() + " chars)";
+    }
+
+    /** Whether a part of a packet can't describe itself. */
+    private static boolean isOpaque(Object value) {
+        if (value instanceof Optional<?> some) return some.isPresent() && isOpaque(some.get());
+        try {
+            return value != null && value.getClass().getName().startsWith("net.minecraft.") && value.getClass().getMethod("toString").getDeclaringClass() == Object.class;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
     }
 
     static Object field(Object owner, Class<?> type, String name) {

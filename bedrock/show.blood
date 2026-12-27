@@ -28,12 +28,14 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
             let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
             if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
         }
+        l.tag(s, id, s.updates[i])
     }
     l.age += 1
     if l.age % ASK == 0 {
-        l.asked = std.perf.now_ns()
+        l.pinged = std.perf.now_ns()
         l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: l.age.to_i64(), needs_response: true })
     }
+    l.show_slots(s, id)
 }
 
 /// What only this player gets, because it depends on them.
@@ -63,10 +65,9 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send_ready(162, bedrock.data.ITEM_REGISTRY)
             l.send_ready(122, bedrock.data.BIOMES)
             l.send_ready(119, bedrock.data.ACTORS)
-            l.send(bedrock.wire.packet.CreativeContent {})
+            l.send(creative_content())
             l.state(s, id)
-            l.send(bedrock.wire.packet.InventoryContent { window: 0, items: [item(x) for x in p.slots[0..36]] })
-            for i in 36..41u32 { l.slot(p, i) }
+            l.show_own(s, id)
         }
         .Teleport { at } => l.teleport(id, at),
         // We send a square of chunks and this is a circle, so it goes around the corners.
@@ -91,16 +92,16 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Compass { world, at } => if s.worlds.get_view(world) is .Some(w) {
             l.send(bedrock.wire.packet.SetSpawnPosition { pos: at, dimension: dimension(w.dimension), spawn_pos: at })
         },
-        .Slot { index } => l.slot(p, index),
+        .Slot { index } => l.window.dirty.push(.Own(index)),
+        .Item { index, .. } => l.window.dirty.push(.Window(index)),
+        .Open { .. } => l.open(s, id),
+        .Close { .. } => l.close(s, id),
+        .Status { inventory } => l.show_status(s, inventory),
+        .Display(d) => own_display(mut l, s, id, d),
         .Answer { text, ok } => l.answer(text, ok),
         .Kick { why } => l.refuse(why),
         _ => (),
     }
-}
-
-priv fn Link.slot(mut l: Link, p: bloodyhell.Player, index: u32) {
-    let (window, slot): (u32, u32) = if index < 36 { (0, index) } else if index < 40 { (120, 39 - index) } else { (119, 0) }
-    l.send(bedrock.wire.packet.InventorySlot { window, slot, item: item(p.slots[index]) })
 }
 
 /// Takes the client to another world. It only leaves one behind for another dimension, so between two worlds
@@ -161,7 +162,7 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         }
         .ListAdd { player } => {
             let .Some(p) = s.players.get_view(player) else { return }
-            let skin = skins.get_cloned(player) ?? plain_skin()
+            let skin = skin_of(skins, p)
             add(mut o, bedrock.wire.packet.PlayerList { entries: [.Add { uuid: p.uuid, unique_id: player.raw.to_i64(), name: p.name.clone(), skin }] })
         }
         .ListRemove { uuid, .. } => add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid }] }),
@@ -208,13 +209,14 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
             // Its key goes with its style, and what goes into it apart.
             bedrock.wire.packet.Text { needs_translation: true, body: .WithParameters { message: text.to_legacy(), parameters: [a.to_legacy() for a in text.args] } }
         }),
-        .ActionBar { text } => add(mut o, bedrock.wire.packet.Text { body: .Message { kind: .Tip, message: text.to_legacy() } }),
+        .ActionBar { text } => add(mut o, bedrock.wire.packet.SetTitle { action: .ActionBar, text: text.to_legacy() }),
+        .Display(d) => put_display(mut o, skins, s, d),
         .Form { number, form } => add(mut o, bedrock.wire.packet.ModalFormRequest { id: number, json: std.bytes.of_str(form_json(form)).clone() }),
         .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
-        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Correct { .. }
-            | .Experience | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
+        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. } | .Item { .. }
+            | .Status { .. } | .Correct { .. } | .Experience | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
     }
 }
 
@@ -246,12 +248,6 @@ fn eyes(at: mc.Vec3) -> mc.Vec3 { mc.Vec3.new(at.x, at.y + EYES, at.z) }
 
 /// What Bedrock shows in the second layer of a block's place.
 fn water(b: mc.Block) -> mc.Block { if is_soaked(b) { mc.block.WATER } else { mc.block.AIR } }
-
-fn item(s: bloodyhell.Stack) -> bedrock.wire.Item {
-    if s.is_empty() { return bedrock.wire.Item {} }
-    let block = if mc.Block.find(s.item.name()) is .Some(b) { block_id(b).to_u32() } else { 0 }
-    bedrock.wire.Item { id: bedrock.data.ITEM[s.item.id].to_i32(), count: s.count.to_u16(), meta: bedrock.data.ITEM_DATA[s.item.id].to_u32(), block }
-}
 
 /// Sends a packet whose body the generator has already written.
 priv fn Link.send_ready(mut l: Link, id: i32, body: [u8]) {

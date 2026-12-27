@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -62,7 +63,7 @@ type bot struct {
 	tick     uint64
 	flags    []int                           // Input flags for the next tick only.
 	queue    []func(*packet.PlayerAuthInput) // One action per tick.
-	hotbar   [9]protocol.ItemInstance
+	win      windows
 	held     int
 	request  int32
 	items    map[int32]string
@@ -94,6 +95,7 @@ func runBot(network, address, name string, radius int32, record string) int {
 	b := &bot{
 		name: name, radius: radius, pool: packet.NewServerPool(), exit: make(chan int, 1), terrain: newTerrain(),
 		items: map[int32]string{}, entities: map[uint64]*entity{}, listed: map[uuid.UUID]bool{}, request: 1,
+		win: windows{items: map[place]protocol.ItemInstance{}, undo: map[int32]map[place]protocol.ItemInstance{}},
 	}
 	if record != "" {
 		file, err := os.Create(record)
@@ -129,10 +131,14 @@ func runBot(network, address, name string, radius int32, record string) int {
 		}
 		b.mu.Lock()
 		data := conn.GameData()
+		packs := []string{}
+		for _, p := range conn.ResourcePacks() {
+			packs = append(packs, fmt.Sprintf("%s %s %d bytes", p.Name(), p.Version(), p.Len()))
+		}
 		emit("spawned", fields{
 			"name": name, "id": b.self, "x": b.pos[0], "y": b.pos[1], "z": b.pos[2], "yaw": b.yaw, "pitch": b.pitch,
 			"gameMode": b.gameMode, "dimension": b.terrain.dimension, "radius": data.ChunkRadius,
-			"world": data.WorldName, "hashedBlockIds": b.terrain.hashed,
+			"world": data.WorldName, "hashedBlockIds": b.terrain.hashed, "packs": packs,
 		})
 		b.mu.Unlock()
 		go b.input()
@@ -331,14 +337,6 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.CorrectPlayerMovePrediction:
 		b.move(b.self, pk.Position, pk.Rotation[1], pk.Rotation[0], pk.Rotation[1], "corrected")
 
-	case *packet.InventoryContent:
-		if pk.WindowID == protocol.WindowIDInventory {
-			copy(b.hotbar[:], pk.Content)
-		}
-	case *packet.InventorySlot:
-		if pk.WindowID == protocol.WindowIDInventory && pk.Slot < 9 {
-			b.hotbar[pk.Slot] = pk.NewItem
-		}
 	case *packet.SetActorData:
 		if b.known(pk.EntityRuntimeID, "metadata") {
 			emit("entity_data", fields{"id": pk.EntityRuntimeID, "data": metadata(pk.EntityMetadata)})
@@ -417,7 +415,24 @@ func (b *bot) handle(pk packet.Packet) error {
 			return fmt.Errorf("ModalFormRequest: form %d is not valid JSON", pk.FormID)
 		}
 		emit("form", fields{"id": pk.FormID, "data": json.RawMessage(pk.FormData)})
+	case *packet.PlayerSkin:
+		emit("skin", fields{"uuid": pk.UUID.String(), "skin": pk.Skin.SkinID, "width": pk.Skin.SkinImageWidth, "height": pk.Skin.SkinImageHeight,
+			"bytes": len(pk.Skin.SkinData), "geometry": string(pk.Skin.SkinResourcePatch), "trusted": pk.Skin.Trusted})
+	case *packet.SpawnParticleEffect:
+		variables, _ := pk.MoLangVariables.Value()
+		if len(variables) > 0 && !json.Valid(variables) {
+			return errors.New("SpawnParticleEffect: the variables are not valid JSON")
+		}
+		emit("particle", fields{"name": pk.ParticleName, "position": pk.Position, "dimension": pk.Dimension, "variables": string(variables)})
+	case *packet.Transfer:
+		b.endLocked(exitKick, "transfer", fields{"address": pk.Address, "port": pk.Port})
+	case *packet.SetTitle, *packet.PlaySound, *packet.StopSound, *packet.LevelEvent, *packet.LevelSoundEvent, *packet.BossEvent,
+		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged:
+		emit("shown", fields{"type": nameOf(pk), "data": nameOf(pk) + fmt.Sprintf("%+v", reflect.ValueOf(pk).Elem())})
 	default:
+		if b.window(pk) {
+			return nil
+		}
 		emit("packet", fields{"type": nameOf(pk), "id": pk.ID()})
 	}
 	return nil

@@ -15,6 +15,8 @@ pub struct Life {
     pub effects: Vec<ActiveEffect> = []
     /// Those that differ, or once did, from what is usual for the kind.
     pub attributes: Vec<Attribute> = []
+    /// The modifiers among them that come from what it holds and wears.
+    geared: Vec<(mc.Attribute, Modifier)> = []
 }
 
 /// Effects are only shown: what they do beyond what clients do by themselves is up to the game.
@@ -41,11 +43,7 @@ pub struct Attribute {
 
 /// `name` is like `mygame:rage`, and a modifier replaces one of the same name.
 @derive(Eq)
-pub struct Modifier { pub name: str, pub amount: f64, pub how: Operation = .Add }
-
-/// `Add` to the base, add this share of the base, or multiply the total by one more than this, in this order.
-@derive(Copy, Eq)
-pub enum Operation { Add, AddShare, Multiply }
+pub struct Modifier { pub name: str, pub amount: f64, pub how: ModifierKind = .Add }
 
 @derive(Copy, Eq)
 pub struct Damage {
@@ -81,8 +79,8 @@ pub fn Entity.attribute(e: Entity, kind: mc.Attribute) -> f64 {
         let base = v
         for m in a.modifiers { if m.how is .Add { base += m.amount } }
         v = base
-        for m in a.modifiers { if m.how is .AddShare { v += base * m.amount } }
-        for m in a.modifiers { if m.how is .Multiply { v *= 1.0 + m.amount } }
+        for m in a.modifiers { if m.how is .MultiplyBase { v += base * m.amount } }
+        for m in a.modifiers { if m.how is .MultiplyTotal { v *= 1.0 + m.amount } }
     }
     if v > range.max { range.max } else if v > range.min { v } else { range.min }
 }
@@ -108,6 +106,23 @@ pub fn Server.add_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, m: M
 
 pub fn Server.remove_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, name: str) {
     s.edit_attribute(id, kind) { a => a.modifiers.retain { x => x.name != name } }
+}
+
+/// Lets what something holds and wears change its attributes, by the modifiers in `Extra`. Those that vanilla's
+/// items have by themselves aren't known here.
+fn Server.geared(mut s: Server, id: EntityId) {
+    let g = s.gear(id)
+    let new: Vec<(mc.Attribute, Modifier)> = []
+    for (stack, at) in [(g.main, WornAt.MainHand), (g.off, .OffHand), (g.feet, .Feet), (g.legs, .Legs), (g.chest, .Chest), (g.head, .Head)] {
+        if stack.is_empty() { continue }
+        for m in stack.more().modifiers { if m.worn is .Anywhere || m.worn == at { new.push((m.attribute, Modifier { name: m.id.clone(), amount: m.amount, how: m.how })) } }
+    }
+    let old: Vec<(mc.Attribute, Modifier)> = []
+    if s.entities.get_view(id) is .Some(e) { old = e.life.geared.clone() }
+    if old == new { return }
+    for (kind, m) in old { s.remove_modifier(id, kind, m.name) }
+    for (kind, m) in new { s.add_modifier(id, kind, m) }
+    let _ = s.entities.modify(id) { e => e.life.geared = new.clone() }
 }
 
 priv fn Server.edit_attribute(mut s: Server, id: EntityId, kind: mc.Attribute, f: (mut Attribute) -> ()) {

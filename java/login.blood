@@ -1,15 +1,6 @@
 /// Everything before the game: the server list, logging in, and telling the client what exists.
 namespace java
 
-@derive(std.Json)
-priv struct Status { version: StatusVersion, players: StatusPlayers, description: str }
-
-@derive(std.Json)
-priv struct StatusVersion { name: str, protocol: i32 }
-
-@derive(std.Json)
-priv struct StatusPlayers { max: u32, online: u64 }
-
 /// Handles one packet. False ends the connection.
 fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, packet: [u8]) -> bool {
     let r = std.bytes.Reader.new(packet)
@@ -37,11 +28,9 @@ fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloody
 priv fn status(mut l: Link, options: Options, s: bloodyhell.Server, p: Option<java.wire.status.client.Any>) -> bool {
     match p {
         .Some(.StatusRequest(_)) => {
-            let json = std.json.encode(Status {
-                version: StatusVersion { name: VERSION, protocol: PROTOCOL },
-                players: StatusPlayers { max: options.max_players, online: s.players.len() },
-                description: options.motd.to_legacy(),
-            })
+            let sample = std.text.join(["{\"name\":${std.json.encode(line)},\"id\":\"${std.Uuid.nil().text()}\"}" for line in options.sample], ",")
+            let icon = if options.icon.is_empty() { "" } else { ",\"favicon\":\"data:image/png;base64,${std.enc.base64_str(options.icon, .Standard)}\"" }
+            let json = "{\"version\":{\"name\":\"$VERSION\",\"protocol\":$PROTOCOL},\"players\":{\"max\":${options.max_players},\"online\":${s.players.len()},\"sample\":[$sample]},\"description\":${options.motd.to_json()}$icon}"
             l.send_status(java.wire.status.server.StatusResponse { json })
             true
         }

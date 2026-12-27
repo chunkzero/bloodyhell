@@ -65,7 +65,7 @@ pub fn Entity.shown_pose(e: Entity) -> Pose {
 }
 
 /// `body` is a horse's or wolf's armor or a llama's carpet.
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Gear {
     pub main: Stack = Stack {}
     pub off: Stack = Stack {}
@@ -200,14 +200,17 @@ pub fn Server.act(mut s: Server, id: EntityId, act: Act) { s.post(s.viewers(id, 
 
 /// Dresses anything but a player, whose slots say what they wear.
 pub fn Server.set_gear(mut s: Server, id: EntityId, gear: Gear) {
-    if (s.entities.modify(id) { e => e.worn = gear }) { s.post(s.viewers(id), .Worn { entity: id }) }
+    if (s.entities.modify(id) { e => e.worn = gear.clone() }) {
+        s.post(s.viewers(id), .Worn { entity: id })
+        s.geared(id)
+    }
 }
 
 pub fn Server.gear(s: Server, id: EntityId) -> Gear {
     if s.players.get_view(id) is .Some(p) {
-        return Gear { main: p.holding(), off: p.slots[40], head: p.slots[39], chest: p.slots[38], legs: p.slots[37], feet: p.slots[36] }
+        return Gear { main: p.holding(), off: p.slots[40].clone(), head: p.slots[39].clone(), chest: p.slots[38].clone(), legs: p.slots[37].clone(), feet: p.slots[36].clone() }
     }
-    if s.entities.get_view(id) is .Some(e) { e.worn } else { Gear {} }
+    if s.entities.get_view(id) is .Some(e) { e.worn.clone() } else { Gear {} }
 }
 
 /// Shows an entity, and who rides or leads it.

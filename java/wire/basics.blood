@@ -116,33 +116,9 @@ pub fn put_text(mut o: std.bytes.Bytes, t: mc.Text) { mc.put_nbt(mut o, t.to_nbt
 pub fn get_text(mut r: std.bytes.Reader) -> Option<mc.Text> { .Some(mc.Text.from_nbt(mc.get_nbt(mut r)?)) }
 
 /// Text as a string of JSON, which only the disconnect packet of the login still uses.
-pub fn put_json_text(mut o: std.bytes.Bytes, t: mc.Text) { mc.put_string(mut o, nbt_to_json(t.to_nbt())) }
+pub fn put_json_text(mut o: std.bytes.Bytes, t: mc.Text) { mc.put_string(mut o, t.to_json()) }
 
-pub fn get_json_text(mut r: std.bytes.Reader) -> Option<mc.Text> {
-    let v = (try std.json.Value.parse(mc.get_string(mut r)?)).ok()?
-    .Some(mc.Text.from_nbt(json_to_nbt(v)))
-}
-
-/// Covers what `mc.Text` makes, where every byte is a yes or no.
-priv fn nbt_to_json(n: mc.Nbt) -> str {
-    match n {
-        .Str(s) => std.json.encode(s),
-        .Byte(b) => if b != 0 { "true" } else { "false" },
-        .List(xs) => "[${std.text.join([nbt_to_json(x) for x in xs], ",")}]",
-        .Compound(es) => "{${std.text.join(["${std.json.encode(es[i].0)}:${nbt_to_json(es[i].1)}" for i in 0..es.len()], ",")}}",
-        _ => "null",
-    }
-}
-
-priv fn json_to_nbt(v: std.json.Value) -> mc.Nbt {
-    match v {
-        .Str(s) => .Str(s.clone()),
-        .Bool(b) => .Byte(if b { 1 } else { 0 }),
-        .List(xs) => .List([json_to_nbt(xs[i]) for i in 0..xs.len()]),
-        .Object { keys, values } => .Compound([(keys[i].clone(), json_to_nbt(values[i])) for i in 0..keys.len()]),
-        _ => .End,
-    }
-}
+pub fn get_json_text(mut r: std.bytes.Reader) -> Option<mc.Text> { mc.Text.from_json(mc.get_string(mut r)?) }
 
 /// NBT after its size in bytes. `End` stands for nothing.
 pub fn put_sized_nbt(mut o: std.bytes.Bytes, n: mc.Nbt) {

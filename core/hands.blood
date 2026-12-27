@@ -39,7 +39,12 @@ pub fn Server.interact<G: Game>(mut s: Server, mut g: G, id: EntityId, target: E
     if s.touches(id, target) { let _ = g.on(mut s, .Interact { player: id, target, hand, at }) }
 }
 
-pub fn Player.in_hand(p: Player, hand: Hand) -> Stack { if hand is .Main { p.holding() } else { p.slots[40] } }
+pub fn Player.in_hand(p: Player, hand: Hand) -> Stack { if hand is .Main { p.holding() } else { p.slots[OFF_HAND].clone() } }
+
+/// As in `USE_TICKS`, or for the food the game made of it.
+priv fn Stack.use_ticks(s: Stack) -> u16 {
+    if s.extra is .Some(x) && x.view().food is .Some(f) { if f.always { 32 } else { 32 | 0x4000 } } else { mc.data.USE_TICKS[s.item.id] }
+}
 
 /// The player used what they hold, on nothing in particular. Food, bows, shields and the like are then in use
 /// until `finish` or `release`.
@@ -50,13 +55,13 @@ pub fn Server.use_item<G: Game>(mut s: Server, mut g: G, id: EntityId, hand: Han
     if e.life.dead || item.is_empty() || p.mode is .Spectator || p.using.is_some() { return }
     let now = s.ticks
     let waits = p.cooldowns.any({ c => c.0 == item.item && c.1 > now })
-    if waits || g.on(mut s, .UseItem { player: id, hand, item }) is .Deny {
+    if waits || g.on(mut s, .UseItem { player: id, hand, item: item.clone() }) is .Deny {
         // The client may have started already.
         s.post([id], .Slot { index: slot })
         return s.post([id], .Look { entity: id })
     }
     let .Some(p) = s.players.get_view(id) else { return }
-    let ticks = mc.data.USE_TICKS[item.item.id]
+    let ticks = item.use_ticks()
     let full = ticks & 0x4000 != 0 && ticks != 65535 && p.food >= 20 && !p.abilities.invulnerable
     if ticks == 0 || full || p.in_hand(hand) != item { return }
     let now = s.ticks
@@ -94,14 +99,14 @@ fn Server.busy<G: Game>(mut s: Server, mut g: G) {
             let _ = s.stop_using(id)
             continue
         }
-        let ticks = mc.data.USE_TICKS[u.item.id]
+        let ticks = item.use_ticks()
         if ticks == 65535 || s.ticks - u.since < (ticks & 0x3fff).to_u64() { continue }
         let _ = s.stop_using(id)
-        if g.on(mut s, .Consume { player: id, hand: u.hand, item }) is .Allow {
+        if g.on(mut s, .Consume { player: id, hand: u.hand, item: item.clone() }) is .Allow {
             s.post([id], .Act { entity: id, act: .FinishUsing })
             if mode is .Creative { continue }
             // The game may have put something else there.
-            if s.players.get_view(id) is .Some(p) && p.slots[slot] == item { s.set_slot(id, slot, Stack { count: item.count - 1, ..item }) }
+            if s.players.get_view(id) is .Some(p) && p.slots[slot] == item { s.set_slot(id, slot, item.counted(item.count - 1)) }
         } else { s.post([id], .Slot { index: slot }) }
     }
 }
@@ -165,7 +170,7 @@ pub fn Server.pressed<G: Game>(mut s: Server, mut g: G, id: EntityId, keys: Keys
     if p.keys == keys { return }
     let (sneaks, watches) = (keys.sneak && !p.keys.sneak, p.camera.is_some())
     let _ = s.players.modify(id) { p => p.keys = keys }
-    let _ = g.on(mut s, .Input { player: id, keys })
+    let _ = g.on(mut s, .Keys { player: id, keys })
     if sneaks { s.get_off(mut g, id) }
     if sneaks && watches && g.on(mut s, .Spectate { player: id, target: .None }) is .Allow { s.spectate(id, .None) }
 }
@@ -201,4 +206,10 @@ pub fn Server.prefer<G: Game>(mut s: Server, mut g: G, id: EntityId, settings: S
 }
 
 /// How long the client took to answer.
-pub fn Server.measured(mut s: Server, id: EntityId, ms: u32) { let _ = s.players.modify(id) { p => p.latency = if p.latency == 0 { ms } else { (p.latency / 4).saturating_mul(3).saturating_add(ms / 4) } } }
+pub fn Server.measured(mut s: Server, id: EntityId, ms: u32) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let old = p.listing.latency
+    let new = if old == 0 { ms } else { (old / 4).saturating_mul(3).saturating_add(ms / 4) }
+    // Everyone's list only hears of it when it is worth telling.
+    if std.num.max(new, old) - std.num.min(new, old) >= 25 { s.edit_listing(id) { x => x.latency = new } } else { let _ = s.players.modify(id) { p => p.listing.latency = new } }
+}

@@ -135,7 +135,7 @@ fn put_attributes(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.E
     for a in e.life.attributes {
         if (only is .Some(k) && a.kind != k) || !mc.data.RANGES[a.kind.id].shown { continue }
         attributes.push(java.wire.EntityAttribute { attribute: a.kind.id.to_i32(), base: e.base(a.kind), modifiers: [java.wire.AttributeModifier {
-            id: m.name.clone(), amount: m.amount, operation: match m.how { .Add => .AddValue, .AddShare => .AddMultipliedBase, .Multiply => .AddMultipliedTotal },
+            id: m.name.clone(), amount: m.amount, operation: match m.how { .Add => .AddValue, .MultiplyBase => .AddMultipliedBase, .MultiplyTotal => .AddMultipliedTotal },
         } for m in a.modifiers] })
     }
     if !attributes.is_empty() { put(mut o, java.wire.server.UpdateAttributes { entity: id.raw.to_i32(), attributes }) }
