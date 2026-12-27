@@ -1,4 +1,4 @@
-/// Signs, books and explosions.
+/// Signs, books, explosions, rails and recipes.
 namespace bloodyhell.tests.write
 
 struct Desk { world: bloodyhell.WorldId, heard: str = "", deny: bool = false }
@@ -91,4 +91,28 @@ test "rails bend, climb and leave finished tracks alone" {
     let _ = s.set_block(w, mc.BlockPos.new(4, 64, 2), mc.block.RAIL)
     s.tick(mut g)
     assert s.block(w, mc.BlockPos.new(4, 64, 1)).get("shape") == .Some("north_east") && s.players.contains(id)
+}
+
+test "players craft what the server has recipes for" {
+    let (s, g, id) = start()
+    let (stone, stick) = (mc.item.STONE, mc.item.STICK)
+    let axe = s.add_recipe(bloodyhell.Recipe.shaped(["##", "#|", " |"], [('#', [stone, mc.item.COBBLESTONE]), ('|', [stick])], bloodyhell.Stack.of(mc.item.STONE_AXE)))
+    let dust = s.add_recipe(bloodyhell.Recipe.shapeless([[stone], [stick]], bloodyhell.Stack.of(mc.item.REDSTONE, 2)))
+    let place: Vec<bloodyhell.Stack> = [bloodyhell.Stack {}, bloodyhell.Stack.of(stone), bloodyhell.Stack.of(stone), bloodyhell.Stack {}, bloodyhell.Stack.of(stick), bloodyhell.Stack.of(mc.item.COBBLESTONE), bloodyhell.Stack {}, bloodyhell.Stack.of(stick), bloodyhell.Stack {}]
+    assert s.find_recipe(place) == .Some(axe) && s.find_recipe(std.slice.to_vec(place[1..])) is .None
+    s.set_slot(id, 9, bloodyhell.Stack.of(stick, 5))
+    s.set_slot(id, 10, bloodyhell.Stack.of(stone, 3))
+    // The axe doesn't fit into four slots.
+    assert !s.lay_out(id, axe, false) && s.lay_out(id, dust, true)
+    let out: bloodyhell.Slot = .Own(bloodyhell.CRAFTED)
+    let in_grid = s.stack_at(id, .Own(bloodyhell.CRAFTING))
+    assert in_grid.count == 3 && s.stack_at(id, .Own(9)).count == 2 && s.stack_at(id, out) == bloodyhell.Stack.of(mc.item.REDSTONE, 2)
+    assert s.click(mut g, id, .Left { at: out }) && s.stack_at(id, .Own(bloodyhell.CURSOR)).count == 2
+    assert s.stack_at(id, .Own(bloodyhell.CRAFTING)).count == 2 && s.stack_at(id, out).count == 2
+    g.deny = true
+    assert !s.click(mut g, id, .Shift { at: out })
+    g.deny = false
+    let used: Vec<(bloodyhell.Slot, u8)> = [(.Own(bloodyhell.CRAFTING), 2), (.Own(bloodyhell.CRAFTING + 1), 2)]
+    assert s.crafted(mut g, id, dust, 1, used) is .None && s.crafted(mut g, id, dust, 200, used) is .None
+    assert s.crafted(mut g, id, dust, 2, used) == .Some(bloodyhell.Stack.of(mc.item.REDSTONE, 4)) && s.stack_at(id, .Own(bloodyhell.CRAFTING)).is_empty()
 }

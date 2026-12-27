@@ -40,11 +40,11 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
     let registries = read_json(".cache/vanilla/out/reports/registries.json")?
     for i in 0..NAMED.len() {
         let (registry, ns, ty) = NAMED[i]
-        named(ns, ty, by_id(registries.get("minecraft:$registry") catch { _ => fail Bad { what: "no registry $registry" } })?)?
+        named(registry, ns, ty, by_id(registries.get("minecraft:$registry") catch { _ => fail Bad { what: "no registry $registry" } })?)?
     }
     for i in 0..LOADED.len() {
         let (registry, ns, ty) = LOADED[i]
-        named(ns, ty, sorted(registry)?)?
+        named(registry, ns, ty, sorted(registry)?)?
     }
     entity_table(std.json.Value.parse_bytes(jar.bytes("$JAR/entity_type.json", zip.Options.default())?)?)?
     item_table(std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?)?
@@ -93,7 +93,7 @@ fn names(xs: Vec<str>) -> str {
     "pub const NAMES: [str; ${xs.len()}] = ${array(["\"${plain(x)}\"" for x in xs])}\n\npub const SORTED: [u16; ${xs.len()}] = ${array(["$i" for i in ids])}\n"
 }
 
-priv fn named(ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn named(registry: str, ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
     let o = "namespace mc\n\n@derive(Copy, Eq, Hash)\npub struct $ty { pub id: u16 }\n\n"
     o.push("/// `#` and its number for one that a game added.\npub fn $ty.name(x: $ty) -> str { mc.data.name(mc.$ns.NAMES, x.id) }\n\n")
     o.push("pub fn $ty.find(name: str) -> Option<$ty> { .Some($ty { id: mc.data.find(mc.$ns.NAMES, mc.$ns.SORTED, name)? }) }\n\n")
@@ -104,6 +104,21 @@ priv fn named(ns: str, ty: str, xs: Vec<str>) needs { std.sys.Fs } fails { std.s
     o.push("    fn absent() -> $ty fails { std.json.Bad } { $ty { id: std.Json.absent<u16>()? } }\n}\n\n")
     o.push("namespace mc.$ns\n\n${names(xs)}\n")
     for i in 0..xs.len() { o.push("pub const ${upper(xs[i])}: mc.$ty = mc.$ty { id: $i }\n") }
+    let dir = ".cache/vanilla/out/data/minecraft/tags/$registry"
+    if std.sys.Fs.exists(dir)? {
+        let tags = files(dir, "")?
+        tags.sort()
+        let all = [plain(x) for x in xs]
+        let (starts, ids): (Vec<str>, Vec<str>) = (["0"], [])
+        for tag in tags {
+            for id in tag_ids(dir, tag, all)? { ids.push("$id") }
+            starts.push("${ids.len()}")
+        }
+        o.push("\n/// Where the entries of each tag start in `TAGGED`.\npub const TAGS: [str; ${tags.len()}] = ${array(["\"$t\"" for t in tags])}\n")
+        o.push("pub const STARTS: [u32; ${starts.len()}] = ${array(starts)}\npub const TAGGED: [u16; ${ids.len()}] = ${array(ids)}\n\nnamespace mc\n\n")
+        o.push("/// Every entry with this tag.\npub fn $ty.tagged(tag: str) -> Vec<$ty> { [$ty { id } for id in mc.data.tagged(mc.$ns.TAGS, mc.$ns.STARTS, mc.$ns.TAGGED, tag)] }\n\n")
+        o.push("pub fn $ty.is(x: $ty, tag: str) -> bool { mc.data.tagged(mc.$ns.TAGS, mc.$ns.STARTS, mc.$ns.TAGGED, tag).any({ id => id == x.id }) }\n")
+    }
     save("data/generated", ns, o)?
 }
 

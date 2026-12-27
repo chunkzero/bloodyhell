@@ -212,3 +212,8 @@ pub fn Stack.from_nbt(n: mc.Nbt) -> Option<Stack> {
     let x = if n.get_view("extra") is .Some(.Str(text)) { (try std.json.decode<Extra>(text)).ok()? } else { Extra {} }
     .Some(Stack { item, count }.wearing(x))
 }
+
+/// The slot of a player it is worn in, or another number.
+fn Stack.worn_in(s: Stack) -> u32 {
+    if s.more().wear is .Some(w) { match w.on { .Feet => 36, .Legs => 37, .Chest => 38, .Head => 39, _ => 0 } } else { mc.data.WORN[s.item.id].to_u32() }
+}

@@ -26,6 +26,8 @@ pub struct Server {
     /// Added with `add_dimension` and `add_biome`.
     pub dimensions: Vec<DimensionType> = []
     pub biomes: Vec<BiomeType> = []
+    pub added: Added = Added {}
+    pub recipes: Vec<Recipe> = []
     next: u32
     /// How many more places paths may look at in this tick.
     effort: u32 = EFFORT

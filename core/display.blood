@@ -39,6 +39,8 @@ pub enum Display {
     /// `None` takes it away.
     Waypoint { name: str, way: Option<Waypoint> }
     Rules(ClientRules)
+    Recipes { recipes: Vec<u32>, new: bool }
+    DropRecipes { recipes: Vec<u32> }
     PostEffects { effects: Vec<str> }
     Stats { stats: Vec<(Counted, i32)> }
 }

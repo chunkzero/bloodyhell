@@ -33,11 +33,14 @@ priv fn meta(s: bloodyhell.Stack) -> u32 {
 
 fn block_name(b: mc.Block) -> str { bedrock.data.BLOCK_NAMES[mc.data.KIND[b.id]].clone() }
 
+fn item_name(i: mc.Item) -> str {
+    for n in 0..bedrock.data.ITEM_IDS.len() { if bedrock.data.ITEM_IDS[n] == bedrock.data.ITEM[i.id] { return "minecraft:${bedrock.data.ITEM_NAMES[n]}" } }
+    ""
+}
+
 /// A stack inside of another item.
 priv fn held(s: bloodyhell.Stack, slot: u64) -> mc.Nbt {
-    let name = ""
-    for i in 0..bedrock.data.ITEM_IDS.len() { if bedrock.data.ITEM_IDS[i] == bedrock.data.ITEM[s.item.id] { name = "minecraft:${bedrock.data.ITEM_NAMES[i]}" } }
-    let o: Vec<(str, mc.Nbt)> = [("Name", .Str(name)), ("Count", .Byte(s.count.to_i8())), ("Damage", .Short(meta(s).to_i16())), ("Slot", .Byte(slot.to_i8()))]
+    let o: Vec<(str, mc.Nbt)> = [("Name", .Str(item_name(s.item))), ("Count", .Byte(s.count.to_i8())), ("Damage", .Short(meta(s).to_i16())), ("Slot", .Byte(slot.to_i8()))]
     if nbt(s) is .Some(n) { o.push(("tag", n)) }
     .Compound(o)
 }

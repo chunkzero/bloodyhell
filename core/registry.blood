@@ -1,0 +1,87 @@
+/// Enchantments, trims, banner patterns, horns and songs of your own. Java clients hear of them when they log in, so add
+/// them before anyone joins, and always in the same order if stacks with them are saved. Bedrock has no such thing and
+/// leaves them out.
+namespace bloodyhell
+
+/// Everything the game added besides dimensions and biomes. Names are such as `mygame:frost`, labels what players read.
+pub struct Added {
+    pub enchantments: Vec<EnchantmentType> = []
+    pub trim_patterns: Vec<TrimPatternType> = []
+    pub trim_materials: Vec<TrimMaterialType> = []
+    pub banner_patterns: Vec<BannerPatternType> = []
+    pub instruments: Vec<InstrumentType> = []
+    pub songs: Vec<SongType> = []
+    /// In the form of Java's data packs.
+    pub timelines: Vec<(str, mc.Nbt)> = []
+}
+
+pub struct EnchantmentType {
+    pub name: str
+    pub label: mc.Text
+    pub max_level: u8 = 1
+    /// The items it is for, by name or as a tag.
+    pub items: str = "#minecraft:enchantable/vanishing"
+    /// Java's effects of it, some of which clients go by, such as `minecraft:attributes`. All others are up to the game.
+    pub effects: mc.Nbt = .Compound([])
+}
+
+/// `texture` is at `textures/trims/entity/humanoid` in a resource pack.
+pub struct TrimPatternType { pub name: str, pub label: mc.Text, pub texture: str, pub decal: bool = false }
+
+pub struct TrimMaterialType { pub name: str, pub label: mc.Text, pub palette: str }
+
+/// `texture` is at `textures/entity/banner` and `shield`. `key` is translated, with the color's name at its end.
+pub struct BannerPatternType { pub name: str, pub texture: str, pub key: str }
+
+pub struct InstrumentType { pub name: str, pub label: mc.Text, pub sound: str, pub seconds: f32 = 7.0, pub range: f32 = 256.0 }
+
+pub struct SongType { pub name: str, pub label: mc.Text, pub sound: str, pub seconds: f32 }
+
+pub fn Server.add_enchantment(mut s: Server, move x: EnchantmentType) -> mc.Enchantment {
+    s.added.enchantments.push(x)
+    mc.Enchantment { id: place(mc.enchantment.NAMES.len(), s.added.enchantments.len()) }
+}
+
+pub fn Server.add_trim_pattern(mut s: Server, move x: TrimPatternType) -> mc.TrimPattern {
+    s.added.trim_patterns.push(x)
+    mc.TrimPattern { id: place(mc.trim_pattern.NAMES.len(), s.added.trim_patterns.len()) }
+}
+
+pub fn Server.add_trim_material(mut s: Server, move x: TrimMaterialType) -> mc.TrimMaterial {
+    s.added.trim_materials.push(x)
+    mc.TrimMaterial { id: place(mc.trim_material.NAMES.len(), s.added.trim_materials.len()) }
+}
+
+pub fn Server.add_banner_pattern(mut s: Server, move x: BannerPatternType) -> mc.BannerPattern {
+    s.added.banner_patterns.push(x)
+    mc.BannerPattern { id: place(mc.banner_pattern.NAMES.len(), s.added.banner_patterns.len()) }
+}
+
+pub fn Server.add_instrument(mut s: Server, move x: InstrumentType) -> mc.Instrument {
+    s.added.instruments.push(x)
+    mc.Instrument { id: place(mc.instrument.NAMES.len(), s.added.instruments.len()) }
+}
+
+pub fn Server.add_song(mut s: Server, move x: SongType) -> mc.Song {
+    s.added.songs.push(x)
+    mc.Song { id: place(mc.song.NAMES.len(), s.added.songs.len()) }
+}
+
+/// Adds a timeline for `DimensionType.timelines`, in the form of a data pack's. Its clock is `minecraft:overworld`, or
+/// `minecraft:the_end` under such a sky.
+pub fn Server.add_timeline(mut s: Server, name: str, data: mc.Nbt) { s.added.timelines.push((name.clone(), data.clone())) }
+
+priv fn place(own: u64, added: u64) -> u16 { (own + added - 1).to_u16() }
+
+/// Whether everything a stack from a client names exists. Others would lose their connection over what doesn't.
+pub fn Server.knows(s: Server, stack: Stack) -> bool {
+    let x = stack.more()
+    if x.trim is .Some(t) {
+        if t.pattern.id.to_u64() >= mc.trim_pattern.NAMES.len() + s.added.trim_patterns.len() || t.material.id.to_u64() >= mc.trim_material.NAMES.len() + s.added.trim_materials.len() { return false }
+    }
+    if x.instrument is .Some(i) && i.id.to_u64() >= mc.instrument.NAMES.len() + s.added.instruments.len() { return false }
+    if x.song is .Some(i) && i.id.to_u64() >= mc.song.NAMES.len() + s.added.songs.len() { return false }
+    if x.patterns.any({ l => l.pattern.id.to_u64() >= mc.banner_pattern.NAMES.len() + s.added.banner_patterns.len() }) { return false }
+    if x.enchantments.any({ e => e.kind.id.to_u64() >= mc.enchantment.NAMES.len() + s.added.enchantments.len() }) { return false }
+    !x.contents.any({ i => !s.knows(i) }) && !x.loaded.any({ i => !s.knows(i) })
+}

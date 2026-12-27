@@ -74,3 +74,25 @@ fn wrote<G: bloodyhell.Game>(mut s: bloodyhell.Server, mut g: G, id: bloodyhell.
     }
     s.wrote(mut g, id, slot, pages, title)
 }
+
+/// Recipes by their place in the server's list, from 1.
+fn crafting_data(s: bloodyhell.Server) -> bedrock.wire.packet.CraftingData {
+    let o = bedrock.wire.packet.CraftingData {}
+    for i in 0..s.recipes.len() {
+        let r = s.recipes[i]
+        let (id, net_id, uuid) = ("bloodyhell:$i", i.to_u32() + 1, mc.name_uuid("recipe$i"))
+        let inputs = [ingredient(c) for c in r.cells]
+        let result = bedrock.wire.Item { stack_id: 0, ..item(r.result) }
+        if r.width == 0 { o.shapeless.push(bedrock.wire.Shapeless { id, inputs, outputs: [result], uuid, net_id }) } else {
+            o.shaped.push(bedrock.wire.Shaped { id, width: r.width.to_i32(), height: (r.cells.len() / r.width).to_i32(), inputs, outputs: [result], uuid, net_id })
+        }
+    }
+    o
+}
+
+/// Bedrock knows one item for a place, or everything with a tag. Of several items it is told the first.
+priv fn ingredient(fits: Vec<mc.Item>) -> bedrock.wire.Ingredient {
+    if fits.is_empty() { return bedrock.wire.Ingredient { item: .None, count: 0 } }
+    let plain = item(bloodyhell.Stack.of(fits[0]))
+    bedrock.wire.Ingredient { item: .Item(.Name { name: item_name(fits[0]), meta: plain.meta.to_i32() }) }
+}

@@ -61,6 +61,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             if s.biomes.is_empty() { l.send_ready(122, bedrock.data.BIOMES) } else if biomes(s) is .Some(p) { l.send(p) }
             l.send_ready(119, bedrock.data.ACTORS)
             l.send(creative_content())
+            if !s.recipes.is_empty() { l.send(crafting_data(s)) }
             l.send(abilities(id, p.mode))
             l.send(bedrock.wire.packet.UpdateAttributes { runtime_id: id.raw.to_u64(), attributes: [
                 attribute("minecraft:health", 20.0, 20.0), attribute("minecraft:player.hunger", 20.0, 20.0), attribute("minecraft:movement", 0.1, 1.0),

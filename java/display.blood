@@ -79,7 +79,7 @@ fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Displ
         .StoreCookie { key, value } => put(mut o, java.wire.server.StoreCookie { key: key.clone(), value: value.clone() }),
         .AskCookie { key } => put(mut o, java.wire.server.CookieRequest { key: key.clone() }),
         .Transfer { host, port } => put(mut o, java.wire.server.Transfer { host: host.clone(), port: port.to_i32() }),
-        _ => put_extra(mut o, d),
+        _ => put_extra(mut o, s, d),
     }
 }
 

@@ -45,6 +45,8 @@ pub enum Event {
     Click { player: EntityId, click: Click, at: Slot }
     /// After it did. The place to work out what a crafting grid gives.
     Clicked { player: EntityId, click: Click, at: Slot }
+    /// They are about to take what one of the server's `recipes` gives.
+    Craft { player: EntityId, recipe: u32, times: u8 }
     /// They threw something out, which is gone unless you put it into the world. `Deny` lets them keep it.
     Drop { player: EntityId, stack: Stack }
     /// They closed it. Not raised when the server did.

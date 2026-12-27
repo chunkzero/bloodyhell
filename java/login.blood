@@ -15,7 +15,7 @@ fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloody
         }
         .Status => status(mut l, options, s, java.wire.status.client.Any.get(mut r)),
         .Login => login(mut l, java.wire.login.client.Any.get(mut r)),
-        .Config => config(mut l, mut s, mut g, java.wire.config.client.Any.get(mut r)),
+        .Config => config(mut l, options, mut s, mut g, java.wire.config.client.Any.get(mut r)),
         .Play => {
             let .Some(p) = java.wire.client.Any.get(mut r) else { return false }
             let .Some(id) = l.player else { return false }
@@ -73,7 +73,7 @@ priv fn login(mut l: Link, p: Option<java.wire.login.client.Any>) -> bool {
     }
 }
 
-priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, p: Option<java.wire.config.client.Any>) -> bool {
+priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut s: bloodyhell.Server, mut g: G, p: Option<java.wire.config.client.Any>) -> bool {
     match p {
         // It has the same data pack, so it only needs to hear in which order things are numbered.
         .Some(.SelectKnownPacks(have)) => {
@@ -86,11 +86,26 @@ priv fn config<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, 
             }
             let r = std.bytes.Reader.new(java.registry.TAGS)
             if java.wire.config.server.UpdateTags.get(mut r) is .Some(tags) { l.send_config(tags) }
+            if !options.links.is_empty() {
+                l.send_config(java.wire.config.server.ServerLinks { links: [java.wire.ServerLink { label: .Text(x.0.clone()), url: x.1.clone() } for x in options.links] })
+            }
+            if !options.details.is_empty() {
+                l.send_config(java.wire.config.server.CustomReportDetails { details: [java.wire.Pair { key: x.0.clone(), value: x.1.clone() } for x in options.details] })
+            }
+            if options.conduct.is_empty() { l.send_config(java.wire.config.server.FinishConfiguration {}) } else {
+                l.agreed = false
+                l.send_config(java.wire.config.server.CodeOfConduct { text: options.conduct.clone() })
+            }
+            true
+        }
+        .Some(.AcceptCodeOfConduct(_)) => {
+            if !l.configured || l.agreed { return false }
+            l.agreed = true
             l.send_config(java.wire.config.server.FinishConfiguration {})
             true
         }
         .Some(.FinishConfiguration(_)) => {
-            if !l.configured { return false }
+            if !l.configured || !l.agreed { return false }
             l.stage = .Play
             l.player = .Some(s.join(mut g, .Java, l.name, l.uuid) catch {
                 bloodyhell.Refused { why } => {

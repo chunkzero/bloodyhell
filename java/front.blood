@@ -20,6 +20,12 @@ pub struct Options {
     pub icon: Vec<u8> = []
     /// Lines the server list shows while pointing at the number of players.
     pub sample: Vec<str> = []
+    /// Links in the pause menu, by what the client shows for them.
+    pub links: Vec<(mc.Text, str)> = []
+    /// Lines that go into a client's crash and connection reports, by their title.
+    pub details: Vec<(str, str)> = []
+    /// Players have to agree to this before they join, unless it is empty.
+    pub conduct: str = ""
 }
 
 pub struct Front {
@@ -47,6 +53,8 @@ struct Link {
     /// `view` changed. A client may change it many times a turn, but only the last one is worth the work.
     resized: bool = true
     configured: bool = false
+    /// To the code of conduct, if there is one.
+    agreed: bool = true
     player: Option<bloodyhell.EntityId> = .None
     window: Window = Window {}
     /// It got the packet that starts the game.

@@ -1,7 +1,7 @@
 /// Signs, advancements, maps and more of `bloodyhell.Display` as Java packets.
 namespace java
 
-fn put_extra(mut o: std.bytes.Bytes, d: bloodyhell.Display) {
+fn put_extra(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Display) {
     match d {
         .EditSign { at, front } => put(mut o, java.wire.server.OpenSignEditor { pos: wire_pos(at), side: if front { .Front } else { .Back } }),
         .Advancements { all } => put(mut o, java.wire.server.UpdateAdvancements {
@@ -44,10 +44,24 @@ fn put_extra(mut o: std.bytes.Bytes, d: bloodyhell.Display) {
             put(mut o, java.wire.server.GameEvent { event: .ImmediateRespawn, value: if r.instant_respawn { 1.0 } else { 0.0 } })
             put(mut o, java.wire.server.GameEvent { event: .LimitedCrafting, value: if r.limited_crafting { 1.0 } else { 0.0 } })
         }
+        .Recipes { recipes, new } => put(mut o, java.wire.server.RecipeBookAdd { recipes: [java.wire.RecipeEntry {
+            id: i.to_i32(), display: recipe(s.recipes[i]), category: match s.recipes[i].tab { .Building => 0, .Redstone => 1, .Equipment => 2, .Misc => 3 },
+            ingredients: .Some([.Ids([x.id.to_i32() for x in c]) for c in s.recipes[i].cells if !c.is_empty()]), flags: java.wire.RecipeFlags { notification: new, highlight: new },
+        } for i in recipes] }),
+        .DropRecipes { recipes } => put(mut o, java.wire.server.RecipeBookRemove { recipes: [i.to_i32() for i in recipes] }),
         .PostEffects { effects } => put(mut o, java.wire.server.PostEffects { effects: effects.clone() }),
         .Stats { stats } => put(mut o, java.wire.server.AwardStats { stats: [stat(x.0, x.1) for x in stats] }),
         _ => (),
     }
+}
+
+fn recipe(r: bloodyhell.Recipe) -> java.wire.RecipeDisplay {
+    let ingredients: Vec<java.wire.SlotDisplay> = [match c.len() {
+        0 => .Empty, 1 => .Item(c[0].id.to_i32()), _ => .Composite([.Item(x.id.to_i32()) for x in c]),
+    } for c in r.cells]
+    let (result, station): (java.wire.SlotDisplay, java.wire.SlotDisplay) = (.ItemStack(wire_stack(r.result)), .Item(mc.item.CRAFTING_TABLE.id.to_i32()))
+    if r.width == 0 { return .CraftingShapeless { ingredients, result, station } }
+    .CraftingShaped { width: r.width.to_i32(), height: (r.cells.len() / r.width).to_i32(), ingredients, result, station }
 }
 
 /// What depends on the player.
