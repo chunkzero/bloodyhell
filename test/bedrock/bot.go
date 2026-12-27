@@ -223,7 +223,7 @@ func (b *bot) handle(pk packet.Packet) error {
 			}
 		}
 	case *packet.ChangeDimension:
-		b.terrain.dimension, b.terrain.columns = pk.Dimension, map[[2]int32][]subChunk{}
+		b.terrain.dimension, b.terrain.columns, b.terrain.actors = pk.Dimension, map[[2]int32][]subChunk{}, map[[3]int32]map[string]any{}
 		b.pos, b.target, b.screen, b.changing = pk.Position.Sub(mgl32.Vec3{0, eyeHeight}), nil, pk.LoadingScreenID, true
 		b.send(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart, LoadingScreenID: b.screen})
 		emit("dimension", fields{"dimension": pk.Dimension, "x": b.pos[0], "y": b.pos[1], "z": b.pos[2]})
@@ -277,6 +277,10 @@ func (b *bot) handle(pk packet.Packet) error {
 				}
 			}
 		}
+
+	case *packet.BlockActorData:
+		b.terrain.actors[pk.Position] = pk.NBTData
+		emit("block_entity", fields{"x": pk.Position.X(), "y": pk.Position.Y(), "z": pk.Position.Z(), "data": pk.NBTData})
 
 	case *packet.PlayerList:
 		for _, e := range pk.Entries {

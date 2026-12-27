@@ -1,0 +1,42 @@
+/// Hills with trees, made from noise. A chunk only depends on its place, so many can be made at once.
+namespace terrain
+
+const SEA: i32 = 126
+
+pub struct Land { pub at: mc.ChunkPos, pub chunk: bloodyhell.Chunk, pub trees: Vec<bloodyhell.BlockChange> }
+
+priv fn hill(x: i32, z: i32) -> i32 {
+    let n = noise.Noise { seed: 7 }
+    let v = n.fractal2(x.to_f32() / 160.0, z.to_f32() / 160.0, noise.Fractal { octaves: 4 }).value
+    130 + (v * 40.0).to_i32()
+}
+
+/// Layers count from the bottom of the world, which is 64 blocks below y 0.
+pub fn make(at: mc.ChunkPos, ash: mc.Biome) -> Land {
+    let c = bloodyhell.Chunk.blank()
+    c.raise({ x, z => hill(at.x * 16 + x, at.z * 16 + z) }) { layer, top =>
+        if layer == 0 { mc.block.BEDROCK } else if layer < top - 4 { if layer < 64 { mc.block.DEEPSLATE } else { mc.block.STONE } }
+        else if top <= SEA + 1 { mc.block.SAND } else if layer == top - 1 { mc.block.GRASS_BLOCK } else { mc.block.DIRT }
+    }
+    for x in 0..16i32 { for z in 0..16i32 {
+        for layer in c.height(x, z, { b => !b.is_air() })..SEA { c.set(x, layer, z, mc.block.WATER) }
+    } }
+    if at.x > 0 { for s in mut c.sections { for i in 0..64i32 { s.set_biome((i & 3) * 4, (i >> 4) * 4, (i >> 2 & 3) * 4, ash) } } }
+    let trees: Vec<bloodyhell.BlockChange> = []
+    let seed = (at.x.to_i64() * 341873128712 ^ at.z.to_i64() * 132897987541).cast_unsigned()
+    let (x, z) = ((seed >> 7 & 15).to_i32(), (seed >> 13 & 15).to_i32())
+    let ground = c.height(x, z, { b => !b.is_air() })
+    if c.get(x, ground - 1, z) == mc.block.GRASS_BLOCK { tree(mc.BlockPos.new(at.x * 16 + x, ground - 64, at.z * 16 + z), mut trees) }
+    Land { at, chunk: c, trees }
+}
+
+/// Its leaves may end up in the next chunk.
+priv fn tree(at: mc.BlockPos, mut out: Vec<bloodyhell.BlockChange>) {
+    for y in 3..7i32 {
+        let r = if y < 5 { 2i32 } else { 1 }
+        for x in -r..=r { for z in -r..=r {
+            if x != 0 || z != 0 || y > 4 { out.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x + x, at.y + y, at.z + z), block: mc.block.OAK_LEAVES }) }
+        } }
+    }
+    for y in 0..5i32 { out.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x, at.y + y, at.z), block: mc.block.OAK_LOG }) }
+}

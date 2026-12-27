@@ -5,6 +5,7 @@ Workspace {
         "examples/shop",
         "examples/mobs",
         "examples/commands",
+        "examples/terrain",
         "examples/show",
         "test/bedrock-net",
     ]
