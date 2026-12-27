@@ -1,0 +1,163 @@
+/// Entities named in a command: by name, by UUID, or with `@a`, `@p`, `@r`, `@s`, `@e` and `@n`.
+///
+/// Filters are `type`, `name`, `gamemode`, `distance`, `x`, `y`, `z`, `dx`, `dy`, `dz`, `sort` and `limit`,
+/// and what Bedrock calls them: `m`, `r`, `rm` and `c`.
+namespace bloodyhell
+
+/// One or more players.
+@derive(Eq)
+pub struct Players { pub ids: Vec<EntityId> }
+
+/// One or more entities, players included.
+@derive(Eq)
+pub struct Entities { pub ids: Vec<EntityId> }
+
+@derive(Copy, Eq)
+pub struct OnePlayer { pub id: EntityId }
+
+/// Exactly one entity.
+impl Arg for EntityId {
+    fn shape(_o: Limits) -> Shape { .Value(.Entities { one: true, players: false }) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> EntityId fails { BadCommand } { r.entities(s, true, false)?[0] }
+}
+
+impl Arg for OnePlayer {
+    fn shape(_o: Limits) -> Shape { .Value(.Entities { one: true, players: true }) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> OnePlayer fails { BadCommand } { OnePlayer { id: r.entities(s, true, true)?[0] } }
+}
+
+impl Arg for Players {
+    fn shape(_o: Limits) -> Shape { .Value(.Entities { one: false, players: true }) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> Players fails { BadCommand } { Players { ids: r.entities(s, false, true)? } }
+}
+
+impl Arg for Entities {
+    fn shape(_o: Limits) -> Shape { .Value(.Entities { one: false, players: false }) }
+    fn read(mut r: Line, s: Server, _o: Limits) -> Entities fails { BadCommand } { Entities { ids: r.entities(s, false, false)? } }
+}
+
+@derive(Copy, Eq)
+priv enum Order { Any, Nearest, Furthest, Random }
+
+/// Never empty.
+priv fn Line.entities(mut r: Line, s: Server, one: bool, players: bool) -> Vec<EntityId> fails { BadCommand } {
+    let word = r.some_token()?
+    let ids = if word.starts_with("@") { r.select(s, word, one, players)? } else { s.named(mc.unquote(word) ?? word, players) }
+    if ids.is_empty() { fail r.bad(if players { "No player was found" } else { "No entity was found" }) }
+    ids
+}
+
+priv fn Server.named(s: Server, name: str, players: bool) -> Vec<EntityId> {
+    let folded = std.text.ascii_lower_str(name)
+    for p in s.players.values_view() { if std.text.ascii_lower_str(p.name) == folded && s.entities.contains(p.id) { return [p.id] } }
+    let .Some(uuid) = (try std.Uuid.parse(name)).ok() else { return [] }
+    for e in s.entities.values_view() { if e.uuid == uuid && (!players || s.players.contains(e.id)) { return [e.id] } }
+    []
+}
+
+priv fn Line.select(r: Line, s: Server, word: str, one: bool, players: bool) -> Vec<EntityId> fails { BadCommand } {
+    let .Some((base, filters)) = with_options(word) else { fail r.bad("This selector isn't complete") }
+    let limit = std.u64.MAX
+    let order: Order = .Any
+    // Whether it can only find players, and whether only those in the same world count.
+    let only_players = true
+    let near = false
+    match base {
+        "@a" | "@s" => (),
+        "@p" => order = .Nearest,
+        "@r" => order = .Random,
+        "@e" => only_players = false,
+        "@n" => {
+            only_players = false
+            order = .Nearest
+        }
+        _ => fail r.bad("There is no selector $base"),
+    }
+    if base != "@a" && base != "@e" { limit = 1 }
+    let me = s.entities.get_cloned(r.who)
+    let from = if me is .Some(e) { e.pos.at } else { mc.Vec3 {} }
+    let size: [Option<f64>; 3] = [.None, .None, .None]
+    let distance = Range {}
+    for (key, value) in filters {
+        match key {
+            "x" => from.x = r.real(value)?,
+            "y" => from.y = r.real(value)?,
+            "z" => from.z = r.real(value)?,
+            "dx" => size[0] = .Some(r.real(value)?),
+            "dy" => size[1] = .Some(r.real(value)?),
+            "dz" => size[2] = .Some(r.real(value)?),
+            "distance" => distance = r.range(value)?,
+            "r" => distance.max = .Some(r.real(value)?),
+            "rm" => distance.min = .Some(r.real(value)?),
+            "limit" | "c" => {
+                let n = r.real(value)?
+                if n == 0.0 || (n < 0.0 && key == "limit") { fail r.bad("The limit has to be at least 1") }
+                order = if n < 0.0 { .Furthest } else if key == "c" && order is .Any { .Nearest } else { order }
+                limit = n.abs().to_u64()
+            }
+            "sort" => order = match value { "nearest" => .Nearest, "furthest" => .Furthest, "random" => .Random, "arbitrary" => .Any, _ => fail r.bad("There is no order $value") },
+            "type" => if value == "player" || value == "minecraft:player" { only_players = true } else if !value.starts_with("!") && mc.EntityKind.find(value).is_none() { fail r.bad("There is no entity called $value") },
+            "name" | "gamemode" | "m" => (),
+            _ => fail r.bad("There is no filter $key"),
+        }
+        near = near || " x y z dx dy dz distance r rm ".contains(" $key ")
+    }
+    if one && limit != 1 { fail r.bad("Only one can be chosen here") }
+    if players && !only_players { fail r.bad("Only players can be chosen here") }
+    near = near || order is .Nearest | .Furthest
+    let found: Vec<(i64, EntityId)> = []
+    for e in s.entities.values_view() {
+        if only_players && !s.players.contains(e.id) || base == "@s" && e.id != r.who { continue }
+        if me is .Some(m) { if near && m.world != e.world { continue } }
+        let far = e.pos.at.distance(from)
+        if !distance.contains(far) || !in_box(e.pos.at, from, size) || !s.fits(e, filters) { continue }
+        found.push(((far * 4096.0).to_i64(), e.id))
+    }
+    match order {
+        .Nearest => found.sort_by { a, b => a.0.cmp(b.0) },
+        .Furthest => found.sort_by { a, b => b.0.cmp(a.0) },
+        .Random => {
+            let dice = std.rand.seeded(s.ticks * 1_000_003 + r.who.raw.to_u64())
+            for i in 1..found.len() {
+                let j = dice.below(i + 1)
+                let x = found[i]
+                found[i] = found[j]
+                found[j] = x
+            }
+        }
+        .Any => (),
+    }
+    found.truncate(std.num.min(limit, found.len()))
+    [f.1 for f in found]
+}
+
+/// With no size given, everything is inside.
+priv fn in_box(at: mc.Vec3, from: mc.Vec3, size: [Option<f64>; 3]) -> bool {
+    if size[0].is_none() && size[1].is_none() && size[2].is_none() { return true }
+    let (at, from) = ([at.x, at.y, at.z], [from.x, from.y, from.z])
+    for i in 0..3u64 {
+        let d = size[i] ?? 0.0
+        if at[i] < from[i] + std.num.min(d, 0.0) || at[i] > from[i] + std.num.max(d, 0.0) + 1.0 { return false }
+    }
+    true
+}
+
+priv fn Server.fits(s: Server, e: Entity, filters: Vec<(str, str)>) -> bool {
+    for (key, value) in filters {
+        let not = value.starts_with("!")
+        let value = if not { value[1..].clone() } else { value.clone() }
+        let same = match key {
+            "type" => mc.EntityKind.find(value) == .Some(e.kind),
+            "name" => {
+                let name = if s.players.get_view(e.id) is .Some(p) { p.name.clone() } else if e.name is .Some(n) { n.to_plain() } else { e.kind.name() }
+                name == (mc.unquote(value) ?? value)
+            }
+            "gamemode" | "m" => if s.players.get_view(e.id) is .Some(p) {
+                value == match p.mode { .Survival => "survival", .Creative => "creative", .Adventure => "adventure", .Spectator => "spectator" }
+            } else { false },
+            _ => continue,
+        }
+        if same == not { return false }
+    }
+    true
+}

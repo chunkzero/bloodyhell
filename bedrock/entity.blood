@@ -10,10 +10,8 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
             game_mode: mode(p.mode), metadata, abilities: abilities(s, id).abilities,
         })
         put_worn(mut o, s, id)
-    } else if e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY {
-        // An item that shows nothing would be an error to the client.
-        if !e.stack().is_empty() { add(mut o, bedrock.wire.packet.AddItemActor { unique_id, runtime_id, item: item(e.stack()), pos: at.at, velocity: e.velocity, metadata }) }
-        return
+    } else if (e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY) && !stands_in(e) {
+        return add(mut o, bedrock.wire.packet.AddItemActor { unique_id, runtime_id, item: item(e.stack()), pos: at.at, velocity: e.velocity, metadata })
     } else if e.kind == mc.entity.PAINTING {
         let (title, direction) = ("Kebab", 0i32)
         for d in e.details {
@@ -22,9 +20,7 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
         }
         return add(mut o, bedrock.wire.packet.AddPainting { unique_id, runtime_id, pos: at.at, direction, title })
     } else {
-        // Bedrock doesn't have everything.
-        let kind = if e.kind == mc.entity.BLOCK_DISPLAY { "minecraft:falling_block" } else { bedrock.data.ACTOR[e.kind.id].clone() }
-        if kind.is_empty() { return }
+        let kind = if e.kind == mc.entity.BLOCK_DISPLAY { "minecraft:falling_block" } else if stands_in(e) { "minecraft:armor_stand" } else { bedrock.data.ACTOR[e.kind.id].clone() }
         add(mut o, bedrock.wire.packet.AddActor {
             unique_id, runtime_id, kind, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, body_yaw: at.yaw, metadata,
         })
@@ -34,6 +30,24 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
     put_health(mut o, s, id)
     for a in e.life.attributes { put_attribute(mut o, s, id, a.kind) }
     for x in e.life.effects { put_effect(mut o, s, id, x.effect) }
+}
+
+/// Whether Bedrock has nothing like it, so that an invisible armor stand takes its place: item frames, mannequins
+/// and markers, displays of text or nothing, and an item without a stack, which would be an error to the client.
+fn stands_in(e: bloodyhell.Entity) -> bool {
+    if e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY { return e.stack().is_empty() }
+    e.kind == mc.entity.TEXT_DISPLAY || e.kind == mc.entity.INTERACTION || (bedrock.data.ACTOR[e.kind.id].is_empty() && e.kind != mc.entity.BLOCK_DISPLAY)
+}
+
+/// Shows that an entity looks different.
+fn put_look(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY {
+        // Which item it is can only be told anew.
+        add(mut o, bedrock.wire.packet.RemoveActor { unique_id: id.raw.to_i64() })
+        return put_entity(mut o, s, id, e.pos)
+    }
+    add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id) })
 }
 
 /// `skull_and_roses` as `SkullAndRoses`.
@@ -159,7 +173,7 @@ fn looks(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<bedrock.wire.Meta
     let .Some(e) = s.entities.get_view(id) else { return [] }
     let l = Looks { on: [.HasCollision, .Breathing, .Climb], scale: e.attribute(mc.attribute.SCALE).to_f32() }
     let using = if s.players.get_view(id) is .Some(p) { p.using.is_some() } else { false }
-    let stands_in = e.kind == mc.entity.TEXT_DISPLAY || e.kind == mc.entity.INTERACTION
+    let stands_in = stands_in(e)
     let pose = e.shown_pose()
     for (on, flag) in [
         (!e.no_gravity && e.kind != mc.entity.BLOCK_DISPLAY && e.kind != mc.entity.ITEM_DISPLAY && !stands_in, bedrock.wire.ActorFlag.HasGravity), (e.on_fire, .OnFire), (pose is .Sneaking, .Sneaking),

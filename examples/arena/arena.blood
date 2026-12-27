@@ -23,23 +23,40 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             s.set_food(player, 10, 0.0)
         }
         .NeedChunk { world, at } => {
-            let c = bloodyhell.Chunk.blank()
-            for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+            let .Some(w) = s.worlds.get_view(world) else { return .Allow }
+            let (sections, ground) = (w.sections, -w.min_y)
+            let c = bloodyhell.Chunk.blank(sections)
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, ground, z, mc.block.STONE) } }
             s.set_chunk(world, at, c)
         }
         // A sword hurts more than a fist, and everything flies back.
         .Attack { player, target } => {
             let armed = s.gear(player).main.item == mc.item.IRON_SWORD
             let kind = mc.damage_type.PLAYER_ATTACK
-            if s.damage(mut g, target, bloodyhell.Damage { kind, amount: if armed { 6.0 } else { 1.0 }, by: .Some(player) }) { s.knock_back(target, s.eyes(player)) }
+            let .Some(from) = s.entities.get_view(player) else { return .Allow }
+            let from = from.pos.at
+            if s.damage(mut g, target, bloodyhell.Damage { kind, amount: if armed { 6.0 } else { 1.0 }, by: .Some(player) }) { s.knock_back(target, from) }
+        }
+        // An arrow is gone once it hurt someone, and stays in a block. A pearl takes its owner along.
+        .Hit { shot, hit } => {
+            let .Some(e) = s.entities.get_view(shot) else { return .Allow }
+            let (kind, by, from) = (e.kind, e.owner, e.pos.at)
+            if hit.on is .Entity(id) && kind == mc.entity.ARROW {
+                if !s.damage(mut g, id, bloodyhell.Damage { kind: mc.damage_type.ARROW, amount: 4.0, by, with: .Some(shot) }) { return .Allow }
+                s.knock_back(id, from)
+                s.remove_entity(shot)
+            } else if kind == mc.entity.ENDER_PEARL {
+                if by is .Some(p) { s.teleport(p, mc.Pos { at: hit.at }) }
+                s.remove_entity(shot)
+            }
         }
         .Interact { player, target, hand, .. } => if hand is .Main { let _ = s.mount(player, target) },
         .UseItem { player, item, .. } => if item.item == mc.item.ENDER_PEARL {
-            let _ = s.shoot(player, mc.entity.ENDER_PEARL, 1.5)
+            let _ = s.launch(player, mc.entity.ENDER_PEARL, 1.5)
             s.cool_down(player, mc.item.ENDER_PEARL, 20)
         },
         // Half a second fills the bow.
-        .Release { player, item, ticks, .. } => if item == mc.item.BOW { let _ = s.shoot(player, mc.entity.ARROW, std.num.min(ticks, 20).to_f64() * 0.15) },
+        .Release { player, item, ticks, .. } => if item == mc.item.BOW { let _ = s.launch(player, mc.entity.ARROW, std.num.min(ticks, 20).to_f64() * 0.15) },
         .Consume { player, .. } => {
             s.set_food(player, 14, 2.4)
             s.add_effect(player, bloodyhell.ActiveEffect { effect: mc.effect.REGENERATION, amplifier: 1, ticks: .Some(100) })
@@ -82,6 +99,7 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, 
         "fast" => s.add_modifier(me, mc.attribute.MOVEMENT_SPEED, bloodyhell.Modifier { name: "arena:fast", amount: 0.5, how: .AddShare }),
         "slow" => s.remove_modifier(me, mc.attribute.MOVEMENT_SPEED, "arena:fast"),
         "absorb" => s.set_absorption(me, 4.0),
+        "hunger" => s.set_food(me, 10, 0.0),
         "die" => s.kill(mut g, me),
         "fly" => s.set_abilities(me, bloodyhell.Abilities { may_fly: true, fly_speed: 0.1 }),
         "op" => s.set_permission(me, 4),
@@ -112,7 +130,9 @@ pub fn main() fails { std.sys.IoError } {
         let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25611), identity: [1; 48] })?
         let s = bloodyhell.Server.new()
         // The first two are worlds of the same dimension.
-        let g = Game { worlds: [s.add_world(bloodyhell.World { dimension: d }) for d in [bloodyhell.Dimension.Overworld, .Overworld, .End]] }
+        let g = Game { worlds: [
+            s.add_world(bloodyhell.World {}), s.add_world(bloodyhell.World {}), s.add_world(bloodyhell.World { dimension: .End, min_y: 0, sections: 16 }),
+        ] }
         while true {
             java.receive(mut s, mut g)
             bedrock.receive(mut s, mut g)

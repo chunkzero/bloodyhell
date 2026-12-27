@@ -18,11 +18,11 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
                 .StartSprinting | .StopSprinting => s.posed(id, e.sneaking, c.command is .StartSprinting),
                 .LeaveBed => s.leave_bed(mut g, id),
                 // Asked again in the air, it means to stop.
-                .StartFallFlying => s.glide(mut g, id, !e.gliding),
+                .StartFallFlying => s.wants_glide(mut g, id, !e.gliding),
                 _ => (),
             }
         },
-        .PlayerAbilities(a) => s.fly(mut g, id, a.abilities.flying),
+        .PlayerAbilities(a) => s.wants_flight(mut g, id, a.abilities.flying),
         .MoveVehicle(m) => s.steer(mut g, id, mc.Pos.new(m.x, m.y, m.z, m.yaw, m.pitch)),
         .Attack(a) => s.attack(mut g, id, entity(a.entity)),
         .Interact(i) => s.interact(mut g, id, entity(i.entity), hand(i.hand), .Some(mc.Vec3.new(i.at.x, i.at.y, i.at.z))),
@@ -39,8 +39,10 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .Punch(_) => s.swing(id),
         .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
         .Chat(c) => s.chat(mut g, id, c.message),
-        .ChatCommand(c) => s.command(mut g, id, c.command),
-        .ChatCommandSigned(c) => s.command(mut g, id, c.command),
+        .ChatCommand(c) => { let _ = s.command(mut g, id, c.command) }
+        .ChatCommandSigned(c) => { let _ = s.command(mut g, id, c.command) }
+        .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
+        .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
             // What breaks at once is never said to be finished.
             let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }

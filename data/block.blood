@@ -84,7 +84,23 @@ pub fn mc.EntityKind.is_living(k: mc.EntityKind) -> bool { CLASS[k.id] >= LIVING
 /// What an attribute is without anyone changing it, its limits, and whether Java clients are told of it.
 pub struct Range { pub usual: f64, pub min: f64, pub max: f64, pub shown: bool }
 
+@derive(Copy, Eq)
 pub struct Size { pub width: f32, pub height: f32, pub eyes: f32 }
+
+/// How a kind of entity moves, in blocks and ticks.
+@derive(Copy, Eq)
+pub struct Law {
+    /// Mobs, players and armor stands.
+    pub living: bool
+    /// Taken from the vertical speed each tick, after the drag.
+    pub gravity: f64
+    /// The part of the vertical speed that air takes each tick.
+    pub drag: f64
+    /// The highest edge it walks up without jumping.
+    pub step: f64
+    /// The `movement_speed` attribute.
+    pub speed: f64
+}
 
 /// Gives each property, its values, and how far apart in ids two neighboring values are.
 pub fn Kind.each_property(k: Kind, f: (str, Vec<str>, u64) -> ()) {

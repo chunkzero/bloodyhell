@@ -9,7 +9,7 @@ pub enum Dimension { Overworld, Nether, End }
 pub struct World {
     pub id: WorldId = WorldId { raw: 0 }
     pub dimension: Dimension = .Overworld
-    /// The lowest block, a multiple of 16.
+    /// The lowest block, a multiple of 16. Java only takes 0 and 16 sections for the Nether and the End.
     pub min_y: i32 = -64
     /// How many sections of 16 blocks there are above it.
     pub sections: u32 = 24

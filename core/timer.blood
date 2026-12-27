@@ -1,0 +1,94 @@
+namespace bloodyhell
+
+/// Things to do later, as values of the game's own type. It is plain data: keep it in the game's state and ask
+/// what is due when it ticks.
+///
+///     .Tick => for what in g.timers.due(s) { match what { .StartRound => .., .Countdown { left } => .. } }
+pub struct Timers<T> { waiting: Vec<Timer<T>> = [], next: u64 = 1 }
+
+pub struct Timer<T> {
+    pub id: TimerId
+    pub what: T
+    when: Delay
+    /// Comes back after this.
+    every: Option<Delay>
+}
+
+@derive(Copy, Eq, Hash)
+pub struct TimerId { pub raw: u64 }
+
+/// Ticks stop when the server is slow, seconds don't.
+@derive(Copy, Eq)
+pub enum Delay {
+    Ticks(u64)
+    Seconds(f64)
+}
+
+/// Once, after this delay.
+pub fn Timers.after<T>(mut t: Timers<T>, s: Server, delay: Delay, move what: T) -> TimerId { t.add(s, delay, .None, move what) }
+
+/// Again and again, first after one delay.
+pub fn Timers.every<T>(mut t: Timers<T>, s: Server, delay: Delay, move what: T) -> TimerId { t.add(s, delay, .Some(delay), move what) }
+
+/// Once, in the tick with this number.
+pub fn Timers.at<T>(mut t: Timers<T>, s: Server, tick: u64, move what: T) -> TimerId {
+    t.add(s, .Ticks(if tick > s.ticks { tick - s.ticks } else { 0 }), .None, move what)
+}
+
+/// False if it isn't waiting anymore.
+pub fn Timers.cancel<T>(mut t: Timers<T>, id: TimerId) -> bool {
+    let before = t.waiting.len()
+    t.waiting.retain { x => x.id != id }
+    t.waiting.len() < before
+}
+
+/// Cancels all that match, such as those of a player who left.
+pub fn Timers.cancel_if<T>(mut t: Timers<T>, gone: T -> bool) { t.waiting.retain { x => !gone(x.what) } }
+
+/// Everything whose time has come, the oldest first. One that repeats comes at most once each time this is called.
+pub fn Timers.due<T: std.Clone>(mut t: Timers<T>, s: Server) -> Vec<T> {
+    let out: Vec<T> = []
+    let now = std.perf.now_ns()
+    for x in mut t.waiting {
+        if !x.when.is_over(s, now) { continue }
+        out.push(x.what.clone())
+        x.when = if x.every is .Some(d) { d.from(s, now) } else { .Ticks(std.u64.MAX) }
+    }
+    t.waiting.retain { x => x.when != .Ticks(std.u64.MAX) }
+    out
+}
+
+priv fn Timers.add<T>(mut t: Timers<T>, s: Server, delay: Delay, every: Option<Delay>, move what: T) -> TimerId {
+    let id = TimerId { raw: t.next }
+    t.next += 1
+    t.waiting.push(Timer { id, what, when: delay.from(s, std.perf.now_ns()), every })
+    id
+}
+
+/// The tick, or the second of the clock, that is this far away.
+priv fn Delay.from(d: Delay, s: Server, now: u64) -> Delay {
+    match d { .Ticks(n) => .Ticks(s.ticks.saturating_add(n)), .Seconds(n) => .Seconds(now.to_f64() / 1_000_000_000.0 + n) }
+}
+
+priv fn Delay.is_over(when: Delay, s: Server, now: u64) -> bool {
+    match when { .Ticks(n) => s.ticks >= n, .Seconds(n) => now.to_f64() / 1_000_000_000.0 >= n }
+}
+
+test "timers" {
+    let s = Server.new()
+    let t: Timers<str> = Timers {}
+    let _ = t.after(s, .Ticks(2), "once")
+    let often = t.every(s, .Ticks(3), "often")
+    let _ = t.at(s, 5, "at five")
+    let _ = t.after(s, .Seconds(0.0), "now")
+    let _ = t.after(s, .Seconds(3600.0), "in an hour")
+    let log = ""
+    for _ in 0..9u64 {
+        s.ticks += 1
+        for x in t.due(s) { log.push("${s.ticks} $x, ") }
+        if s.ticks == 6 { assert t.cancel(often) && !t.cancel(often) }
+    }
+    assert log == "1 now, 2 once, 3 often, 5 at five, 6 often, "
+    t.cancel_if { x => x == "in an hour" }
+    assert t.waiting.is_empty()
+}

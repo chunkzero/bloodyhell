@@ -1,7 +1,7 @@
 # Java test peer
 
 Judges a server with Mojang's own Minecraft 26.4.1 packet codecs. It needs JDK 27 and the unpacked vanilla server in
-`.cache/vanilla`; `run.sh` compiles to `.cache/test-java` when a source changed.
+`.cache/vanilla`; `run.sh` compiles each version of the source once, to `.cache/test-java`.
 
 ```sh
 test/java/run.sh decode < packets.txt
@@ -32,6 +32,9 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | --- | --- |
 | `move x y z yaw pitch` | one position per tick; no physics or collision |
 | `chat text`, `command text` | command without the slash |
+| `suggest text` | asks the server to complete a command, like Tab |
+| `check text` | whether the client's own parser takes a command, or shows it in red |
+| `press button {i0:1b}` | presses a button of the open dialog, by its place, the one of Escape last. Inputs keep what they start with unless given |
 | `break x y z` | waits for the bare-hand time in survival |
 | `place x y z face` | uses the held item on that face of the block |
 | `hold slot` | 0 to 8 |
@@ -57,7 +60,12 @@ Events on stdout, one JSON object per line with an `event` field:
 | `chat` | `kind` (system, overlay, disguised, player) `text sender message` |
 | `player_listed`, `player_unlisted` | `uuid name`, and `gameMode listed` when listed |
 | `entity_added`, `entity_moved`, `entity_removed` | `id type x y z yaw pitch`, `name` for players |
+| `entity_velocity` | `id x y z`, in blocks per tick |
 | `entity_data` | `id data` |
+| `commands` | `usage`: every way to write the commands the server sent |
+| `suggestions` | `start length texts`; the slash is at 0 |
+| `dialog`, `dialog_closed` | `title inputs buttons` |
+| `checked` | `line result why`; `NO_ISSUES` if the client takes it |
 | `chunk`, `chunk_unloaded` | `x z` |
 | `block_change` | `x y z state` |
 | `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |
@@ -65,7 +73,7 @@ Events on stdout, one JSON object per line with an `event` field:
 | `health`, `game_event`, `status`, `abilities`, `experience` | |
 | `attributes` | `id values`, with vanilla's sum of the base and all modifiers |
 | `effect`, `effect_removed` | `id effect`, and `amplifier ticks`, -1 for forever |
-| `damaged`, `died`, `entity_event` | `id`, and `kind cause direct`, `message` or `event` |
+| `damaged`, `died`, `entity_event` | `id`, and `kind cause direct`, `message` or `what` |
 | `passengers`, `leashed`, `motion`, `equipment`, `camera`, `taken`, `cooldown` | |
 | `packet` | `type`, for every packet without an event of its own |
 | `warning` | `message`: the real client hides this, but the server is wrong. Tests should fail on it |

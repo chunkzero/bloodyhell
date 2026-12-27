@@ -22,8 +22,8 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
                 forward: on.contains(.Up), back: on.contains(.Down), left: on.contains(.Left), right: on.contains(.Right), jump: on.contains(.Jumping),
                 sneak: on.contains(.Sneaking), sprint: on.contains(.Sprinting),
             })
-            if on.contains(.StartFlying) || on.contains(.StopFlying) { s.fly(mut g, id, on.contains(.StartFlying)) }
-            if on.contains(.StartGliding) || on.contains(.StopGliding) { s.glide(mut g, id, on.contains(.StartGliding)) }
+            if on.contains(.StartFlying) || on.contains(.StopFlying) { s.wants_flight(mut g, id, on.contains(.StartFlying)) }
+            if on.contains(.StartGliding) || on.contains(.StopGliding) { s.wants_glide(mut g, id, on.contains(.StartGliding)) }
             if i.inputs.contains(.MissedSwing) { s.swing(id) }
             for a in i.block_actions ?? [] { if a.action is .PredictDestroyBlock { s.dig(mut g, id, a.pos) } }
         }
@@ -51,7 +51,11 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .Respawn(r) => if r.state is .ClientReady { s.respawn(mut g, id) },
         .Interact(i) => if i.action is .LeaveVehicle { s.get_off(mut g, id) },
         .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
-        .CommandRequest(c) => s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command }),
+        .CommandRequest(c) => {
+            l.origin = .Some(c.origin.clone())
+            let _ = s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command })
+        }
+        .ModalFormResponse(r) => answer_form(mut s, mut g, id, r),
         .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) } else if l.asked != 0 {
             s.measured(id, ((std.perf.now_ns() - l.asked) / 1_000_000).to_u32())
             l.asked = 0

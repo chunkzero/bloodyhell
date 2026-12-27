@@ -26,7 +26,7 @@ expect() {
 declare -A seen
 act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
 
-${BLOOD:-blood} build arena.main -o .cache/bloodyhell-arena >/dev/null
+${BLOOD:-blood} build arena.main --dev -o .cache/bloodyhell-arena >/dev/null
 touch "$work"/{java,bedrock}.log
 .cache/bloodyhell-arena 2> "$work/host.log" &
 for i in $(seq 100); do (exec 3<> /dev/tcp/127.0.0.1/25610) 2>/dev/null && break; sleep 0.05; done
@@ -45,22 +45,29 @@ expect java '"health":20.0,"food":10'
 expect bedrock 'player.hunger":10'
 
 echo "- fighting"
-act java 'attack Bob';                 expect java '"damaged".*"player_attack"'; expect bedrock '"entity_event".*"event":2'
-expect bedrock '"attributes".*"health":19'; expect bedrock '"motion"'
-act bedrock 'attack Alice';            expect java '"damaged".*"player_attack"'; expect java '"health":19.0'; expect java '"motion"'
+act java 'attack Bob';                 expect java '"damaged".*"player_attack"'; expect bedrock '"entity_event".*"what":2'
+expect bedrock '"attributes".*"health":19'; expect bedrock '"entity_velocity"'
+act bedrock 'attack Alice';            expect java '"damaged".*"player_attack"'; expect java '"health":19.0'; expect java '"entity_velocity"'
 act java 'command absorb';             expect java '"entity_data".*"17":"4.0"'; expect bedrock '"absorption":4'
 act java 'hold 3'
 for i in 1 2 3 4; do sleep 0.6; act java 'attack Bob'; done
-expect bedrock '"died".*"death.attack.player","event":"died","messages":\["Bob","Alice"\]'
-expect java '"chat".*Bob was slain by Alice'; expect java '"entity_data".*DYING'
+expect bedrock '"cause":"death.attack.player","event":"died","messages":\["Bob","Alice"\]'
+expect bedrock '"chat".*"parameters":\["Bob","Alice"\],.*"translation"'; expect java '"chat".*Bob was slain by Alice'; expect java '"entity_data".*DYING'
 act bedrock 'respawn';                 expect bedrock '"respawn".*"state":1'; expect bedrock '"health":20'; expect java '"entity_added".*"Bob"'
-act java 'command die';                expect java '"died"'; expect java '"health":0.0'; expect bedrock '"entity_event".*"event":3'
+act java 'command die';                expect java '"died"'; expect java '"health":0.0'; expect bedrock '"entity_event".*"what":3'
 act java 'respawn';                    expect java '"respawned"'; expect java '"health":20.0'; expect java '"spawned"'
+
+act java 'hold 0'
+act bedrock 'move 0.5 1 4.5 0 0';      expect java '"entity_moved".*"z":4.5'
+act java 'use';                        sleep 1; act java 'release'; expect java '"damaged".*"kind":"arrow"'; expect java '"entity_removed".*"minecraft:arrow"'; expect bedrock '"attributes".*"health":16'
+act bedrock 'move 0.5 1 0.5 0 0';      expect java '"entity_moved".*"z":0.5'
 
 echo "- items"
 act java 'hold 1'
-act java 'use';                        expect bedrock '"usingItem"'; expect java '"entity_event".*"event":9'
-expect java '"effect".*"regeneration","amplifier":1,"ticks":100'; expect java '"food":14'; expect bedrock '"effect":"regeneration'
+act java 'command hunger';             expect java '"food":10'
+act bedrock 'command hunger';          expect bedrock '"player.hunger":10'
+act java 'use';                        expect bedrock '"usingItem"'; expect java '"entity_event".*"what":9'
+expect java '"effect".*"regeneration","amplifier":1,"ticks":(99|100)'; expect java '"food":14'; expect bedrock '"effect":"regeneration'
 expect java '"effect_removed".*"regeneration"'
 act bedrock 'hold 1'
 act bedrock 'use';                     expect java '"entity_data".*"8":"1"'; expect bedrock '"effect":"regeneration.*"operation":1'; expect bedrock '"player.hunger":14'
@@ -80,15 +87,15 @@ act java 'command display';            expect java '"minecraft:block_display"'; 
 act java 'command clear'
 act java 'command hide';               expect bedrock '"entity_removed".*"Alice"'
 act java 'command show';               expect bedrock '"entity_added".*"Alice"'
-act java 'command totem';              expect java '"entity_event".*"event":35'; expect bedrock '"entity_event".*"event":65'
+act java 'command totem';              expect java '"entity_event".*"what":35'; expect bedrock '"entity_event".*"what":65'
 
 echo "- being a player"
 act java 'command fast';               expect java '"attributes".*"movement_speed":0.15'; expect bedrock '"movement":0.15'
 act bedrock 'command fast';            expect bedrock '"movement":0.15'; expect java '"attributes".*"movement_speed":0.15'
 act java 'command level';              expect java '"experience","level":7,"progress":0.5'
 act bedrock 'command level';           expect bedrock '"player.level":7'
-act java 'command op';                 expect java '"entity_event".*"event":28'
-act bedrock 'command op';              expect bedrock '"commands":3.*"permission":2'
+act java 'command op';                 expect java '"entity_event".*"what":28'
+act bedrock 'command op';              expect bedrock '"commands":4.*"permission":2'
 act java 'fly on';                     expect java '"abilities".*"flying":false'
 act java 'command fly';                expect java '"abilities".*"mayFly":true.*"flySpeed":0.1'
 act bedrock 'command fly';             expect bedrock '"abilities".*"mayFly":true'

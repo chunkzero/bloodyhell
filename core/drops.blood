@@ -1,25 +1,28 @@
-/// Things that lie or fly around: items, experience and projectiles. How they move is not decided here.
+/// Things that lie or fly around: items, experience and projectiles.
 namespace bloodyhell
 
 /// Drops an item. `collect` doesn't pick it up in its first half second.
 pub fn Server.drop_item(mut s: Server, world: WorldId, at: mc.Vec3, stack: Stack, velocity: mc.Vec3 = mc.Vec3 {}) -> EntityId {
-    let pos = mc.Pos { at }
-    s.add_whole(Entity { id: EntityId { raw: 0 }, kind: mc.entity.ITEM, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity, details: [.Item(stack)] })
+    s.add_moving(mc.entity.ITEM, world, mc.Pos { at }, velocity, [.Item(stack)])
 }
 
 pub fn Server.drop_experience(mut s: Server, world: WorldId, at: mc.Vec3, points: u16) -> EntityId {
-    let pos = mc.Pos { at }
-    s.add_whole(Entity { id: EntityId { raw: 0 }, kind: mc.entity.EXPERIENCE_ORB, uuid: std.Uuid.nil(), world, pos, seen: pos, details: [.Experience(points.to_i32())] })
+    s.add_moving(mc.entity.EXPERIENCE_ORB, world, mc.Pos { at }, mc.Vec3 {}, [.Experience(points.to_i32())])
 }
 
-/// Lets something fly from an entity's eyes the way it looks. An arrow from a full bow has a speed of 3 blocks
-/// per tick, a snowball 1.5.
-pub fn Server.shoot(mut s: Server, by: EntityId, kind: mc.EntityKind, speed: f64) -> Option<EntityId> {
+/// Lets something fly from an entity's eyes the way it looks, for `Event.Hit` to tell what it meets. An arrow
+/// from a full bow has a speed of 3 blocks per tick, a snowball 1.5. To aim at a place, use `shoot`.
+pub fn Server.launch(mut s: Server, by: EntityId, kind: mc.EntityKind, speed: f64) -> Option<EntityId> {
     let e = s.entities.get_view(by)?
-    let (world, way, eyes) = (e.world, e.pos.direction(), s.eyes(by))
-    // Projectiles point the way they fly, which counts the other way around for them.
-    let pos = mc.Pos { at: mc.Vec3.new(eyes.x, eyes.y - 0.1, eyes.z), yaw: -e.pos.yaw, pitch: -e.pos.pitch }
-    .Some(s.add_whole(Entity { id: EntityId { raw: 0 }, kind, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity: way.scale(speed), owner: .Some(by) }))
+    let (world, v, eyes) = (e.world, e.pos.direction().scale(speed), e.eyes())
+    let at = mc.Vec3 { y: eyes.y - 0.1, ..eyes }
+    let motion = Motion { shot: true, ..Motion.of(kind) }
+    let pos = heading(at, v)
+    .Some(s.add_whole(Entity { id: EntityId { raw: 0 }, kind, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity: v, told: v, motion: .Some(motion), owner: .Some(by) }))
+}
+
+priv fn Server.add_moving(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, velocity: mc.Vec3, move details: Vec<Detail>) -> EntityId {
+    s.add_whole(Entity { id: EntityId { raw: 0 }, kind, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity, told: velocity, motion: .Some(Motion.of(kind)), details })
 }
 
 pub fn Entity.stack(e: Entity) -> Stack {

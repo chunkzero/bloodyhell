@@ -11,12 +11,14 @@ impl bloodyhell.Game for Arena {
                 return .Allow
             }
             .NeedChunk { world, at } => {
-                s.set_chunk(world, at, bloodyhell.Chunk.blank())
+                let c = bloodyhell.Chunk.blank()
+                for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+                s.set_chunk(world, at, c)
                 return .Allow
             }
             .Attack { .. } => "attack", .Interact { .. } => "interact", .UseItem { .. } => "use", .Release { ticks, .. } => "release $ticks", .Consume { .. } => "consume",
             .Hurt { .. } => "hurt", .Die { .. } => "die", .Respawn { .. } => "respawn", .EffectOver { effect, .. } => effect.name(), .Dismount { .. } => "dismount",
-            .Fly { .. } => "fly", .Glide { .. } => "glide", .Pickup { .. } => "pickup", .Steer { .. } => "steer", .Input { .. } => "input", _ => return .Allow,
+            .Fly { .. } => "fly", .Glide { .. } => "glide", .Hit { .. } => "hit", .Pickup { .. } => "pickup", .Steer { .. } => "steer", .Input { .. } => "input", _ => return .Allow,
         }
         g.got.push(what.clone())
         if what == g.deny { .Deny } else { .Allow }
@@ -208,17 +210,33 @@ test "items merge, wait, and fill the inventory" {
 test "flying and gliding take permission" {
     let s = bloodyhell.Server.new()
     let (g, a, _) = arena(mut s)
-    s.fly(mut g, a, true)
-    s.glide(mut g, a, true)
+    s.wants_flight(mut g, a, true)
+    s.wants_glide(mut g, a, true)
     assert g.got.is_empty()
     s.set_mode(a, .Creative)
-    s.fly(mut g, a, true)
+    s.wants_flight(mut g, a, true)
     s.set_slot(a, 38, bloodyhell.Stack { item: mc.item.ELYTRA, count: 1 })
     s.moved(a, mc.Pos.new(0.5, 9.0, 0.5), false)
-    s.glide(mut g, a, true)
+    s.wants_glide(mut g, a, true)
     let (p, e) = (s.players.get(a)?, s.entities.get(a)?)
     assert g.got == ["fly", "glide"] && p.flying && e.gliding
     s.moved(a, mc.Pos.new(0.5, 1.0, 0.5), true)
     let e = s.entities.get(a)?
     assert !e.gliding
+}
+
+test "a shot has an owner, and hits the living but not the dead" {
+    let s = bloodyhell.Server.new()
+    let (g, a, b) = arena(mut s)
+    s.teleport(b, mc.Pos.new(0.5, 1.0, 6.5))
+    turn(mut s, mut g)
+    let arrow = s.launch(a, mc.entity.ARROW, 3.0) ?? NOBODY
+    assert (s.entities.get(arrow)?).owner == .Some(a)
+    for _ in 0..3u64 { turn(mut s, mut g) }
+    assert g.got == ["hit"]
+    s.kill(mut g, b)
+    g.got = []
+    let _ = s.launch(a, mc.entity.ARROW, 3.0)
+    for _ in 0..3u64 { turn(mut s, mut g) }
+    assert g.got.is_empty()
 }

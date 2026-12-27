@@ -48,7 +48,7 @@ act java 'chat hi from java';          expect bedrock 'hi from java'; expect jav
 act bedrock 'chat hi from bedrock';    expect java 'hi from bedrock'
 act java 'move 3.5 -60 3.5 90 0';      expect bedrock '"entity_moved".*"x":3.5,"y":-60,"yaw":90,"z":3.5'
 act bedrock 'move -2.5 -60 0.5 180 0'; expect java '"entity_moved".*"x":-2.5,"y":-60.0,"z":0.5,"yaw":-?180'
-act java 'sneak on';                   expect bedrock 'SetActorData'
+act java 'sneak on';                   expect bedrock '"sneaking".*"entity_data"'
 act bedrock 'sneak on';                expect java '"entity_data".*CROUCHING'
 act java 'place 2 -61 2 up';           expect bedrock '"minecraft:stone".*"x":2,"y":-60,"z":2'; expect java 'block_ack'
 act bedrock 'break 2 -60 2';           expect java '"x":2,"y":-60,"z":2,"state":"minecraft:air"'

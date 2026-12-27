@@ -1,6 +1,6 @@
 namespace bloodyhell
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Arg)
 pub enum GameMode { Survival, Creative, Adventure, Spectator }
 
 pub struct Player {
@@ -39,6 +39,13 @@ pub struct Player {
     pub camera: Option<EntityId> = .None
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
+    /// The words in commands' `needs` they may use.
+    allowed: Vec<str> = []
+    /// Whether they were sent the commands they have now.
+    listed: bool = false
+    /// The form they have yet to answer, and how many they were shown.
+    pub form: Option<Form> = .None
+    pub forms: u32 = 0
     /// Why they can't join, if someone kicked them before they were in.
     refused: mc.Text = mc.Text { text: "Disconnected" }
     /// How far they see, in chunks.
@@ -138,13 +145,13 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let details: Vec<Detail> = [.LeftHanded(p.settings.left_handed), .SkinParts(p.settings.skin_parts)]
     let e = s.entities.get_cloned(id) ?? Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, details, born: s.ticks }
     let first = !s.entities.contains(id)
+    let epoch = if s.entities.get_view(id) is .Some(e) { e.epoch + 1 } else { 0 }
     if !first {
         s.forget_view(id)
         s.remove_entity(id)
     }
     let was_dead = e.life.dead
-    let fresh = Entity { world, pos: at, seen: at, vehicle: .None, passengers: [], leash: .None, bed: .None, gliding: false, velocity: mc.Vec3 {}, epoch: s.next, ..e }
-    s.next += 1
+    let fresh = Entity { world, pos: at, seen: at, vehicle: .None, passengers: [], leash: .None, bed: .None, gliding: false, velocity: mc.Vec3 {}, epoch, ..e }
     if was_dead {
         fresh.life = Life { attributes: fresh.life.attributes.clone() }
         fresh.life.health = fresh.attribute(mc.attribute.MAX_HEALTH).to_f32()

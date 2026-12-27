@@ -17,20 +17,13 @@ priv fn Server.touches(s: Server, id: EntityId, target: EntityId) -> bool {
     let .Some(t) = s.entities.get_view(target) else { return false }
     if id == target || e.life.dead || t.world != e.world || !t.audience.includes(id) { return false }
     // From the eyes to the nearest point of its box.
-    let (size, scale, eyes) = (mc.data.SIZES[t.kind.id], t.attribute(mc.attribute.SCALE), s.eyes(id))
+    let (size, scale, eyes) = (t.size ?? mc.data.SIZES[t.kind.id], t.attribute(mc.attribute.SCALE), e.eyes())
     let (half, tall) = (size.width.to_f64() * scale / 2.0, size.height.to_f64() * scale)
     let at = mc.Vec3.new(
         std.num.clamp(eyes.x, t.pos.at.x - half, t.pos.at.x + half), std.num.clamp(eyes.y, t.pos.at.y, t.pos.at.y + tall),
         std.num.clamp(eyes.z, t.pos.at.z - half, t.pos.at.z + half),
     )
     eyes.distance(at) <= e.attribute(mc.attribute.ENTITY_INTERACTION_RANGE) + SLACK
-}
-
-/// Where something sees from.
-pub fn Server.eyes(s: Server, id: EntityId) -> mc.Vec3 {
-    let .Some(e) = s.entities.get_view(id) else { return mc.Vec3 {} }
-    let up = if e.kind == mc.entity.PLAYER { match e.shown_pose() { .Standing => 1.62, .Sneaking => 1.27, .Sleeping => 0.2, _ => 0.4 } } else { mc.data.SIZES[e.kind.id].eyes.to_f64() }
-    mc.Vec3.new(e.pos.at.x, e.pos.at.y + up * e.attribute(mc.attribute.SCALE), e.pos.at.z)
 }
 
 /// The player hit an entity. That does nothing but tell the game, except that spectators see through its eyes.
@@ -93,7 +86,7 @@ pub fn Server.stop_using(mut s: Server, id: EntityId) -> Option<Using> {
 fn Server.busy<G: Game>(mut s: Server, mut g: G) {
     for id in s.everyone() {
         let .Some(p) = s.players.get_view(id) else { continue }
-        if p.camera is .Some(at) { s.follow(id, at) }
+        if p.camera is .Some(at) { s.watch_from(id, at) }
         let .Some(p) = s.players.get_view(id) else { continue }
         let .Some(u) = p.using else { continue }
         let (item, slot, mode) = (p.in_hand(u.hand), if u.hand is .Main { p.held } else { 40 }, p.mode)
@@ -155,7 +148,7 @@ pub fn Server.spectate(mut s: Server, id: EntityId, target: Option<EntityId>) {
     s.post([id], .Camera { entity: target ?? id })
 }
 
-priv fn Server.follow(mut s: Server, id: EntityId, target: EntityId) {
+priv fn Server.watch_from(mut s: Server, id: EntityId, target: EntityId) {
     let .Some(p) = s.players.get_view(id) else { return }
     let edition = p.edition
     let .Some(e) = s.entities.get_view(id) else { return }
@@ -178,7 +171,7 @@ pub fn Server.pressed<G: Game>(mut s: Server, mut g: G, id: EntityId, keys: Keys
 }
 
 /// The player starts or stops flying.
-pub fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
+pub fn Server.wants_flight<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
     let .Some(p) = s.players.get_view(id) else { return }
     if p.flying == on { return }
     let allowed = (p.abilities.may_fly || !on) && !(p.mode is .Spectator)
@@ -187,7 +180,7 @@ pub fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
 }
 
 /// The player opens or closes their elytra.
-pub fn Server.glide<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
+pub fn Server.wants_glide<G: Game>(mut s: Server, mut g: G, id: EntityId, on: bool) {
     let .Some(e) = s.entities.get_view(id) else { return }
     if e.gliding == on { return }
     let worn = s.gear(id).chest.item == mc.item.ELYTRA && !e.on_ground && e.vehicle.is_none()
