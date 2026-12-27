@@ -23,15 +23,15 @@ fn Offer.parse(text: str) -> Option<Offer> {
     let max_message: u64 = 65536
     let setup = false
     for line in std.text.lines(text) {
-        let pair = std.text.split_once(line, ":") catch { _ => continue }
+        let pair = std.text.split_once(line, ":") catch { std.NotFound { .. } => continue }
         match pair.before {
             "a=fingerprint" => {
-                let value = std.text.split_once(std.text.trim(pair.after), " ") catch { _ => return .None }
+                let value = std.text.split_once(std.text.trim(pair.after), " ") catch { std.NotFound { .. } => return .None }
                 if value.before == "sha-256" { digest = value.after }
             }
             "a=identity" => identity = std.text.trim(pair.after)
             "a=max-message-size" => {
-                max_message = std.num.parse_u64(std.text.trim(pair.after)) catch { _ => return .None }
+                max_message = std.num.parse_u64(std.text.trim(pair.after)) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
                 if max_message == 0 { max_message = MAX_MESSAGE }
             }
             // The server only waits for handshakes, so a client that does the same can't connect.
@@ -39,7 +39,7 @@ fn Offer.parse(text: str) -> Option<Offer> {
             _ => {}
         }
     }
-    let raw = std.enc.hex_decode_vec(std.text.replace(digest, ":", "")) catch { _ => return .None }
+    let raw = std.enc.hex_decode_vec(std.text.replace(digest, ":", "")) catch { std.Malformed { .. } => return .None }
     if raw.len() != 32 || digest.len() != 95 || !setup || max_message < 2 { return .None }
     let fingerprint: [u8; 32] = [0; 32]
     let _ = std.slice.copy_bytes(mut fingerprint, raw)
@@ -59,7 +59,7 @@ priv fn read_identity(encoded: str, digest: str) -> Option<(str, Vec<u8>)> {
         let assertion = std.json.Cursor.new(whole).field("assertion")?.as_str()?
         let inner = std.json.Cursor.new(assertion)
         (inner.field("token")?.as_str()?, inner.field("fingerprints")?.as_str()?)
-    } catch { _ => return .None }
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => return .None }
     let token = std.text.split(read.0, ".")
     let proof = std.text.split(read.1, ".")
     if token.len() != 3 || proof.len() != 3 || proof[1] != "" { return .None }
@@ -78,8 +78,8 @@ priv fn read_identity(encoded: str, digest: str) -> Option<(str, Vec<u8>)> {
             point.push_bytes(std.enc.base64_decode_vec(cpk.field("y")?.as_str()?, .UrlNoPad)?)
             point
         }
-    } catch { _ => return .None }
-    let signature = std.enc.base64_decode_vec(proof[2], .UrlNoPad) catch { _ => return .None }
+    } catch { std.Malformed { .. } | std.json.Bad { .. } => return .None }
+    let signature = std.enc.base64_decode_vec(proof[2], .UrlNoPad) catch { std.Malformed { .. } => return .None }
     if signature.len() != 96 { return .None }
     let hash = std.crypto.sha384(signed_part(proof[0], signed_fingerprint(digest)))
     if (try tls.ecdsa_verify(.P384, key, hash, der_signature(signature))).is_err() { return .None }

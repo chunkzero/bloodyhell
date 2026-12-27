@@ -1,0 +1,5 @@
+Package {
+    name: "bedrock-net-echo"
+    entry: "echo.main"
+    deps: [Dep { name: "bedrock.net", caps: [.Net, .Clock, .Random, .Fs] }]
+}

@@ -97,7 +97,7 @@ struct Session {
     quiet: Option<u64> = .None
 }
 
-@derive(Eq)
+@derive(Copy, Eq)
 struct Address { at: std.sys.SocketAddr }
 
 impl std.SipHash for Address {
@@ -196,7 +196,7 @@ pub fn Host.request(mut h: Host, bytes: [u8], now: u64) -> Option<Vec<u8>> {
     let end = std.bytes.find(bytes, 0, limit, "\r\n\r\n")
     if end == limit { return if bytes.len() < MAX_HEAD { .None } else { .Some(respond("431 Request Header Fields Too Large", "", "")) } }
     let bad = respond("400 Bad Request", "", "")
-    let head = std.text.split(std.bytes.to_str_ascii(bytes[0..end]) catch { _ => return .Some(bad) }, "\r\n")
+    let head = std.text.split(std.bytes.to_str_ascii(bytes[0..end]) catch { std.Malformed { .. } => return .Some(bad) }, "\r\n")
     let first = std.text.split(head[0], " ")
     if first.len() != 3 { return .Some(bad) }
     let path = std.text.split(first[1], "?")[0]
@@ -204,15 +204,15 @@ pub fn Host.request(mut h: Host, bytes: [u8], now: u64) -> Option<Vec<u8>> {
         if first[0] != "GET" { return .Some(respond("405 Method Not Allowed", "", "")) }
         return .Some(respond("200 OK", "application/json", std.json.encode(h.status)))
     }
-    let network = std.text.strip_prefix(path, "/v1/join/") catch { _ => return .Some(respond("404 Not Found", "", "")) }
+    let network = std.text.strip_prefix(path, "/v1/join/") catch { std.NotFound { .. } => return .Some(respond("404 Not Found", "", "")) }
     if first[0] != "POST" { return .Some(respond("405 Method Not Allowed", "", "")) }
-    let _ = std.num.parse_u64(network) catch { _ => return .Some(bad) }
+    let _ = std.num.parse_u64(network) catch { std.Malformed { .. } | std.Overflow { .. } => return .Some(bad) }
     let length: Option<u64> = .None
     let host = ""
     for line in head[1..] {
-        let pair = std.text.split_once(line, ":") catch { _ => return .Some(bad) }
+        let pair = std.text.split_once(line, ":") catch { std.NotFound { .. } => return .Some(bad) }
         match std.text.ascii_lower_str(pair.before) {
-            "content-length" => length = .Some(std.num.parse_u64(std.text.trim(pair.after)) catch { _ => return .Some(bad) })
+            "content-length" => length = .Some(std.num.parse_u64(std.text.trim(pair.after)) catch { std.Malformed { .. } | std.Overflow { .. } => return .Some(bad) })
             "host" => host = std.text.trim(pair.after)
             _ => {}
         }
@@ -221,7 +221,7 @@ pub fn Host.request(mut h: Host, bytes: [u8], now: u64) -> Option<Vec<u8>> {
     if length > MAX_REQUEST { return .Some(respond("413 Content Too Large", "", "")) }
     let body = bytes[end + 4..]
     if body.len() < length { return .None }
-    let text = std.bytes.to_str_ascii(body[0..length]) catch { _ => return .Some(bad) }
+    let text = std.bytes.to_str_ascii(body[0..length]) catch { std.Malformed { .. } => return .Some(bad) }
     let .Some(offer) = Offer.parse(text) else { return .Some(bad) }
     if offer.token == "" && !h.options.anonymous { return .Some(respond("403 Forbidden", "", "")) }
     .Some(match h.admit(move offer, host) {
@@ -318,8 +318,8 @@ priv fn Host.on_stun(mut h: Host, from: std.sys.SocketAddr, datagram: [u8]) -> O
     let binding = Binding.parse(datagram)?
     // The user name is this side's fragment, a colon and the client's.
     if binding.user.len() < 17 || binding.user[16] != 58 { return .None }
-    let user = std.bytes.to_str_ascii(binding.user[0..16]) catch { _ => return .None }
-    let id = SessionId { raw: std.num.parse_u64_radix(user, 16) catch { _ => return .None } }
+    let user = std.bytes.to_str_ascii(binding.user[0..16]) catch { std.Malformed { .. } => return .None }
+    let id = SessionId { raw: std.num.parse_u64_radix(user, 16) catch { std.Malformed { .. } | std.Overflow { .. } => return .None } }
     let i = h.index(id)?
     let s = h.sessions.values_view()[i]
     if !binding.proven(datagram, s.password) { return .None }
@@ -435,30 +435,29 @@ priv fn Session.tick(mut s: Session, now: u64, mut out: Vec<Vec<u8>>) fails { Wh
     s.flush(now, mut out)
 }
 
-priv fn Session.flush(mut s: Session, now: u64, mut out: Vec<Vec<u8>>) { if s.dtls.open() { s.sctp.flush(mut s.dtls, now, mut out) } }
+fn Session.flush(mut s: Session, now: u64, mut out: Vec<Vec<u8>>) { if s.dtls.open() { s.sctp.flush(mut s.dtls, now, mut out) } }
 
 priv fn Session.receive(mut s: Session, cert: Certificate, cookie: [u8], datagram: [u8], now: u64, limit: u64, mut out: Vec<Vec<u8>>, mut events: Vec<Event>) fails { Why } {
     let packets: Vec<Vec<u8>> = []
     let done = try s.dtls.receive(cert, cookie, datagram, now, mut out, mut packets)
-    let got: Vec<Message> = []
-    for p in packets {
-        s.heard = now
-        let read = try s.sctp.receive(p, now, mut got)
-        // What came before the end still counts.
-        if read is .Err(why) {
-            for m in move got { s.on_message(move m, limit, mut events)? }
-            fail why
-        }
-    }
-    for m in move got { s.on_message(move m, limit, mut events)? }
+    for p in packets { s.on_packet(p, now, limit, mut events)? }
     if done is .Err(why) { fail why }
     s.flush(now, mut out)
+}
+
+fn Session.on_packet(mut s: Session, packet: [u8], now: u64, limit: u64, mut events: Vec<Event>) fails { Why } {
+    s.heard = now
+    let got: Vec<Message> = []
+    let read = try s.sctp.receive(packet, now, mut got)
+    // What came before the end still counts.
+    for m in move got { s.on_message(move m, limit, mut events)? }
+    if read is .Err(why) { fail why }
 }
 
 /// Takes one message of a data channel (RFC 8831).
 priv fn Session.on_message(mut s: Session, move m: Message, limit: u64, mut events: Vec<Event>) fails { Why } {
     if m.protocol == DCEP {
-        if !m.data.is_empty() && m.data[0] == 3 { s.on_channel(m.stream, m.data, mut events)? ?? { fail Why.Protocol } }
+        if !m.data.is_empty() && m.data[0] == 3 { s.on_channel(m.stream, m.data, mut events) ?? { fail Why.Protocol } }
         return
     }
     if (m.protocol != BINARY && m.protocol != TEXT) || m.data.len() < 2 { fail Why.Protocol }
@@ -480,12 +479,12 @@ priv fn Session.on_message(mut s: Session, move m: Message, limit: u64, mut even
 }
 
 /// Opens a data channel (RFC 8832).
-priv fn Session.on_channel(mut s: Session, stream: u16, data: [u8], mut events: Vec<Event>) -> Option<()> fails { Why } {
+priv fn Session.on_channel(mut s: Session, stream: u16, data: [u8], mut events: Vec<Event>) -> Option<()> {
     let r = std.bytes.Reader.new(data)
     r.skip(8)?
     let len = r.u16_be()?.to_u64()
     r.skip(2)?
-    let label = std.bytes.to_str_ascii(r.take(len)?) catch { _ => return .None }
+    let label = std.bytes.to_str_ascii(r.take(len)?) catch { std.Malformed { .. } => return .None }
     if s.reliable == .Some(stream) || s.unreliable == .Some(stream) { return .None }
     s.sctp.send(stream, DCEP, [2])
     if label == "ReliableDataChannel" && s.reliable is .None {
