@@ -62,14 +62,6 @@ priv fn Window.place(w: Window, at: bloodyhell.Slot) -> Option<(u32, u32)> {
     }
 }
 
-priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Slot) -> bloodyhell.Stack {
-    let .Some(p) = s.players.get_view(id) else { return bloodyhell.Stack {} }
-    match at {
-        .Own(i) => p.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {},
-        .Window(i) => if p.open is .Some(open) && s.inventories.get_view(open) is .Some(w) { w.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {} } else { bloodyhell.Stack {} },
-    }
-}
-
 /// Notes what a slot is about to show and names it. A stack that only grew or shrank keeps its name.
 priv fn Window.name(mut w: Window, at: bloodyhell.Slot, stack: bloodyhell.Stack, request: i32 = 0) -> i32 {
     let id: i32 = 0
@@ -93,7 +85,7 @@ fn Window.forget(mut w: Window, at: bloodyhell.Slot) {
 priv fn Link.content(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, spots: [bloodyhell.Slot]) -> Vec<bedrock.wire.Item> {
     let out: Vec<bedrock.wire.Item> = []
     for at in spots {
-        let stack = look(s, id, at)
+        let stack = s.stack_at(id, at)
         out.push(item(stack, l.window.name(at, stack)))
     }
     out
@@ -107,7 +99,7 @@ fn Link.show_own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
 /// Sends the slots that changed, unless the client already shows them right.
 fn Link.show_slots(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     for at in std.mem.take(mut l.window.dirty) {
-        let now = look(s, id, at)
+        let now = s.stack_at(id, at)
         if l.window.shown.get_view(at) is .Some(old) && old.stack == now.counted(now.count) { continue }
         let .Some((window, slot)) = l.window.place(at) else { continue }
         l.send(bedrock.wire.packet.InventorySlot { window, slot, item: item(now, l.window.name(at, now)) })
@@ -251,7 +243,7 @@ fn Link.request<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g
     }
     let containers: Vec<bedrock.wire.ContainerResult> = []
     for t in touched {
-        let now = look(s, id, t.1)
+        let now = s.stack_at(id, t.1)
         let stack_id = l.window.name(t.1, now, r.id)
         // The response has no place for what the stack is, only for how many.
         if guess.get_cloned(t.1) != .Some(now.counted(now.count)) { l.window.forget(t.1) }
@@ -278,7 +270,7 @@ priv fn Link.craft<G: bloodyhell.Game>(
     } }
     // Recipes are numbered from 1 there.
     let .Some(made) = s.crafted(mut g, id, recipe.wrapping_sub(1), times, used) else { return false }
-    for u in used { guess.insert(u.0, look(s, id, u.0)) }
+    for u in used { guess.insert(u.0, s.stack_at(id, u.0)) }
     l.window.created = made
     l.window.crafted = true
     true
@@ -313,9 +305,9 @@ priv fn Link.act<G: bloodyhell.Game>(
         let .Some(at) = l.window.spot(slot) else { return false }
         spots.push(at)
         if guess.contains(at) { continue }
-        let known = if l.window.shown.get_view(at) is .Some(x) { slot.stack_id == x.id || (slot.stack_id < 0 && slot.stack_id == x.request) } else { slot.stack_id == 0 && look(s, id, at).is_empty() }
+        let known = if l.window.shown.get_view(at) is .Some(x) { slot.stack_id == x.id || (slot.stack_id < 0 && slot.stack_id == x.request) } else { slot.stack_id == 0 && s.stack_at(id, at).is_empty() }
         touched.push((slot.clone(), at))
-        guess.insert(at, look(s, id, at))
+        guess.insert(at, s.stack_at(id, at))
         if !known { return false }
     }
     let at = spots[0]
