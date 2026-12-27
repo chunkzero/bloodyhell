@@ -1,0 +1,337 @@
+namespace save
+
+priv fn server() -> (bloodyhell.Server, bloodyhell.WorldId) {
+    let s = bloodyhell.Server.new()
+    let _ = s.add_biome(bloodyhell.BiomeType { name: "game:ash" })
+    let w = s.add_world(bloodyhell.World {})
+    (s, w)
+}
+
+priv fn opened(bytes: [u8]) -> File needs { std.sys.Fs } fails { Error } {
+    let (s, w) = server()
+    reopened(bytes, s, w)?
+}
+
+priv fn reopened(bytes: [u8], s: bloodyhell.Server, w: bloodyhell.WorldId) -> File needs { std.sys.Fs } fails { Error } {
+    of_bytes(std.slice.to_vec(bytes), s, w, keep)?
+}
+
+/// A chunk with every width of section, and more in it for each `n`.
+priv fn chunk(n: i32) -> Stored {
+    let c = bloodyhell.Chunk.blank(5)
+    let r = std.rand.seeded(n.to_u64())
+    c.fill(0, 20, mc.block.STONE)
+    for i in 0..40i32 { c.set(i % 16, 20 + n, i / 16, mc.block.OAK_STAIRS.with("facing", ["north", "east", "south", "west"][(i % 4).to_u64()]) ?? mc.block.STONE) }
+    c.sections[2] = bloodyhell.Section.of(Vec.from_fn(4096) { i => (i % 60).to_u16() + n.to_u16() }, mc.biome.DESERT)
+    c.sections[3] = bloodyhell.Section.of(Vec.from_fn(4096) { i => (i % 260).to_u16() })
+    c.sections[4].set_biome(5, 0, 9, mc.Biome { id: mc.biome.NAMES.len().to_u16() })
+    // One that was there and is gone.
+    c.set(3, 40, 3, mc.Block { id: 20000 })
+    c.set(3, 40, 3, mc.block.DIRT)
+    c.nbt.insert(bloodyhell.Chunk.place(1, 20, 2), .Compound([("text", .Str("h\u{e9} $n")), ("list", .List([.Int(1), .Int(-2)]))]))
+    c.data = .Long(n.to_i64())
+    Stored { chunk: c, entities: [.Compound([("id", .Str("cow")), ("x", .Double(r.range_f64(0.0, 16.0)))])], extras: [("light", [1, 2, n.to_u8()])] }
+}
+
+priv fn same(a: Stored, b: Stored) -> bool {
+    if a.chunk.sections.len() != b.chunk.sections.len() || a.entities != b.entities || a.extras != b.extras || a.chunk.data != b.chunk.data { return false }
+    for (at, _, n) in a.chunk.block_entities() { if (b.chunk.nbt.get_cloned(bloodyhell.Chunk.place(at.x, at.y, at.z)) ?? .End) != n { return false } }
+    for i in 0..a.chunk.sections.len() {
+        let (x, y) = (a.chunk.sections[i].clone(), b.chunk.sections[i].clone())
+        if x.ids() != y.ids() { return false }
+        for k in 0..64i32 { if x.biome_at((k & 3) * 4, (k >> 4) * 4, (k >> 2 & 3) * 4) != y.biome_at((k & 3) * 4, (k >> 4) * 4, (k >> 2 & 3) * 4) { return false } }
+    }
+    a.chunk.nbt.len() == b.chunk.nbt.len()
+}
+
+const PLACES: [(i32, i32); 5] = [(0, 0), (1, 0), (-1, -1), (4, 0), (1000000, -2000000)]
+
+/// Chunk `i` holds `chunk(i + add)`.
+priv fn holds(f: File, add: i32) -> bool needs { std.sys.Fs } fails { Error } {
+    for i in 0..PLACES.len() {
+        let (x, z) = PLACES[i]
+        let .Some(got) = f.read(mc.ChunkPos { x, z })? else { return false }
+        if !same(chunk(i.to_i32() + add), got) { return false }
+    }
+    f.data() == .Int(add)
+}
+
+priv fn note(mut f: File, add: i32) fails { Error } {
+    for i in 0..PLACES.len() {
+        let (x, z) = PLACES[i]
+        f.put(mc.ChunkPos { x, z }, chunk(i.to_i32() + add))?
+    }
+    f.set_data(.Int(add))?
+}
+
+priv fn world() -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let (s, w) = server()
+    let f = blank(s, w)
+    note(mut f, 0)?
+    f.pack()?
+}
+
+test "a world comes back whole, one chunk at a time and all at once" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let (s, w) = server()
+        let f = open("a.world", s, w, keep)?
+        assert !f.has(mc.ChunkPos { x: 0, z: 0 }) && f.read(mc.ChunkPos { x: 0, z: 0 })? is .None
+        note(mut f, 0)?
+        // Before it's saved, while it's being saved and after.
+        assert holds(f, 0)?
+        while f.work(1)? { assert holds(f, 0)? }
+        assert holds(f, 0)? && holds(open("a.world", s, w, keep)?, 0)?
+        for x in [1i32, 4, 7] { f.want(mc.ChunkPos { x, z: 0 }) }
+        let got = f.load()
+        assert got.len() == 3 && f.load().is_empty()
+        for one in got { assert one.found is .Ok(found) && found.is_some() == (one.at.x != 7) }
+        assert f.all()?.len() == 5 && holds(opened(f.pack()?)?, 0)?
+    }
+}
+
+test "saving again uses the space of what was replaced" {
+    provide { std.sys.MemFs } {
+        let (s, w) = server()
+        let f = open("a.world", s, w, keep)?
+        note(mut f, 0)?
+        f.save()?
+        let first = std.sys.Fs.stat("a.world")?.len
+        for n in 1..40i32 {
+            f.put(mc.ChunkPos { x: n % 6, z: 0 }, chunk(n))?
+            f.save()?
+        }
+        note(mut f, 7)?
+        f.save()?
+        assert holds(open("a.world", s, w, keep)?, 7)?
+        assert std.sys.Fs.stat("a.world")?.len < first * 3
+    }
+}
+
+test "a chunk that changes during a save goes into the next one" {
+    provide { std.sys.MemFs } {
+        let f = opened(world()?)?
+        let at = mc.ChunkPos { x: 0, z: 0 }
+        f.put(at, chunk(8))?
+        for _ in 0..3u64 { let _ = f.work()? }
+        f.put(at, chunk(9))?
+        let more = f.work()?
+        assert more
+        let .Some(got) = f.read(at)? else { return }
+        assert same(chunk(9), got)
+        let .Some(got) = opened(f.pack()?)?.read(at)? else { return }
+        assert same(chunk(9), got)
+    }
+}
+
+test "someone else's save is noticed" {
+    provide { std.sys.MemFs } {
+        let (s, w) = server()
+        let a = open("a.world", s, w, keep)?
+        let b = open("a.world", s, w, keep)?
+        note(mut a, 0)?
+        a.save()?
+        note(mut b, 1)?
+        assert (try b.save()) is .Err(.Changed)
+        assert holds(open("a.world", s, w, keep)?, 0)?
+    }
+}
+
+/// The bytes after each step of a save.
+priv fn steps() -> Vec<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let f = opened(world()?)?
+    note(mut f, 1)?
+    let out = [f.bytes.clone()]
+    while f.work(1)? { out.push(f.bytes.clone()) }
+    out.push(f.bytes.clone())
+    out
+}
+
+test "a save cut at any byte leaves the old world or the new one" {
+    provide { std.sys.MemFs } {
+        let all = steps()?
+        let (s, w) = server()
+        let (old, new, wrong): (u64, u64, u64) = (0, 0, 0)
+        for n in 1..all.len() {
+            let (a, b) = (all[n - 1].clone(), all[n].clone())
+            let changed = [i for i in 0..b.len() if i >= a.len() || a[i] != b[i]]
+            // As far as the write got; the file is no longer than that.
+            for i in changed {
+                let f = reopened(a, s, w)?
+                if f.slot.turn == 2 { old += 1 } else { new += 1 }
+                // Reading everything each time would be slow.
+                if i % 7 == 0 || n + 2 >= all.len() { if !holds(f, if f.slot.turn == 2 { 0 } else { 1 })? { wrong += 1 } }
+                while a.len() <= i { a.push(0) }
+                a[i] = b[i]
+            }
+        }
+        assert wrong == 0 && old > 4000 && new < SLOT_BYTES && holds(opened(all[all.len() - 1])?, 1)?
+    }
+}
+
+layer Target: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { saved(0)? }
+    fn run() fails { std.sys.IoError } { saved(1)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let (s, w) = server()
+        try {
+            let f = open("a.world", s, w, keep)?
+            holds(f, if f.data() == .Int(1) { 1 } else { 0 })?
+        } catch { _ => false }
+    }
+}
+
+priv fn saved(add: i32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (s, w) = server()
+    try {
+        let f = open("a.world", s, w, keep)?
+        note(mut f, add)?
+        while f.work(1)? {}
+    } catch {
+        Error.Io(e) => fail e,
+        _ => fail std.sys.IoError { kind: .Invalid, path: "" },
+    }
+}
+
+test "power may fail at any write, with whatever the disk had not flushed torn or lost" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Target } {
+        let swept = std.sim.sim_fs_cut_sweep()?
+        assert swept.passed() && swept.edges() > 6
+    }
+}
+
+/// Opens and reads everything. What matters is that it comes back.
+priv fn survives(bytes: [u8]) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    let f = opened(bytes) catch { _ => return true }
+    let _ = try f.all()
+    for (x, z) in PLACES { let _ = try f.read(mc.ChunkPos { x, z }) }
+    let _ = try f.put(mc.ChunkPos { x: 1, z: 1 }, chunk(3))
+    let _ = try f.save()
+    true
+}
+
+test "damage is an error, wherever it is" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let good = world()?
+        let unnoticed: u64 = 0
+        let (s, w) = server()
+        for i in 0..good.len() {
+            let bad = good.clone()
+            bad[i] ^= 1 << (i % 8).to_u8()
+            // Nothing is there after the first save.
+            if i >= 44 && i < 1024 { continue }
+            let hurt = try reopened(bad, s, w)
+            if hurt is .Ok(f) && (try f.all()).is_ok() { unnoticed += 1 }
+        }
+        assert unnoticed == 0
+        for n in 0..good.len() { if n % 7 == 0 { assert (try reopened(good.view_of()[..n], s, w)).is_err() } }
+        assert (try opened(b"PK\x03\x04 something else")) is .Err(.NotAWorld)
+    }
+}
+
+/// Puts other bytes into a block of the file with all its checksums right, as an attacker would.
+priv fn forged(good: [u8], group: Option<Vec<u8>>, list: Option<Vec<u8>>) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let f = opened(good)?
+    if group is .Some(raw) {
+        let packed = deflate(raw)
+        let g = f.groups[0]
+        g.place = f.bytes.len()
+        g.len = packed.len().to_u32()
+        g.raw = raw.len().to_u32()
+        g.crc = std.hash.crc32c(packed)
+        f.groups[0] = g
+        f.bytes.append_copy(packed)
+    }
+    let raw: Vec<u8> = list ?? put_list(f, f.groups).into_vec()
+    let packed = deflate(raw)
+    put_slot(mut f.bytes, Slot { turn: 4, place: f.bytes.len(), len: packed.len(), raw: raw.len(), crc: std.hash.crc32c(packed) })
+    f.bytes.append_copy(packed)
+    f.bytes
+}
+
+test "forged files never trap" (seed: u64) {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let good = world()?
+        let f = opened(good)?
+        let g = f.groups[0]
+        let group = inflate(good.view_of()[g.place..g.place + g.len.to_u64()], g.raw.to_u64(), g.crc) ?? []
+        let list = put_list(f, f.groups).into_vec()
+        let ok = true
+        for n in 0..300u64 {
+            let bytes = if n % 2 == 0 { group.clone() } else { list.clone() }
+            for _ in 0..1 + r.below(4) {
+                let i = r.below(bytes.len())
+                match r.below(4) {
+                    0 => bytes[i] = r.below(256).to_u8(),
+                    1 => bytes[i] = 255,
+                    2 => bytes.truncate(i + 1),
+                    _ => bytes[i] ^= 128,
+                }
+            }
+            ok = ok && survives(if n % 2 == 0 { forged(good, .Some(bytes), .None)? } else { forged(good, .None, .Some(bytes))? })
+        }
+        assert ok
+    }
+}
+
+test "a small file can't ask for much memory" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let good = world()?
+        // 64 MiB of zeros in a few KiB, and one byte more than allowed.
+        let bomb = forged(good, .Some(Vec.filled(MAX_BLOCK + 1, 0u8)), .None)?
+        assert (try opened(bomb)) is .Err(.Damaged { .. })
+        let f = opened(good)?
+        let packed = deflate(Vec.filled(50_000_000, 0u8))
+        // It says it's small.
+        assert inflate(packed, 1000, std.hash.crc32c(packed)) is .None
+        let _ = f
+    }
+}
+
+test "names of an old version are upgraded, and unknown ones refused" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let (s, w) = server()
+        let f = blank(s, w)
+        let c = bloodyhell.Chunk.blank(1)
+        let chain = mc.Block.find("iron_chain") ?? mc.block.AIR
+        c.set(1, 2, 3, chain.with("axis", "x") ?? chain)
+        f.put(mc.ChunkPos { x: 0, z: 0 }, Stored { chunk: c, version: 4000 })?
+        let good = f.pack()?
+        // As a version before the chain got its new name would have written it.
+        let list = put_list(opened(good)?, opened(good)?.groups).into_vec()
+        let text = b"iron_chain[axis=x"
+        let old = std.bytes.Bytes.new()
+        mc.put_varint(mut old, 4000)
+        let i: u64 = 2
+        while i < list.len() {
+            if i + 1 + text.len() < list.len() && std.slice.eq(list.view_of()[i + 1..i + 1 + text.len()], text) {
+                old.push_byte(list[i] - 5)
+                i += 6
+            } else {
+                old.push_byte(list[i])
+                i += 1
+            }
+        }
+        let bytes = forged(good, .None, .Some(old.into_vec()))?
+        assert (try opened(bytes)) is .Err(.Unknown { .. })
+        let new = of_bytes(bytes, s, w, { version, n => if version < 4500 && n.kind is .Block && n.name == "chain" { Name { name: "iron_chain", ..n.clone() } } else { n.clone() } })?
+        let .Some(got) = new.read(mc.ChunkPos { x: 0, z: 0 })? else { return }
+        assert got.chunk.get(1, 2, 3).get("axis") == .Some("x") && got.chunk.get(1, 2, 3).same_kind(chain) && got.version == 4000
+        // The next save writes today's names.
+        assert opened(new.pack()?)?.read(mc.ChunkPos { x: 0, z: 0 })? is .Some(_)
+    }
+}
+
+test "what can't be saved is refused before it does harm" {
+    provide { std.sys.MemFs } {
+        let f = opened(world()?)?
+        let at = mc.ChunkPos { x: 0, z: 0 }
+        let deep: mc.Nbt = .End
+        for _ in 0..100u64 { deep = .List([deep.clone()]) }
+        assert (try f.put(at, Stored { chunk: bloodyhell.Chunk { data: deep } })) is .Err(.BadNbt)
+        assert (try f.put(at, Stored { chunk: bloodyhell.Chunk { data: .List([.Int(1), .Str("a")]) } })) is .Err(.BadNbt)
+        assert (try f.put(at, Stored { chunk: bloodyhell.Chunk.blank(4, mc.Biome { id: 9999 }) })) is .Err(.Unknown { .. })
+        f.set_data(.Int(0))?
+        assert holds(opened(f.pack()?)?, 0)?
+    }
+}

@@ -1,0 +1,172 @@
+/// How a chunk is written: docs/world-format.md, "Chunk".
+namespace save
+
+/// A chunk and what belongs to it.
+pub struct Stored {
+    pub chunk: bloodyhell.Chunk
+    /// Whatever your game needs to make its entities again.
+    pub entities: Vec<mc.Nbt> = []
+    /// More by name, such as `light` or something of yours. The specification has names for what other programs read.
+    pub extras: Vec<(str, Vec<u8>)> = []
+    /// The version of Minecraft's data the NBT is from. Yours to upgrade if it's older than `mc.data.VERSION`; blocks
+    /// and biomes always are of today.
+    pub version: u32 = mc.data.VERSION
+}
+
+const MAX_SECTIONS: i32 = 128
+/// Set on a section whose biomes differ.
+const MIXED: u8 = 0x80
+
+fn put_section(s: bloodyhell.Section, mut blocks: Names, mut biomes: Names, mut o: std.bytes.Bytes) {
+    let mixed = if s.uniform_biome() is .Some(_) { 0u8 } else { MIXED }
+    let (names, places) = (s.palette(), s.packed())
+    if s.uniform() is .Some(b) {
+        o.push_byte(mixed)
+        mc.put_varint(mut o, blocks.place(b.id))
+    } else {
+        // Similar sections list the same blocks in the same order, which makes them compress better.
+        let order: Vec<(i32, u64)> = [(blocks.place(names[i].id), i) for i in 0..names.len()]
+        order.sort_by { a, b => a.0.cmp(b.0) }
+        o.push_byte((places.len() / 512).to_u8() | mixed)
+        mc.put_varint(mut o, order.len().to_i32())
+        for (place, _) in order { mc.put_varint(mut o, place) }
+        let to: Vec<u64> = Vec.filled(names.len(), 0)
+        for i in 0..order.len() { to[order[i].1] = i }
+        match places.len() {
+            2048 => {
+                let both: Vec<u8> = Vec.filled(256, 0)
+                for i in 0..to.len() { for j in 0..to.len() { both[i | j << 4] = (to[i] | to[j] << 4).to_u8() } }
+                for p in places { o.push_byte(both[p]) }
+            }
+            4096 => for p in places { o.push_byte(to[p].to_u8()) },
+            _ => for i in 0..4096u64 { o.push_u16_le(to[places[i * 2].to_u64() | places[i * 2 + 1].to_u64() << 8].to_u16()) },
+        }
+    }
+    for i in 0..if mixed == 0 { 1i32 } else { 64 } { mc.put_varint(mut o, biomes.place(s.biome_at((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2).id)) }
+}
+
+/// Blocks that no longer occur are left out.
+priv fn tidy(s: bloodyhell.Section) -> Option<bloodyhell.Section> {
+    let n = s.palette().len()
+    if n == 1 { return .None }
+    let used: Vec<bool> = Vec.filled(65536, false)
+    let left = n
+    match s.packed().len() {
+        2048 => for p in s.packed() {
+            used[p & 15] = true
+            used[p >> 4] = true
+        },
+        4096 => for p in s.packed() { used[p] = true },
+        _ => for i in 0..4096u64 { used[s.packed()[i * 2].to_u64() | s.packed()[i * 2 + 1].to_u64() << 8] = true },
+    }
+    for i in 0..n { if used[i] { left -= 1 } }
+    if left == 0 { return .None }
+    let out = bloodyhell.Section.of(s.ids())
+    for i in 0..64i32 {
+        let (x, y, z) = ((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2)
+        out.set_biome(x, y, z, s.biome_at(x, y, z))
+    }
+    .Some(out)
+}
+
+fn get_section(mut r: std.bytes.Reader, blocks: [u16], biomes: [u16]) -> Option<bloodyhell.Section> {
+    let kind = r.u8()?
+    let bits = (kind & ~MIXED).to_u64()
+    if bits != 0 && bits != 4 && bits != 8 && bits != 16 { return .None }
+    let n = if bits == 0 { 1i32 } else { mc.get_varint(mut r)? }
+    if n < 1 || n > 4096 { return .None }
+    let names: Vec<u16> = Vec.with_capacity(n.to_u64())
+    for _ in 0..n { names.push(get_name(mut r, blocks)?) }
+    let places = std.slice.to_vec(r.take(bits * 512)?)
+    let s = bloodyhell.Section.from_packed(names, places, mc.Biome { id: get_name(mut r, biomes)? })?
+    if kind & MIXED != 0 { for i in 1..64i32 { s.set_biome((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2, mc.Biome { id: get_name(mut r, biomes)? }) } }
+    .Some(s)
+}
+
+priv fn get_name(mut r: std.bytes.Reader, ids: [u16]) -> Option<u16> {
+    let i = mc.get_varint(mut r)?
+    if i < 0 || i.to_u64() >= ids.len() { .None } else { .Some(ids[i.to_u64()]) }
+}
+
+/// Fails if it couldn't be read again, because it's nested too deep or its lists mix kinds.
+fn put_nbt(mut o: std.bytes.Bytes, n: mc.Nbt) fails { Error } {
+    let from = o.len()
+    o.push_byte(n.tag())
+    n.put_body(mut o, .Var)
+    let r = std.bytes.Reader.new(o.view_of()[from..])
+    if get_nbt(mut r).is_none() || !r.is_empty() { fail Error.BadNbt }
+}
+
+fn get_nbt(mut r: std.bytes.Reader) -> Option<mc.Nbt> {
+    let tag = r.u8()?
+    mc.get_nbt_body(mut r, tag, .Var)
+}
+
+priv fn put_part(mut o: std.bytes.Bytes, name: str, bytes: [u8]) {
+    mc.put_string(mut o, name)
+    mc.put_bytes(mut o, bytes)
+}
+
+fn put_chunk(s: Stored, mut blocks: Names, mut biomes: Names) -> Vec<u8> fails { Error } {
+    let c = s.chunk
+    if c.sections.len() > MAX_SECTIONS.to_u64() { fail Error.TooBig }
+    let o = std.bytes.Bytes.new()
+    mc.put_varint(mut o, s.version.to_i32())
+    mc.put_varint(mut o, c.sections.len().to_i32())
+    for x in c.sections { if tidy(x) is .Some(t) { put_section(t, mut blocks, mut biomes, mut o) } else { put_section(x, mut blocks, mut biomes, mut o) } }
+    let parts = std.bytes.Bytes.new()
+    let n = s.extras.len()
+    if !c.nbt.is_empty() {
+        n += 1
+        let b = std.bytes.Bytes.new()
+        for place in c.nbt.keys_view() {
+            mc.put_varint(mut b, place.to_i32())
+            if c.nbt.get_view(place) is .Some(x) { put_nbt(mut b, x)? }
+        }
+        put_part(mut parts, "block_entities", b)
+    }
+    if !s.entities.is_empty() {
+        n += 1
+        let b = std.bytes.Bytes.new()
+        for x in s.entities { put_nbt(mut b, x)? }
+        put_part(mut parts, "entities", b)
+    }
+    if c.data != .End {
+        n += 1
+        let b = std.bytes.Bytes.new()
+        put_nbt(mut b, c.data)?
+        put_part(mut parts, "data", b)
+    }
+    for (name, bytes) in s.extras { put_part(mut parts, name, bytes) }
+    mc.put_varint(mut o, n.to_i32())
+    o.push_bytes(parts)
+    if o.len() > MAX_CHUNK { fail Error.TooBig }
+    o.into_vec()
+}
+
+fn get_chunk(raw: [u8], blocks: [u16], biomes: [u16]) -> Option<Stored> {
+    let r = std.bytes.Reader.new(raw)
+    let version = mc.get_varint(mut r)?.to_u32()
+    let out = Stored { chunk: bloodyhell.Chunk {}, version }
+    let n = mc.get_varint(mut r)?
+    if n < 0 || n > MAX_SECTIONS { return .None }
+    for _ in 0..n { out.chunk.sections.push(get_section(mut r, blocks, biomes)?) }
+    let parts = mc.get_varint(mut r)?
+    for _ in 0..mc.get_count(r, parts.to_i64())? {
+        let name = mc.get_string(mut r)?
+        let size = mc.get_varint(mut r)?
+        let part = r.take(mc.get_count(r, size.to_i64())?)?
+        let p = std.bytes.Reader.new(part)
+        match name {
+            "block_entities" => while !p.is_empty() {
+                let place = mc.get_varint(mut p)?
+                if place < 0 || place >= n * 4096 { return .None }
+                out.chunk.nbt.insert(place.to_u32(), get_nbt(mut p)?)
+            },
+            "entities" => while !p.is_empty() { out.entities.push(get_nbt(mut p)?) },
+            "data" => out.chunk.data = get_nbt(mut p)?,
+            _ => out.extras.push((name, std.slice.to_vec(part))),
+        }
+    }
+    if r.is_empty() { .Some(out) } else { .None }
+}
