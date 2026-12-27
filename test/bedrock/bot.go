@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -126,10 +127,14 @@ func runBot(network, address, name string, radius int32, record string) int {
 		}
 		b.mu.Lock()
 		data := conn.GameData()
+		packs := []string{}
+		for _, p := range conn.ResourcePacks() {
+			packs = append(packs, fmt.Sprintf("%s %s %d bytes", p.Name(), p.Version(), p.Len()))
+		}
 		emit("spawned", fields{
 			"name": name, "id": b.self, "x": b.pos[0], "y": b.pos[1], "z": b.pos[2], "yaw": b.yaw, "pitch": b.pitch,
 			"gameMode": b.gameMode, "dimension": b.terrain.dimension, "radius": data.ChunkRadius,
-			"world": data.WorldName, "hashedBlockIds": b.terrain.hashed,
+			"world": data.WorldName, "hashedBlockIds": b.terrain.hashed, "packs": packs,
 		})
 		b.mu.Unlock()
 		go b.input()
@@ -360,6 +365,26 @@ func (b *bot) handle(pk packet.Packet) error {
 			return fmt.Errorf("ModalFormRequest: form %d is not valid JSON", pk.FormID)
 		}
 		emit("form", fields{"id": pk.FormID, "data": json.RawMessage(pk.FormData)})
+	case *packet.SetActorData:
+		f := fields{"type": nameOf(pk), "id": pk.ID(), "entity": pk.EntityRuntimeID}
+		if name, ok := pk.EntityMetadata[protocol.EntityDataKeyName].(string); ok {
+			f["name"] = name
+		}
+		emit("packet", f)
+	case *packet.PlayerSkin:
+		emit("skin", fields{"uuid": pk.UUID.String(), "skin": pk.Skin.SkinID, "width": pk.Skin.SkinImageWidth, "height": pk.Skin.SkinImageHeight,
+			"bytes": len(pk.Skin.SkinData), "geometry": string(pk.Skin.SkinResourcePatch), "trusted": pk.Skin.Trusted})
+	case *packet.SpawnParticleEffect:
+		variables, _ := pk.MoLangVariables.Value()
+		if len(variables) > 0 && !json.Valid(variables) {
+			return errors.New("SpawnParticleEffect: the variables are not valid JSON")
+		}
+		emit("particle", fields{"name": pk.ParticleName, "position": pk.Position, "dimension": pk.Dimension, "variables": string(variables)})
+	case *packet.Transfer:
+		b.endLocked(exitKick, "transfer", fields{"address": pk.Address, "port": pk.Port})
+	case *packet.SetTitle, *packet.PlaySound, *packet.StopSound, *packet.LevelEvent, *packet.LevelSoundEvent, *packet.BossEvent,
+		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged:
+		emit("shown", fields{"type": nameOf(pk), "data": nameOf(pk) + fmt.Sprintf("%+v", reflect.ValueOf(pk).Elem())})
 	default:
 		emit("packet", fields{"type": nameOf(pk), "id": pk.ID()})
 	}

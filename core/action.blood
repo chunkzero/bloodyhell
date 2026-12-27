@@ -11,6 +11,9 @@ const LONGEST_CHAT: u64 = 256
 
 pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
     if !to.is_sane() || (s.players.get_view(id) is .Some(p) && p.sent) { return }
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (world, from) = (e.world, e.pos)
+    if s.is_leaving(world, from.at, to.at) { return s.teleport(id, from) }
     let _ = s.entities.modify(id) { e =>
         e.pos = to
         e.on_ground = on_ground

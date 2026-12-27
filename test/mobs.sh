@@ -19,8 +19,8 @@ both() { expect java "$1"; expect bedrock "$1"; }
 declare -A seen
 act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
 
-${BLOOD:-blood} build mobs.main --dev -o .cache/mobs >/dev/null
-.cache/mobs &
+${BLOOD:-blood} build mobs.main --dev -o .cache/bloodyhell-mobs >/dev/null
+.cache/bloodyhell-mobs &
 mkfifo "$work/java" "$work/bedrock"
 test/java/run.sh bot 127.0.0.1:25620 Alice < "$work/java" > "$work/java.log" 2>&1 &
 test/bedrock/run.sh bot -net nethernet 127.0.0.1:25621 Bob < "$work/bedrock" > "$work/bedrock.log" 2>&1 &

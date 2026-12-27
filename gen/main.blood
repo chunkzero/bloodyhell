@@ -8,7 +8,7 @@ struct Input { file: str, sha256: str, url: str }
 
 const JAVA: str = "26.4.1"
 
-const INPUTS: [Input; 12] = [
+const INPUTS: [Input; 17] = [
     Input {
         file: "server.jar",
         sha256: "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
@@ -68,6 +68,31 @@ const INPUTS: [Input; 12] = [
         file: "geyser_biomes.json",
         sha256: "3aa3533fa84ab75e731d84cdd769d278d9ecdf3f1a232dbf66f583821079b2aa",
         url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/biomes.json",
+    },
+    Input {
+        file: "geyser_sounds.json",
+        sha256: "fd5127bc30f0a7b1e1f09d3463147848442234763e9426d21961c7046635617c",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/sounds.json",
+    },
+    Input {
+        file: "geyser_particles.json",
+        sha256: "24c22c79901b14a37814a2f6ed494ee7918e9f936aac9479d3e14838a69d2f35",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/particles.json",
+    },
+    Input {
+        file: "geyser_effects.json",
+        sha256: "3d309942f9c5ade8ce7a799ad2f94cc491bed8855b5d562c9ba81d262454862b",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/effects.json",
+    },
+    Input {
+        file: "bedrock_level_event.go",
+        sha256: "29db3924281ae0614fb6ab4e20add38a447d0b4b9a88a9d55086efda50b370b8",
+        url: "https://raw.githubusercontent.com/Sandertv/gophertunnel/dd47b582c155fb454ce8a747242a71c88b8502a7/minecraft/protocol/packet/level_event.go",
+    },
+    Input {
+        file: "bedrock_sound_event.go",
+        sha256: "0416f8972a17293458f5ad943db747d3c8c024e91edcc23a4bdc4c38eb770888",
+        url: "https://raw.githubusercontent.com/Sandertv/gophertunnel/dd47b582c155fb454ce8a747242a71c88b8502a7/minecraft/protocol/packet/level_sound_event.go",
     },
 ]
 

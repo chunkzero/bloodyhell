@@ -40,4 +40,8 @@ pub enum Event {
     Hit { shot: EntityId, hit: Hit }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
+    /// On Bedrock only `Loaded`, right after `Join`, for each pack that was offered. It doesn't say whether an optional one was skipped.
+    Pack { player: EntityId, pack: std.Uuid, status: PackStatus }
+    /// The answer to `ask_cookie`.
+    Cookie { player: EntityId, key: str, value: Option<Vec<u8>> }
 }

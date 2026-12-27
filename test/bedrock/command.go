@@ -109,6 +109,15 @@ func (b *bot) command(verb, rest string) error {
 			}
 		}
 		emit("block", answer)
+	case "skin":
+		pixels := make([]byte, 64*64*4)
+		for i := range pixels {
+			pixels[i] = 0xff
+		}
+		b.send(&packet.PlayerSkin{UUID: uuid.MustParse(b.conn.IdentityData().Identity), Skin: protocol.Skin{
+			SkinID: rest, FullID: rest, SkinImageWidth: 64, SkinImageHeight: 64, SkinData: pixels,
+			SkinResourcePatch: []byte(`{"geometry":{"default":"geometry.humanoid.custom"}}`),
+		}})
 	case "form":
 		id, answer, _ := strings.Cut(rest, " ")
 		form, err := strconv.ParseUint(id, 10, 32)

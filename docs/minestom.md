@@ -35,9 +35,9 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Player provider | Use your own player class | 1 | same |
 | Server list | MOTD, icon, player sample, legacy pings, open to LAN | 1 | differs: one-line MOTD |
 | Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | differs |
-| Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies none |
+| ✅ Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies always missing |
 | Plugin messages | Custom channels, login plugin requests | 2 | differs |
-| Resource packs | Push, pop, several at once, status callbacks | 2 | differs: offered at login |
+| ✅ Resource packs | Push, pop, several at once, status callbacks | 2 | differs: only offered at login |
 | Signed chat | Keys, sessions, signatures, last-seen checks | 3 | none |
 | Debug subscriptions | Send paths, goals, brains and the like to the client's debug renderers | 3 | none |
 
@@ -54,9 +54,9 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Generator | Fill, height, relative blocks, biomes; forks that reach into neighbor chunks | 1 | same |
 | Chunk loaders | Interface plus Anvil load and save | 2 | same |
 | Lighting | Block and sky light with relighting | 2 | mostly the client's job |
-| World border | Size, center, movement, warning | 2 | none |
-| Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | time same, timelines none |
-| Weather | Rain and thunder, with transitions | 2 | same |
+| ✅ World border | Size, center, movement, warning | 2 | not drawn, but it holds players in |
+| Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | same, timelines none |
+| ✅ Weather | Rain and thunder, with transitions | 2 | same |
 | Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs |
 | Game rules | Typed rules sent to the client | 3 | same |
 | Explosions | A hook and the packet; you decide what breaks | 2 | same |
@@ -101,8 +101,8 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | differs |
 | Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same |
 | Health, food, experience | Values are shown; you make the rules | 1 | same |
-| Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs |
-| Tab list entry | Display name, listed, order, latency | 2 | differs |
+| Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs: pixels instead of a signed texture |
+| ✅ Tab list entry | Display name, listed, order, latency | 2 | only fake entries |
 | Spectate, camera, face a point | | 2 | differs |
 | Respawn, death place, portals | | 2 | same |
 | Settings | Language, view distance, hand, skin parts | 1 | same |
@@ -148,16 +148,16 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 |---|---|---|---|
 | Text | Adventure components: colors, hover, click, translation, fonts, sprites; server-side click callbacks | 1 | formatting codes only |
 | Chat, action bar, titles | Chat types and decorations | 1 | same |
-| Boss bars | | 2 | same |
-| Sidebar, below name, tab scores | Number formats, line by line updates | 2 | sidebar same, less control |
-| Teams | Prefix, suffix, color, collision, name visibility | 2 | none: name tags instead |
-| Tab header and footer | | 2 | none |
+| ✅ Boss bars | | 2 | same, without fog, dark sky and music |
+| Sidebar, below name, tab scores | Number formats, line by line updates | 2 | same, but lines are replaced whole |
+| ✅ Teams | Prefix, suffix, color, collision, name visibility | 2 | as name tags, without collision |
+| ✅ Tab header and footer | | 2 | none |
 | Dialogs | Native screens with bodies, inputs and buttons | 2 | forms; one with inputs has a single submit button |
 | Advancements and toasts | Custom tabs, notifications | 3 | toasts only |
 | Books | Open and edit | 3 | differs |
-| Sounds, music, particles, world effects | Custom sound ids, all particle data | 1 | differs: other names |
+| ✅ Sounds, music, particles, world effects | Custom sound ids, all particle data | 1 | differs: the closest of its own, 32 particles at most |
 | Waypoints, server links, code of conduct, report details, post effects | Packets, with little on top | 3 | mostly none |
-| Audiences | Send to a player, a world, everyone or your own group | 1 | same |
+| ✅ Audiences | Send to a player, a world, everyone or your own group | 1 | same |
 
 ## 11. Data
 

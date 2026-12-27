@@ -39,8 +39,21 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
             if creative && core_slot(c.slot.to_i32()) is .Some(i) { s.set_slot(id, i, stack(c.item)) }
         }
+        .KeepAlive(k) => l.kept(mut s, id, k.id),
+        .ResourcePack(p) => s.pack_answered(mut g, id, p.id, match p.status {
+            .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
+            .FailedDownload | .InvalidUrl | .FailedReload => .Failed,
+        }),
+        .CookieResponse(c) => s.cookie_answered(mut g, id, c.key, c.value),
         _ => (),
     }
+}
+
+/// The answer to a keep alive, whose id is the turn it was sent in.
+priv fn Link.kept(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, sent: i64) {
+    if sent < 0 || sent > l.age.to_i64() { return }
+    let latency = (l.age - sent.to_u32()) * 50
+    if s.players.get_view(id) is .Some(p) && p.listing.latency != latency { s.edit_listing(id) { x => x.latency = latency } }
 }
 
 priv fn Link.moved(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, at: Option<mc.Vec3>, look: Option<(f32, f32)>, on_ground: bool) {
