@@ -1,0 +1,172 @@
+/// Inventories: a shop to click in, and one shared window of every kind. `just dev shop` runs it.
+namespace shop
+
+pub struct Game {
+    spawn: bloodyhell.WorldId
+    menu: bloodyhell.InventoryId
+    /// What `/open` shows, by kind. Everyone sees the same.
+    shared: Map<str, bloodyhell.InventoryId>
+}
+
+/// Everything that outlives a turn.
+pub struct App {
+    pub server: bloodyhell.Server
+    pub game: Game
+    pub java: java.Front
+    pub bedrock: bedrock.Front
+    pub open: bool = true
+}
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => {
+            s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5))
+            s.set_slot(player, 0, bloodyhell.Stack.of(mc.item.EMERALD, 8))
+            s.set_slot(player, 1, bloodyhell.Stack.of(mc.item.STONE, 10))
+        }
+        .NeedChunk { world, at } => {
+            let c = bloodyhell.Chunk.blank()
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
+            s.set_chunk(world, at, c)
+        }
+        .Command { player, line } => {
+            let words = line.split(" ")
+            match words[0] {
+                "shop" => s.open(player, g.menu),
+                "open" => g.show(mut s, player, if words.len() > 1 { words[1].clone() } else { "" }),
+                "close" => s.close(player),
+                "creative" => s.set_mode(player, .Creative),
+                "kit" => s.set_slot(player, 2, kit()),
+                _ => return .Allow,
+            }
+            return .Deny
+        }
+        // Nothing can be taken out of the shop or put into it. A click buys.
+        .Click { player, at, .. } if is_in(s, player, g.menu) => {
+            if at is .Window(i) { buy(mut s, player, i) }
+            return .Deny
+        }
+        .Drop { player, stack } => s.say([player], mc.Text.of("Dropped ${stack.count} ${stack.item.name()}")),
+        .Close { player, inventory } => if inventory == g.menu { s.say([player], mc.Text.of("Come again")) },
+        .Input { player, input, .. } => s.say([player], mc.Text.of(match input {
+            .Button { index } => "Button $index", .Rename { name } => "Name $name", .Trade { index } => "Trade $index", .Beacon { .. } => "Beacon",
+        })),
+        _ => (),
+    }
+    .Allow
+}
+
+fn is_in(s: bloodyhell.Server, player: bloodyhell.EntityId, inventory: bloodyhell.InventoryId) -> bool {
+    if s.players.get_view(player) is .Some(p) { p.open == .Some(inventory) } else { false }
+}
+
+fn buy(mut s: bloodyhell.Server, player: bloodyhell.EntityId, slot: u32) {
+    let (item, price): (mc.Item, u8) = match slot { 11 => (mc.item.DIAMOND_SWORD, 5), 15 => (mc.item.APPLE, 1), _ => return }
+    let done = s.trade(.Player(player), bloodyhell.Stack.of(mc.item.EMERALD, price), bloodyhell.Stack.of(item))
+    s.say([player], mc.Text.of(if done { "Bought ${item.name()}" } else { "Not enough emeralds" }))
+}
+
+fn named(stack: bloodyhell.Stack, name: str) -> bloodyhell.Stack { stack.clone().with { x => x.name = .Some(mc.Text.of(name)) } }
+
+fn kit() -> bloodyhell.Stack {
+    bloodyhell.Stack.of(mc.item.LEATHER_CHESTPLATE).with { x =>
+        x.name = .Some(mc.Text.of("Coat").colored(0xff0000))
+        x.lore = [mc.Text.of("Warm"), mc.Text.of("Red")]
+        x.enchantments = [(mc.enchantment.PROTECTION, 3)]
+        x.damage = 5
+        x.color = .Some(0xff0000)
+        x.model_data = bloodyhell.ModelData { strings: ["coat"] }
+        x.modifiers = [bloodyhell.ItemModifier { attribute: mc.attribute.ARMOR, id: "shop:coat", amount: 4.0, worn: .Chest }]
+        x.data = .Some(.Compound([("owner", .Str("shop"))]))
+    }
+}
+
+/// Opens the shared window of a kind, such as `furnace`, with something to see in it.
+fn Game.show(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, name: str) {
+    let .Some(kind) = mc.Menu.find(name) else { return s.say([player], mc.Text.of("No window $name")) }
+    let id = g.shared.get_cloned(name) ?? s.add_inventory(kind, mc.Text.of("My $name"))
+    if !g.shared.contains(name) {
+        g.shared.insert(name.clone(), id)
+        s.set_item(id, 0, bloodyhell.Stack.of(mc.item.COBBLESTONE, 32))
+        let trade = bloodyhell.Trade { give: bloodyhell.Stack.of(mc.item.EMERALD, 2), get: kit() }
+        let status: bloodyhell.Status = match name {
+            "furnace" | "smoker" | "blast_furnace" => .Furnace { fuel: 100, full_fuel: 200, done: 50, needed: 100 },
+            "brewing_stand" => .Brewing { left: 200, fuel: 10 },
+            "enchantment" => .Enchanting { offers: [bloodyhell.Offer { cost: 3, hint: .Some((mc.enchantment.MENDING, 1)) }] },
+            "beacon" => .Beacon { level: 4, primary: .Some(mc.effect.SPEED) },
+            "anvil" => .Anvil { cost: 7 },
+            "merchant" => .Merchant { trades: [trade], level: 2, xp: 10 },
+            "lectern" | "stonecutter" | "loom" => .Chosen { index: 0 },
+            _ => .Plain,
+        }
+        s.set_status(id, status)
+    }
+    s.open(player, id)
+}
+
+fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25600) })?
+    // A server for others makes a random key once and keeps it.
+    let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25601), identity: [1; 48] })?
+    let server = bloodyhell.Server.new()
+    let spawn = server.add_world(bloodyhell.World {})
+    let menu = server.add_inventory(mc.menu.GENERIC_9X3, mc.Text.of("Shop").colored(0x8800ff))
+    server.set_item(menu, 11, named(bloodyhell.Stack.of(mc.item.DIAMOND_SWORD), "Sword for 5 emeralds"))
+    server.set_item(menu, 15, named(bloodyhell.Stack.of(mc.item.APPLE), "Apple for 1 emerald"))
+    App { server, game: Game { spawn, menu, shared: Map.new() }, java, bedrock }
+}
+
+fn App.turn(mut a: App) needs { std.sys.Net, std.sys.Clock } {
+    a.java.receive(mut a.server, mut a.game)
+    a.bedrock.receive(mut a.server, mut a.game)
+    a.server.tick(mut a.game)
+    a.java.flush(mut a.server, mut a.game)
+    a.bedrock.flush(mut a.server, mut a.game)
+    a.server.clear()
+    std.sys.Clock.sleep(a.server.rest())
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let app = start()?
+        while app.open { app.turn() }
+        app.java.close()
+        app.bedrock.close()
+    }
+}
+
+/// How the live reload host drives the same game. See `dev/host.blood`.
+@export("bloodyhell_turn")
+pub fn turn(app: u64, op: u64) -> u64 {
+    provide { std.sys.Host } {
+        if op == 0 {
+            return std.hot.box_new(start() catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("shop: $path: ${kind.message()}")
+                    return 0
+                }
+            })
+        }
+        let .Claimed(a) = std.hot.try_box_claim<App>(app) else { return 0 }
+        if op == 1 { a.turn() }
+        let over = op == 2 || !a.open
+        if over {
+            a.java.close()
+            a.bedrock.close()
+        }
+        std.hot.box_put(app, a)
+        if over {
+            std.hot.box_drop<App>(app)
+            return 0
+        }
+    }
+    app
+}
