@@ -1,6 +1,6 @@
 Package {
     name: "room",
     entry: "room.main",
-    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java", caps: [.Net] }, Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }],
     ffi: Ffi { symbols: ["bloodyhell_turn"] },
 }
