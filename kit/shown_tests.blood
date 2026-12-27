@@ -137,6 +137,22 @@ test "everyone hears of a new mode, and only spectators look through others" {
     assert k.got(b).any { u => u is .Mode { .. } }
 }
 
+test "clicks on blocks, looks through others and leaving a bed are the game's to know" {
+    let (k, a, b) = hall()
+    k.game.events.clear()
+    let at = mc.BlockPos.new(2, 0, 2)
+    k.server.use_block(mut k.game, a, at, .Up)
+    k.server.sleep(a, at)
+    k.server.leave_bed(mut k.game, a)
+    k.server.set_mode(a, .Spectator)
+    k.server.attack(mut k.game, a, b)
+    k.server.pressed(mut k.game, a, bloodyhell.Keys { sneak: true })
+    let looked: Vec<bool> = []
+    for e in k.game.events { if e is .Spectate { target, .. } { looked.push(target == .Some(b)) } }
+    assert looked == [true, false] && k.server.players.get(a)?.camera.is_none()
+    assert k.game.events.any { e => e is .Use { at: p, .. } && p == at } && k.game.events.any { e => e is .Wake { .. } }
+}
+
 test "a placed block is used up in adventure mode, but not what the game put in its place" {
     let (k, a, b) = hall()
     let stone = bloodyhell.Stack { item: mc.item.STONE, count: 5 }

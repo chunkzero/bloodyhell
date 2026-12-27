@@ -30,11 +30,11 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Connection states | Handshake, status, login, configuration, play | 1 | differs |
 | ✅ Packets | About 80 from the client and 157 from the server, each a typed record | 1 | differs: its own set |
 | ✅ Buffer and templates | Typed binary reader and writer; a packet is declared as a list of fields | 1 | same idea |
-| Packet sending | Grouped, cached, framed, bundled and per-viewer batched sending | 2 | differs |
+| ✅ Packet sending | Grouped, cached, framed, bundled and per-viewer batched sending. An entity comes with all it wears in one frame; a game bundles more by sending `BundleDelimiter` before and after | 2 | differs: a batch a turn, no bundles |
 | ✅ Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same, through `Tap` |
 | ✅ Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | Microsoft's token; no proxies |
 | ➖ Player provider | A game keeps what it knows of players in its own state, by id | 1 | same |
-| Server list | MOTD, icon, player sample, legacy pings, open to LAN | 1 | differs: one-line MOTD |
+| ✅ Server list | MOTD, icon, player sample, legacy pings, open to LAN (`java.Options.announce`) | 1 | differs: one-line MOTD |
 | ✅ Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | none |
 | ✅ Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies always missing |
 | ✅ Plugin messages | Custom channels, login plugin requests | 2 | script messages, which only add-ons read |
@@ -68,11 +68,11 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | ✅ Block | Immutable block state with properties, data, tag values and a handler | 1 | same, ids mapped |
-| Block handler | On place, destroy, interact, touch and tick; which data the client gets | 1 | same |
+| ➖ Block handler | Events for touching, breaking, placing, using and neighbors changing say which block, and a game matches on it. It ticks the places it keeps itself. Clients get the data of blocks they draw from it, and never that of the rest, such as a chest's | 1 | same |
 | ✅ Placement rules | Hook for how a block is placed and reacts to neighbors. **None ship with it** (the demo has two) | 2 | same |
 | ✅ Break time | Computed from tool, enchantment-driven attributes and state | 1 | same, but custom tools dig at the item's own speed |
-| Collision shapes | Real shapes for every state, occlusion for light | 1 | same |
-| Block predicates and transformers, fluids, sound sets | Typed data | 3 | differs |
+| ✅ Collision shapes | Real shapes for every state, occlusion for light | 1 | same on the server; a client moves by its own shapes |
+| ➖ Block predicates and transformers, fluids, sound sets | Predicates are conditions in a `match`, with `Block.is`, `get` and `has_fluid`, and items name the blocks they break and go on. A transformer is `set_block` in `Event.Use`. Java's own entries can be added to with `add_entry`; what a block sounds like isn't in our data | 3 | same, without `add_entry` |
 | ✅ Signs, banners, pots, jukeboxes | Typed data, sign editing | 2 | same |
 
 ## 5. Entities
@@ -80,11 +80,11 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | ✅ Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, no glow |
-| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | partly: colors, variants, sizes, ages, moods |
+| ✅ Metadata | 176 typed classes, so a sheep has a color and a display has a scale. All of it as `Detail`, but for what `Entity` and `Player` have fields for | 2 | partly: colors, variants, sizes, ages, moods |
 | ✅ Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
 | ✅ Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
-| Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle | 2 | same |
-| Pathfinding | Ground, precise ground, flying and water; pluggable node generators and followers | 2 | same |
+| ✅ Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle. Here a game's own enum, as in `examples/mobs`, from `nearest`, `sees`, `follow`, `shoot` and `look_at` | 2 | same |
+| ✅ Pathfinding | Ground, flying and water, around walls and up steps. No node generators or followers to plug in: a game that wants another way moves the entity itself | 2 | same |
 | ✅ Projectiles | Shooting with spread, flight, collision events | 2 | same |
 | ✅ Item entities, experience orbs | Merging, pickup, delays | 2 | same |
 | ✅ Display entities | Block, item and text displays with interpolation | 2 | stand-ins: a falling block, an item, a name in the air |
@@ -102,11 +102,11 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | same, but no `Steer` |
 | ✅ Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same, no field of view |
 | ✅ Health, food, experience | Values are shown; you make the rules | 1 | same |
-| Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs: pixels instead of a signed texture |
+| ✅ Skins and profiles | Set or change a skin. A game asks Mojang through `web`, and `Skin.from_profile` reads the answer; that was only tested with a stand-in for Mojang | 2 | differs: pixels instead of a signed texture |
 | ✅ Tab list entry | Display name, listed, order, latency | 2 | only fake entries |
-| Spectate, camera, face a point | | 2 | the player is moved along |
+| ✅ Spectate, camera, face a point | `spectate`, `look_at`. Clicks in Java's own menu for spectators only reach `Tap` | 2 | the player is moved along |
 | ✅ Respawn, death place, portals | | 2 | same, by way of another dimension |
-| Settings | Language, view distance, hand, skin parts | 1 | language only |
+| ✅ Settings | Language, view distance, hand, skin parts | 1 | language and view distance |
 | ✅ Statistics | Shown in the client's screen | 3 | none |
 
 ## 7. Items and inventories
@@ -132,14 +132,14 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 | ➖ Event nodes | A game matches on events in one function and calls its features in the order it wants | 1 | same |
 | ➖ Local nodes | The event says which world, entity or inventory it is about | 1 | same |
 | ➖ Listener options | Ordinary code in the match | 1 | same |
-| Event types | About 100: 57 for players, 18 for entities and projectiles, the rest for items, inventories, instances and the server | 1-3 | same |
+| ✅ Event types | About 100: 57 for players, 18 for entities and projectiles, the rest for items, inventories, instances and the server. Here one enum; what a game does itself, such as spawning something, raises none. Only `Tap` sees who left the loading screen, picked an entity, opened a tab of advancements, stabbed, or asked for another mode with F3 and F4 | 1-3 | same |
 
 ## 9. Commands
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
 | ✅ Command tree | Syntaxes, subcommands, aliases, conditions, default executor, sent to the client | 1 | same, as overloads and enums |
-| Arguments | Word, string, literal, group, loop, enum, numbers, ranges, time, UUID, color, NBT, component, item, block, entity selector, positions, particles, registries | 2 | same, but ranges aren't shown and loops are raw text |
+| ✅ Arguments | Word, string, literal, group, loop, enum, numbers, ranges, time, UUID, color, NBT, component, item, block, entity selector, positions, particles, registries | 2 | same, but ranges aren't shown and loops are raw text |
 | ✅ Suggestions | Callbacks, tooltips, shared suggestion types | 2 | lists sent ahead, which the server can refresh, without tooltips |
 | ✅ Senders | Player, console, server | 1 | same |
 
@@ -147,8 +147,8 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Text | Adventure components: colors, hover, click, translation, fonts, sprites; server-side click callbacks | 1 | formatting codes only |
-| Chat, action bar, titles | Chat types and decorations | 1 | same |
+| ✅ Text | Adventure components: colors, hover, click, translation, fonts, sprites. A click runs a command instead of a callback on the server | 1 | formatting codes only, and translations |
+| ✅ Chat, action bar, titles | Every message is a system message that the game words itself, so chat types aren't used | 1 | same |
 | ✅ Boss bars | | 2 | same, without fog, dark sky and music |
 | ✅ Sidebar, below name, tab scores | Number formats, line by line updates | 2 | same, but lines are replaced whole |
 | ✅ Teams | Prefix, suffix, color, collision, name visibility | 2 | as name tags, without collision |
@@ -164,15 +164,29 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Registries | 37 that can change, with keys, holders and tags; fixed ones for blocks, items, entities, sounds, particles, potions, attributes and more | 1 | differs |
+| ✅ Registries | 37 that can change, with keys, holders and tags; fixed ones for blocks, items, entities, sounds, particles, potions, attributes and more. Typed calls add enchantments, damage types and the like, and `add_entry` adds to any other that is sent to clients. Before anyone joins, and vanilla's entries and tags stay as they are | 1 | custom biomes; not the rest |
 | ✅ Generated constants | Names for every vanilla entry, from data files | 1 | needs its own data |
-| Tags | Typed custom data on items, blocks, entities, instances and inventories; structures, views, transient values | 1 | same |
+| ➖ Tags | Items, blocks, chunks and worlds carry NBT, which is saved with them, and entities carry words. What needs no saving is ordinary typed state of the game, by id | 1 | same |
 | ➖ Codecs | Blood derives JSON; NBT and the network have a schema | 1 | same |
-| NBT, ids, colors, UUIDs | | 1 | same |
+| ✅ NBT, ids, colors, UUIDs | `mc.Nbt` and `parse_snbt`, a type for each registry with `find` and `name`, `parse_color`, `mc.name_uuid` and `std.Uuid` | 1 | same |
 
 ## 12. Tools
 
-Points, positions, vectors, areas, block iterators, ray casts, chunk ranges, easing, weighted lists, ranges, cooldowns, durations, Mojang lookups, entity finder.
+None of these needs a client, so there is nothing to mark. A dash says that nobody here has needed it.
+
+| Minestom has | Here |
+|---|---|
+| Points, positions, vectors | `mc.Vec3`, `mc.Pos`, `mc.BlockPos`, `mc.ChunkPos`, `mc.Face` |
+| Areas | `bloodyhell.Bounds`, with `Server.blocks_in`; `Batch` for changing one |
+| Block iterators, ray casts | `Server.ray`, `hit_block`, `hit_entity`, `sees` |
+| Chunk ranges | `ChunkPos.distance` and two loops |
+| Entity finder | `Server.near`, `nearest`, `of_kind`; the selectors in commands |
+| Ranges | `bloodyhell.Range` and `IntRange` in commands, `std.Range` in loops |
+| Random numbers | `std.rand` |
+| Weighted lists | `std.rand` and a running sum |
+| Easing | - (displays and the border move smoothly on the client) |
+| Cooldowns, durations | `Server.cool_down` for items; `bloodyhell.Timers`, `Server.ticks` and `std.time` for the rest |
+| Mojang lookups | `web` for the request, `Skin.from_profile` for the answer |
 
 ## What Minestom does not do
 
