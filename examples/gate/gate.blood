@@ -168,6 +168,8 @@ pub fn main() fails { std.sys.IoError } {
             }
             "velocity" => j.login = .Velocity { secret: args[3].clone() },
             "bungee" => j.login = .Bungee { tokens: [args[3].clone()] },
+            // Tight enough to run into: two players from one address, and two seconds to log in.
+            "haproxy" => j.limits = java.Limits { per_address: 2, login: 40 },
             _ => (),
         }
         let server = bloodyhell.Server.new()
