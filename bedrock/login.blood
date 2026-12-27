@@ -26,6 +26,8 @@ struct Link {
     changes: Vec<bool> = []
     /// Packets for after each of those that it waits for.
     later: Vec<Vec<Vec<u8>>> = []
+    /// Loading screens so far, which are told apart by number.
+    screens: u32 = 0
     dead: bool = false
     age: u32 = 0
     /// When it was asked for an answer, in nanoseconds, or 0 once it has given one.

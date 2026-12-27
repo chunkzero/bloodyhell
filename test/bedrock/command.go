@@ -91,6 +91,48 @@ func (b *bot) command(verb, rest string) error {
 				b.flags = append(b.flags, packet.InputFlagStopSneaking, packet.InputFlagSneakReleasedRaw)
 			}
 		}
+	case "input":
+		all := map[string]int{"forward": packet.InputFlagUp, "backward": packet.InputFlagDown, "left": packet.InputFlagLeft, "right": packet.InputFlagRight,
+			"jump": packet.InputFlagJumping, "sneak": packet.InputFlagSneaking, "sprint": packet.InputFlagSprinting}
+		b.keys = nil
+		for _, key := range strings.Fields(rest) {
+			flag, ok := all[key]
+			if !ok {
+				return errors.New("unknown key " + key)
+			}
+			b.keys = append(b.keys, flag)
+		}
+	case "attack", "interact":
+		target, err := b.find(rest)
+		if err != nil {
+			return err
+		}
+		action := int32(protocol.UseItemOnEntityActionInteract)
+		if verb == "attack" {
+			action = protocol.UseItemOnEntityActionAttack
+			b.swing(packet.AnimateSwingSourceAttack)
+		}
+		b.send(&packet.InventoryTransaction{TransactionData: &protocol.UseItemOnEntityTransactionData{
+			TargetEntityRuntimeID: target, ActionType: action, HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held],
+			Position: b.pos.Add(mgl32.Vec3{0, eyeHeight}), ClickedPosition: mgl32.Vec3{0, 0.5, 0},
+		}})
+	case "use":
+		b.send(&packet.InventoryTransaction{TransactionData: &protocol.UseItemTransactionData{
+			ActionType: protocol.UseItemActionClickAir, TriggerType: protocol.TriggerTypePlayerInput, BlockFace: 255,
+			HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held], Position: b.pos.Add(mgl32.Vec3{0, eyeHeight}), ClientPrediction: protocol.ClientPredictionSuccess,
+		}})
+	case "release":
+		b.send(&packet.InventoryTransaction{TransactionData: &protocol.ReleaseItemTransactionData{
+			ActionType: protocol.ReleaseItemActionRelease, HotBarSlot: int32(b.held), HeldItem: b.hotbar[b.held], HeadPosition: b.pos.Add(mgl32.Vec3{0, eyeHeight}),
+		}})
+	case "fly":
+		b.flags = append(b.flags, map[bool]int{true: packet.InputFlagStartFlying, false: packet.InputFlagStopFlying}[rest == "on"])
+	case "respawn":
+		if !b.dead {
+			return errors.New("the player is alive")
+		}
+		b.send(&packet.Respawn{State: packet.RespawnStateClientReadyToSpawn, EntityRuntimeID: b.self})
+		b.send(&packet.PlayerAction{EntityRuntimeID: b.self, ActionType: protocol.PlayerActionRespawn, BlockFace: -1})
 	case "swing":
 		b.swing(packet.AnimateSwingSourceAttack)
 		b.flags = append(b.flags, packet.InputFlagMissedSwing)
@@ -128,6 +170,23 @@ func (b *bot) command(verb, rest string) error {
 		return errors.New("unknown command")
 	}
 	return nil
+}
+
+// find takes an id, a player's name, or a type like pig for the last one of it.
+func (b *bot) find(which string) (uint64, error) {
+	if id, err := strconv.ParseUint(which, 10, 64); err == nil {
+		return id, nil
+	}
+	last := uint64(0)
+	for id, e := range b.entities {
+		if (e.name == which || e.kind == "minecraft:"+which) && id > last {
+			last = id
+		}
+	}
+	if last == 0 {
+		return 0, errors.New("no entity " + which)
+	}
+	return last, nil
 }
 
 func (b *bot) swing(source uint8) {

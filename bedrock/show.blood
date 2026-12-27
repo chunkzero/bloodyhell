@@ -110,21 +110,21 @@ priv fn Link.go(mut l: Link, world: bloodyhell.WorldId, to: i32, at: mc.Pos) {
     if to == l.dimension {
         let between = if to == 1 { 0i32 } else { 1i32 }
         l.change(between, at, true)
-        for x in -2..=2i32 { for z in -2..=2i32 {
-            let c = at.at.block().chunk()
-            l.send(blank_chunk(mc.ChunkPos { x: c.x + x, z: c.z + z }, between))
-        } }
-        l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
         l.later.push([])
     }
     l.change(to, at, false)
-    l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
     l.dimension = to
 }
 
-priv fn Link.change(mut l: Link, dimension: i32, at: mc.Pos, waits: bool) {
-    l.changes.push(waits)
-    l.send(bedrock.wire.packet.ChangeDimension { dimension, pos: eyes(at.at) })
+priv fn Link.change(mut l: Link, dimension: i32, at: mc.Pos, between: bool) {
+    l.changes.push(between)
+    l.screens += 1
+    l.send(bedrock.wire.packet.ChangeDimension { dimension, pos: eyes(at.at), loading_screen: .Some(l.screens) })
+    if between {
+        let c = at.at.block().chunk()
+        for x in -2..=2i32 { for z in -2..=2i32 { l.send(blank_chunk(mc.ChunkPos { x: c.x + x, z: c.z + z }, dimension)) } }
+    }
+    l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
     // Clients expect to be told that they are done, and then say so themselves.
     l.send(bedrock.wire.packet.PlayerAction { runtime_id: if l.player is .Some(p) { p.raw.to_u64() } else { 0 }, action: .DimensionChangeDone, pos: at.at.block(), face: 0 })
 }

@@ -210,6 +210,9 @@ fn details() needs { std.sys.Fs, std.sys.Process } fails { Bad, std.sys.IoError,
     let core = "namespace bloodyhell\n\n/// What only some kinds of entity have. Those that don't have it show nothing of it.\npub enum Detail {\n$kinds}\n\n"
     core.push("/// Tells the cases apart, whatever they hold.\npub fn Detail.key(d: Detail) -> u16 {\n    match d {\n$keys    }\n}\n")
     save("core/generated", "detail", core)?
+    let zoo: Vec<str> = []
+    for i in 0..cases.len() { zoo.push(".${cases.keys_view()[i]}(${sample(cases.values_view()[i].ty)?})") }
+    save("examples/arena/generated", "zoo", "namespace arena\n\n/// One of each, for tests.\nfn every_detail() -> Vec<bloodyhell.Detail> {\n    ${array(zoo).replace("\n", " ")}\n}\n")?
     save("java/generated", "detail", "namespace java\n\nfn put_detail(mut m: Metadata, c: u8, d: bloodyhell.Detail) {\n    match d {\n$puts    }\n}\n")?
 }
 
@@ -334,6 +337,20 @@ priv fn add_case(mut cases: Map<str, Case>, e: Entry, all: Vec<Entry>, classes: 
     let _ = cases.modify(name) { x =>
         x.of.push(e.class.clone())
         x.arms.push("if c >= ${c.number} && c <= ${c.last} { $put }")
+    }
+}
+
+/// Some value of a type that a `Detail` holds.
+priv fn sample(ty: str) -> str fails { Bad } {
+    if ty.starts_with("Option<") { return ".Some(${sample(ty[7..ty.len() - 1].clone())?})" }
+    match ty {
+        "bool" => "true", "i8" | "i32" | "i64" | "u8" => "1", "f32" => "1.0", "str" => "\"say hi\"", "mc.Text" => "mc.Text.of(\"sign\")", "mc.Vec3" => "mc.Vec3.new(1.0, 2.0, 3.0)",
+        "mc.BlockPos" => "mc.BlockPos.new(1, 2, 3)", "mc.Face" => ".Up", "std.Uuid" => "std.Uuid { hi: 1, lo: 2 }", "mc.Block" => "mc.block.STONE",
+        "Stack" => "bloodyhell.Stack { item: mc.item.EGG, count: 1 }", "EntityId" => "bloodyhell.EntityId { raw: 1 }", "Quaternion" | "Villager" | "Profile" => "bloodyhell.$ty {}",
+        "Brightness" => "bloodyhell.Brightness { block: 15, sky: 15 }", "Horse" => "bloodyhell.Horse { coat: mc.horse_coat.BLACK }",
+        "TropicalFish" => "bloodyhell.TropicalFish { pattern: mc.fish_pattern.CLAYFISH, base: mc.dye.RED, color: mc.dye.BLUE }",
+        _ if ty.starts_with("mc.") => "$ty { id: 1 }",
+        _ => fail Bad { what: "no sample of $ty" },
     }
 }
 

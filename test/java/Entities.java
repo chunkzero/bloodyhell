@@ -38,6 +38,13 @@ final class Entities {
         return tracked.get(id);
     }
 
+    /** By id, by name, or the last one of a type. */
+    int find(String which) {
+        if (which.matches("-?\\d+")) return Integer.parseInt(which);
+        return tracked.entrySet().stream().filter(e -> which.equals(e.getValue().name) || which.equals(EntityType.getKey(e.getValue().type).getPath()))
+                .mapToInt(Map.Entry::getKey).max().orElseThrow(() -> new IllegalArgumentException("no entity " + which));
+    }
+
     void add(ClientboundAddEntityPacket p, String name) {
         var at = new PositionMoveRotation(new Vec3(p.getX(), p.getY(), p.getZ()), p.getMovement(), p.getYRot(), p.getXRot());
         tracked.put(p.getId(), new Tracked(p.getType(), p.getUUID(), name, at));

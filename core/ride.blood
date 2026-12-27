@@ -70,7 +70,7 @@ pub fn Server.steer<G: Game>(mut s: Server, mut g: G, id: EntityId, to: mc.Pos) 
     let .Some(e) = s.entities.get_view(id) else { return }
     let .Some(vehicle) = e.vehicle else { return }
     let .Some(v) = s.entities.get_view(vehicle) else { return }
-    if !to.is_sane() || v.passengers.is_empty() || v.passengers[0] != id { return }
+    if !to.is_sane() || s.players.contains(vehicle) || v.passengers.is_empty() || v.passengers[0] != id { return }
     let from = v.pos
     if to == from { return }
     if to.at.distance(from.at) > 10.0 || g.on(mut s, .Steer { player: id, vehicle, from, to }) is .Deny { return s.post([id], .Correct { vehicle }) }

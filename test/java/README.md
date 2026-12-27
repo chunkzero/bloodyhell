@@ -37,6 +37,10 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `hold slot` | 0 to 8 |
 | `creative slot item[components] count` | container slot (hotbar is 36 to 44); count 0 clears it |
 | `swing`, `sneak on\|off`, `respawn` | |
+| `attack entity`, `interact entity` | an id, a player's name, or a type for the last one of it, like `pig` |
+| `use [off]`, `release` | the item in the main or off hand, in the air |
+| `input keys` | the keys held from now on: `forward backward left right jump sneak sprint` |
+| `fly on\|off`, `vehicle x y z` | |
 | `block x y z` | reports the block from the received chunks |
 | `status` | server list ping on a second connection |
 | `wait ms`, `quit` | end of input also quits |
@@ -58,7 +62,11 @@ Events on stdout, one JSON object per line with an `event` field:
 | `block_change` | `x y z state` |
 | `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |
 | `sent`, `block_ack` | `sequence` ties a `break` or `place` to its answer |
-| `health`, `game_event`, `status` | |
+| `health`, `game_event`, `status`, `abilities`, `experience` | |
+| `attributes` | `id values`, with vanilla's sum of the base and all modifiers |
+| `effect`, `effect_removed` | `id effect`, and `amplifier ticks`, -1 for forever |
+| `damaged`, `died`, `entity_event` | `id`, and `kind cause direct`, `message` or `event` |
+| `passengers`, `leashed`, `motion`, `equipment`, `camera`, `taken`, `cooldown` | |
 | `packet` | `type`, for every packet without an event of its own |
 | `warning` | `message`: the real client hides this, but the server is wrong. Tests should fail on it |
 | `error` | `message`: a bad command, or a failed `status` |
