@@ -116,3 +116,15 @@ test "players craft what the server has recipes for" {
     assert s.crafted(mut g, id, dust, 1, used) is .None && s.crafted(mut g, id, dust, 200, used) is .None
     assert s.crafted(mut g, id, dust, 2, used) == .Some(bloodyhell.Stack.of(mc.item.REDSTONE, 4)) && s.stack_at(id, .Own(bloodyhell.CRAFTING)).is_empty()
 }
+
+test "in adventure mode the item says what it breaks and where it goes" {
+    let (s, g, id) = start()
+    let (on, at) = (mc.BlockPos.new(1, 63, 1), mc.BlockPos.new(1, 64, 1))
+    s.set_mode(id, .Adventure)
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT))
+    s.use_block(mut g, id, on, .Up)
+    assert s.break_ticks(id, mc.block.STONE) is .None && s.block(g.world, at).is_air()
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT).wearing(bloodyhell.Extra { breaks: [mc.block.STONE], places_on: [mc.block.STONE] }))
+    s.use_block(mut g, id, on, .Up)
+    assert s.break_ticks(id, mc.block.STONE) is .Some(_) && s.break_ticks(id, mc.block.DIRT) is .None && s.block(g.world, at) == mc.block.DIRT
+}

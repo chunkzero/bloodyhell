@@ -1,0 +1,195 @@
+/// Signs, books, maps, crafting, explosions, advancements and things of the game's own. `test/extras.sh` plays it with both
+/// editions.
+namespace extras
+
+@derive(bloodyhell.Arg)
+enum Cmd {
+    /// Puts a sign in front of you to write on.
+    Sign
+    /// Shows a book.
+    Read
+    /// Gives you a book to write in.
+    Write
+    /// Draws on a map in your hand.
+    Map
+    Boom
+    Goal
+    Way { on: bool }
+    Rules
+    Blur
+    /// Teaches you the recipes and gives you what they need.
+    Craft
+    Table
+    /// Gives you one of everything special.
+    Kit
+    Wait
+    Form
+    Scores
+    Adventure
+    Pot
+    /// Whoever has a tag.
+    Tag { name: str }
+    Tagged { who: bloodyhell.Entities }
+    Column { at: bloodyhell.Column }
+    Horse { @bloodyhell.Arg(ask: true) name: str }
+}
+
+struct Game { world: bloodyhell.WorldId, board: bloodyhell.BoardId, frost: mc.Enchantment, horn: mc.Instrument, trim: bloodyhell.Trim, banner: mc.BannerPattern, song: mc.Song, recipes: Vec<u32> }
+
+const SIGN: mc.BlockPos = mc.BlockPos { x: 2, y: -60, z: 0 }
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
+}
+
+fn tell(mut s: bloodyhell.Server, id: bloodyhell.EntityId, what: str) { s.say([id], mc.Text.of(what)) }
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, -60.0, 0.5)),
+        .NeedChunk { world, at } => {
+            let c = bloodyhell.Chunk.blank()
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
+            s.set_chunk(world, at, c)
+        }
+        .Command { player, line } => {
+            if s.parse<Cmd>(player, line) is .Some(c) { g.run(mut s, player, c) }
+            return .Deny
+        }
+        .Suggest { .. } => s.suggest_with_tips([bloodyhell.Suggestion { text: "bolt", tip: .Some(mc.Text.of("The fast one")) }]),
+        .Sign { player, lines, .. } => tell(mut s, player, "Signed ${lines[0]}, ${lines[1]}"),
+        .Write { player, book, signed, .. } => tell(mut s, player, "Wrote ${book.pages[0].to_plain()}, signed: $signed"),
+        .NeedMap { player, map } => tell(mut s, player, "Needs map $map"),
+        .WantStats { player } => s.show_stats([player], [(.Own(mc.stat.JUMP), 7), (.Mined(mc.block.STONE), 3), (.Killed(mc.entity.COW), 2)]),
+        .Craft { player, recipe, times } => tell(mut s, player, "Crafts $recipe, $times times"),
+        .Break { player, .. } => tell(mut s, player, "Broke it"),
+        .Form { player, line } => tell(mut s, player, "Answered $line"),
+        _ => (),
+    }
+    .Allow
+}
+
+fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: Cmd) {
+    let all = s.everyone()
+    match c {
+        .Sign => {
+            let front = bloodyhell.SignSide { color: .Red, glows: true, ..bloodyhell.SignSide.of(["Write", "here"]) }
+            let _ = s.set_block(g.world, SIGN, mc.block.OAK_SIGN, bloodyhell.sign(front))
+            let _ = s.edit_sign(who, SIGN)
+        }
+        .Read => s.show_book([who], bloodyhell.Book { title: "Tale", author: "Nobody", pages: [mc.Text.parse("Once <red>upon</red>"), mc.Text.of("The end")] }),
+        .Write => s.set_slot(who, 0, bloodyhell.Stack.of(mc.item.WRITABLE_BOOK)),
+        .Map => {
+            s.set_slot(who, 1, bloodyhell.Stack.of(mc.item.FILLED_MAP).wearing(bloodyhell.Extra { map: .Some(5) }))
+            let red = bloodyhell.MapPart { x: 8, y: 16, width: 4, pixels: Vec.filled(8, 0xff0000) }
+            s.draw_map([who], 5, red, [bloodyhell.MapMark { kind: .RedX, x: 64, y: 64, name: "Here" }])
+        }
+        .Boom => {
+            let at = mc.Vec3.new(8.5, -59.5, 0.5)
+            let b = s.blast(g.world, at)
+            s.explode(g.world, at, b.blocks)
+            tell(mut s, who, "Boom: ${b.blocks.len() > 5} ${b.hit.len()}")
+        }
+        .Goal => {
+            let win = bloodyhell.Advancement { id: "extras:win", title: mc.Text.of("Winner"), about: mc.Text.of("Win a round"), icon: bloodyhell.Stack.of(mc.item.DIAMOND), frame: .Goal }
+            s.show_advancements(all, [win.clone()])
+            s.achieve(all, win)
+            s.show_toast(all, bloodyhell.Stack.of(mc.item.APPLE), mc.Text.of("Lunch"))
+        }
+        .Way { on } => if on { s.show_waypoint(all, "flag", bloodyhell.Waypoint { at: mc.Vec3.new(100.0, 0.0, 9.0), color: .Some(0xff0000) }) } else { s.hide_waypoint(all, "flag") },
+        .Rules => s.set_client_rules(all, bloodyhell.ClientRules { coordinates: false, instant_respawn: true }),
+        .Blur => s.set_post_effects(all, ["minecraft:creeper"]),
+        .Craft => {
+            s.show_recipes([who], g.recipes, true)
+            s.set_slot(who, 9, bloodyhell.Stack.of(mc.item.OAK_LOG, 8))
+            s.set_slot(who, 10, bloodyhell.Stack.of(mc.item.STICK, 8))
+        }
+        .Table => s.open(who, s.add_inventory(mc.menu.CRAFTING, mc.Text.of("Table")))
+        .Kit => g.kit(mut s, who),
+        .Wait => s.cool_down([who], mc.item.ENDER_PEARL, 40),
+        .Form => s.show_form(who, bloodyhell.Form {
+            title: mc.Text.of("More"),
+            inputs: if s.players.get_view(who) is .Some(p) && p.edition is .Java { [bloodyhell.Input.of("Story", .Text { lines: 4 })] } else { [] },
+            buttons: [
+                bloodyhell.Button { picture: "textures/items/apple", ..bloodyhell.Button.of("Eat", "eat") },
+                bloodyhell.Button { does: .Open("https://example.com"), ..bloodyhell.Button.of("Site", "") },
+                bloodyhell.Button { does: .Copy("secret"), ..bloodyhell.Button.of("Copy", "") },
+            ],
+        }),
+        .Scores => {
+            let names = [p.name.clone() for p in s.players.values()]
+            let _ = s.edit_board(g.board) { b => for n in names { b.lines.insert(n.clone(), bloodyhell.Row { score: 12 }) } }
+            s.show_board(g.board, all, .List)
+        }
+        .Adventure => {
+            s.set_mode(who, .Adventure)
+            s.set_slot(who, 2, bloodyhell.Stack.of(mc.item.DIAMOND_SHOVEL).wearing(bloodyhell.Extra { breaks: [mc.block.GRASS_BLOCK] }))
+            s.set_slot(who, 3, bloodyhell.Stack.of(mc.item.STONE).wearing(bloodyhell.Extra { places_on: [mc.block.GRASS_BLOCK] }))
+        }
+        .Pot => { let _ = s.set_block(g.world, mc.BlockPos.new(0, -60, 3), mc.block.POTTED_POPPY) }
+        .Tag { name } => { let _ = s.entities.modify(who) { e => e.tags.push(name.clone()) } }
+        .Tagged { who: found } => tell(mut s, who, "Tagged: ${found.ids.len()}"),
+        .Column { at } => tell(mut s, who, "Column ${at.x} ${at.z}"),
+        .Horse { name } => tell(mut s, who, "Horse $name"),
+    }
+}
+
+fn Game.kit(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId) {
+    let burst = bloodyhell.Burst { shape: .Star, colors: [0xff0000], fade: [0x0000ff], twinkle: true }
+    let kit: Vec<(mc.Item, bloodyhell.Extra)> = [
+        (mc.item.DIAMOND_SWORD, bloodyhell.Extra { enchantments: [bloodyhell.Enchanted { kind: g.frost, level: 2 }, bloodyhell.Enchanted { kind: mc.enchantment.SHARPNESS }] }),
+        (mc.item.POTION, bloodyhell.Extra { potion: .Some(bloodyhell.Potion { kind: .Some(mc.potion.SWIFTNESS) }) }),
+        (mc.item.FIREWORK_ROCKET, bloodyhell.Extra { firework: .Some(bloodyhell.Firework { bursts: [burst], flight: 2 }) }),
+        (mc.item.IRON_CHESTPLATE, bloodyhell.Extra { trim: .Some(g.trim) }),
+        (mc.item.GOLDEN_CHESTPLATE, bloodyhell.Extra { trim: .Some(bloodyhell.Trim { pattern: mc.trim_pattern.COAST, material: mc.trim_material.DIAMOND }) }),
+        (mc.item.WHITE_BANNER, bloodyhell.Extra { patterns: [bloodyhell.BannerLayer { pattern: g.banner, color: .Red }, bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: .Green }] }),
+        (mc.item.GOAT_HORN, bloodyhell.Extra { instrument: .Some(g.horn) }),
+        (mc.item.DIAMOND, bloodyhell.Extra { song: .Some(g.song) }),
+        (mc.item.STICK, bloodyhell.Extra { wear: .Some(bloodyhell.Wear { on: .Head }), consume: .Some(bloodyhell.Consume { seconds: 0.5, how: .Drink }), durability: .Some(9) }),
+    ]
+    for i in 0..kit.len() { s.set_slot(who, 18 + i.to_u32(), bloodyhell.Stack.of(kit[i].0).wearing(kit[i].1.clone())) }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let java = java.open(java.Options {
+            at: std.sys.SocketAddr.localhost(25680), links: [(mc.Text.of("Site"), "https://example.com")], details: [("Game", "extras")], conduct: "Be nice.",
+        })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25681), identity: [1; 48] })?
+        let s = bloodyhell.Server.new()
+        s.add_timeline("extras:blink", .Compound([("clock", .Str("minecraft:overworld")), ("period_ticks", .Int(100)), ("tracks", .Compound([]))]))
+        let dimension = s.add_dimension(bloodyhell.DimensionType { name: "extras:place", timelines: ["extras:blink"] })
+        let g = Game {
+            world: s.add_world(bloodyhell.World { dimension }),
+            board: s.add_board(bloodyhell.Board { title: mc.Text.of("Points") }),
+            frost: s.add_enchantment(bloodyhell.EnchantmentType { name: "extras:frost", label: mc.Text.of("Frost"), max_level: 3, items: "#minecraft:swords" }),
+            horn: s.add_instrument(bloodyhell.InstrumentType { name: "extras:toot", label: mc.Text.of("Toot"), sound: "minecraft:block.bell.use" }),
+            trim: bloodyhell.Trim {
+                pattern: s.add_trim_pattern(bloodyhell.TrimPatternType { name: "extras:dots", label: mc.Text.of("Dots"), texture: "extras:dots" }),
+                material: s.add_trim_material(bloodyhell.TrimMaterialType { name: "extras:slime", label: mc.Text.of("Slime"), palette: "slime" }),
+            },
+            banner: s.add_banner_pattern(bloodyhell.BannerPatternType { name: "extras:heart", texture: "extras:heart", key: "extras.heart" }),
+            song: s.add_song(bloodyhell.SongType { name: "extras:tune", label: mc.Text.of("Tune"), sound: "minecraft:music_disc.cat", seconds: 30.0 }),
+            recipes: [
+                s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG, mc.item.BIRCH_LOG]], bloodyhell.Stack.of(mc.item.OAK_PLANKS, 4))),
+                s.add_recipe(bloodyhell.Recipe.shaped(["##", "#|", " |"], [('#', [mc.item.OAK_LOG]), ('|', [mc.item.STICK])], bloodyhell.Stack.of(mc.item.WOODEN_AXE))),
+            ],
+        }
+        std.sys.Stdio.eprintln("started")
+        while true {
+            java.receive(mut s, mut g)
+            bedrock.receive(mut s, mut g)
+            s.tick(mut g)
+            java.flush(s, mut g)
+            bedrock.flush(s, mut g)
+            s.clear()
+            std.sys.Clock.sleep(s.rest())
+        }
+    }
+}

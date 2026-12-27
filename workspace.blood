@@ -7,6 +7,7 @@ Workspace {
         "examples/commands",
         "examples/terrain",
         "examples/show",
+        "examples/extras",
         "test/bedrock-net",
     ]
     toolchain: "0.0.25"

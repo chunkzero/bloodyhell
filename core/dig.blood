@@ -9,7 +9,7 @@ pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u3
     let p = s.players.get_view(id)?
     let e = s.entities.get_view(id)?
     if p.mode is .Creative { return .Some(0) }
-    if p.mode is .Spectator | .Adventure { return .None }
+    if p.mode is .Spectator || (p.mode is .Adventure && !p.holding().more().breaks.any({ b => b.same_kind(block) })) { return .None }
     let head = s.block(e.world, e.pos.at.add(mc.Vec3.new(0.0, EYES, 0.0)).block())
     let held = p.holding()
     let mining = p.mining

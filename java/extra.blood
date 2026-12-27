@@ -50,6 +50,7 @@ fn put_extra(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Display
         } for i in recipes] }),
         .DropRecipes { recipes } => put(mut o, java.wire.server.RecipeBookRemove { recipes: [i.to_i32() for i in recipes] }),
         .PostEffects { effects } => put(mut o, java.wire.server.PostEffects { effects: effects.clone() }),
+        .CoolDown { item, ticks } => put(mut o, java.wire.server.Cooldown { group: "minecraft:${item.name()}", ticks: ticks.cast_signed() }),
         .Stats { stats } => put(mut o, java.wire.server.AwardStats { stats: [stat(x.0, x.1) for x in stats] }),
         _ => (),
     }

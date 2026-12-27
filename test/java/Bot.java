@@ -36,7 +36,9 @@ import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.*;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.display.RecipeDisplayId;
 import net.minecraft.world.level.*;
+import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.*;
 
@@ -53,7 +55,10 @@ final class Bot extends Link {
             ClientboundResetScorePacket.class, ClientboundSetPlayerTeamPacket.class, ClientboundPlayerInfoUpdatePacket.class,
             ClientboundSetTimePacket.class, ClientboundInitializeBorderPacket.class, ClientboundSetBorderSizePacket.class,
             ClientboundSetBorderLerpSizePacket.class, ClientboundSetBorderCenterPacket.class, ClientboundResourcePackPushPacket.class,
-            ClientboundResourcePackPopPacket.class, ClientboundStoreCookiePacket.class, ClientboundCookieRequestPacket.class);
+            ClientboundResourcePackPopPacket.class, ClientboundStoreCookiePacket.class, ClientboundCookieRequestPacket.class,
+            ClientboundOpenSignEditorPacket.class, ClientboundOpenBookPacket.class, ClientboundMapItemDataPacket.class, ClientboundUpdateAdvancementsPacket.class,
+            ClientboundTrackedWaypointPacket.class, ClientboundPostEffectsPacket.class, ClientboundAwardStatsPacket.class, ClientboundRecipeBookAddPacket.class,
+            ClientboundCooldownPacket.class, ClientboundServerLinksPacket.class, ClientboundCustomReportDetailsPacket.class, ClientboundCodeOfConductPacket.class);
 
     private final String name;
     private final CountDownLatch spawned = new CountDownLatch(1);
@@ -157,7 +162,8 @@ final class Bot extends Link {
                 Peer.emit("commands", "usage", all.getAllUsage(all.getRoot(), suggestionContext(), false));
             }
             case ClientboundCommandSuggestionsPacket p -> Peer.emit("suggestions", "start", p.start(), "length", p.length(),
-                    "texts", p.suggestions().stream().map(ClientboundCommandSuggestionsPacket.Entry::text).toList());
+                    "texts", p.suggestions().stream().map(ClientboundCommandSuggestionsPacket.Entry::text).toList(),
+                    "tips", p.suggestions().stream().flatMap(e -> e.tooltip().stream()).map(Component::getString).toList());
             case ClientboundShowDialogPacket p -> {
                 dialog = p.dialog().value();
                 Peer.emit("dialog", "title", dialog.common().title().getString(), "inputs", dialog.common().inputs().stream().map(i -> i.key() + "=" + initial(i.control())).toList(),
@@ -584,6 +590,10 @@ final class Bot extends Link {
                 case "swing" -> send(ServerboundPunchPacket.INSTANCE);
                 case "sneak" -> send(new ServerboundPlayerInputPacket(new Input(false, false, false, false, false, args[0].equals("on"), false)));
                 case "respawn" -> send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                case "stats" -> send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.REQUEST_STATS));
+                case "sign" -> send(new ServerboundSignUpdatePacket(position(args), List.of(rest.split(" ", 4)[3].split("\\|", -1)), SignTextSlot.FRONT));
+                case "book" -> send(new ServerboundEditBookPacket(Integer.parseInt(args[0]), List.of(args[1].split("\\|", -1)), args.length > 2 ? Optional.of(args[2]) : Optional.empty()));
+                case "recipe" -> send(new ServerboundPlaceRecipePacket(window.id(), new RecipeDisplayId(Integer.parseInt(args[0])), args.length > 1));
                 case "block" -> world.report(position(args));
                 case "pick_block" -> send(new ServerboundPickItemFromBlockPacket(position(args), false));
                 case "light" -> world.compareLight(skyLight);

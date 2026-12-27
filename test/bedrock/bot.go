@@ -380,7 +380,8 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.Transfer:
 		b.endLocked(exitKick, "transfer", fields{"address": pk.Address, "port": pk.Port})
 	case *packet.SetTitle, *packet.PlaySound, *packet.StopSound, *packet.LevelEvent, *packet.LevelSoundEvent, *packet.BossEvent,
-		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged:
+		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged,
+		*packet.OpenSign, *packet.ToastRequest, *packet.ClientBoundMapItemData, *packet.LocatorBar, *packet.ClientStartItemCooldown:
 		emit("shown", fields{"type": nameOf(pk), "data": nameOf(pk) + fmt.Sprintf("%+v", reflect.ValueOf(pk).Elem())})
 	default:
 		if b.window(pk) {

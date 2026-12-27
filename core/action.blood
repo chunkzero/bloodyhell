@@ -85,7 +85,9 @@ priv fn Server.place<G: Game>(mut s: Server, mut g: G, id: EntityId, w: WorldId,
     let .Some(p) = s.players.get_view(id) else { return }
     let stack = p.holding()
     let (slot, mode) = (p.held, p.mode)
-    if stack.is_empty() || mode is .Adventure | .Spectator { return }
+    if stack.is_empty() || mode is .Spectator { return }
+    let against = s.block(w, on)
+    if mode is .Adventure && !stack.more().places_on.any({ b => b.same_kind(against) }) { return }
     let .Some(block) = stack.item.block() else { return }
     let joins = if s.worlds.get_view(s.source(w)) is .Some(world) { world.joins } else { false }
     let parts: Vec<(mc.BlockPos, mc.Block)> = if joins { s.placement(id, on, face, cursor, block) } else if s.block(w, on).kind().replaceable { [(on, block)] } else { [(on.next(face), block)] }

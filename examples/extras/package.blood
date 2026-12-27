@@ -1,0 +1,5 @@
+Package {
+    name: "extras",
+    entry: "extras.main",
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java", caps: [.Net] }, Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }],
+}

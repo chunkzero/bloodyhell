@@ -196,6 +196,8 @@ final class Window {
         return new ServerboundContainerClosePacket(id);
     }
 
+    int id() { return open.containerId; }
+
     Packet<?> button(int index) { return new ServerboundContainerButtonClickPacket(open.containerId, index); }
 
     Packet<?> pick(int slot, int index) {
