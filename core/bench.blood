@@ -1,0 +1,105 @@
+/// Ticks of a crowded world: `blood bench -k crowd`. One step is one tick, with a player who sees everything.
+namespace bloodyhell.bench
+
+struct Crowd { world: bloodyhell.WorldId, top: f64, walks: bool }
+
+impl bloodyhell.Game for Crowd {
+    fn on(mut g: Crowd, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 250.0, 0.5)),
+            .Tick => {
+                let again = g.top > 1.0 && s.ticks % 64 == 0
+                let es = s.entities.values_view_mut()
+                for e in mut es {
+                    let .Some(m) = e.motion else { continue }
+                    if again {
+                        e.pos.at.y = g.top
+                        e.velocity = mc.Vec3 {}
+                    }
+                    if g.walks { e.motion = .Some(bloodyhell.Motion { walk: mc.Vec3.new(if s.ticks % 128 < 64 { 0.1 } else { -0.1 }, 0.0, 0.05), ..m }) }
+                }
+            }
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+/// `n` of a kind over 256 by 256 blocks of ground with a slab here and there.
+priv fn crowd(kind: mc.EntityKind, n: u64, top: f64, walks: bool) -> (bloodyhell.Server, Crowd) {
+    let s = bloodyhell.Server.new()
+    let world = s.add_world(bloodyhell.World {})
+    let g = Crowd { world, top, walks }
+    for x in -10..11i32 { for z in -10..11i32 {
+        let c = bloodyhell.Chunk.blank()
+        for i in 0..256i32 { c.set(i & 15, 63, i >> 4, mc.block.STONE) }
+        for i in 0..8i32 { c.set(i * 2, 64, i * 5 % 16, mc.block.STONE_SLAB) }
+        s.set_chunk(world, mc.ChunkPos { x, z }, c)
+    } }
+    let _ = s.join(mut g, .Java, "bench", std.Uuid.nil()) catch { _ => bloodyhell.EntityId { raw: 0 } }
+    let r = std.rand.seeded(1)
+    for _ in 0..n {
+        let id = s.add_entity(kind, world, mc.Pos.new(r.range_f64(-120.0, 120.0), top, r.range_f64(-120.0, 120.0)))
+        let _ = s.entities.modify(id) { e => e.motion = .Some(bloodyhell.Motion.of(kind)) }
+    }
+    for _ in 0..130u64 {
+        s.tick(mut g)
+        s.clear()
+    }
+    (s, g)
+}
+
+priv fn run(mut b: std.perf.Bencher, move c: (bloodyhell.Server, Crowd)) -> u64 {
+    let (s, g) = c
+    while b.step() {
+        s.tick(mut g)
+        s.clear()
+    }
+    s.ticks
+}
+
+pub fn bench_crowd_10000_falling_items(mut b: std.perf.Bencher) -> u64 { run(mut b, crowd(mc.entity.ITEM, 10_000, 250.0, false)) }
+
+pub fn bench_crowd_10000_lying_items(mut b: std.perf.Bencher) -> u64 { run(mut b, crowd(mc.entity.ITEM, 10_000, 0.0, false)) }
+
+pub fn bench_crowd_1000_walking_mobs(mut b: std.perf.Bencher) -> u64 { run(mut b, crowd(mc.entity.ZOMBIE, 1000, 0.5, true)) }
+
+/// A thousand zombies that go around walls to places 24 blocks away, and somewhere else once they are there.
+pub fn bench_crowd_1000_following_paths(mut b: std.perf.Bencher) -> u64 {
+    let (s, g) = crowd(mc.entity.ZOMBIE, 1000, 0.5, false)
+    for x in -8..8i32 { for z in 0..200i32 { for y in 0..2i32 { if z % 12 != 0 { let _ = s.set_block(g.world, mc.BlockPos.new(x * 16, y, z - 100), mc.block.STONE) } } } }
+    let ids = [id for id in s.entities.keys_view() if !s.players.contains(id)]
+    let paths: Vec<bloodyhell.Path> = [bloodyhell.Path { goal: s.somewhere(id, 24.0) } for id in ids]
+    while b.step() {
+        for i in 0..ids.len() {
+            if s.follow(ids[i], mut paths[i], 0.115) is .Arrived | .Stuck { paths[i] = bloodyhell.Path { goal: s.somewhere(ids[i], 24.0) } }
+        }
+        s.tick(mut g)
+        s.clear()
+    }
+    s.ticks
+}
+
+pub fn bench_crowd_path_search_40_blocks(mut b: std.perf.Bencher) -> u64 {
+    let (s, _) = crowd(mc.entity.ZOMBIE, 1, 0.0, false)
+    let id = s.entities.keys_view()[1]
+    let seen: u64 = 0
+    while b.step() {
+        let p = bloodyhell.Path { goal: s.entities.values_view()[1].pos.at.add(mc.Vec3.new(28.0, 0.0, 28.0)) }
+        while s.follow(id, mut p, 0.0) is .Searching { s.effort = 2000 }
+        seen += p.ahead().len()
+    }
+    seen
+}
+
+test "a tick of the crowd allocates next to nothing" {
+    let (s, g) = crowd(mc.entity.ITEM, 1000, 250.0, false)
+    let before = std.perf.heap_allocs()
+    for _ in 0..50u64 {
+        s.tick(mut g)
+        s.clear()
+    }
+    // Items that reach another chunk cost some, and so does each tick by itself.
+    let each = (std.perf.heap_allocs() - before) / 50
+    assert each < 50
+}

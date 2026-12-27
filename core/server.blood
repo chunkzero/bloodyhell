@@ -20,6 +20,8 @@ pub struct Server {
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
     next: u32
+    /// How many more places paths may look at in this tick.
+    effort: u32 = EFFORT
     /// When the next tick should start, in nanoseconds.
     due: u64 = 0
 }
@@ -78,6 +80,7 @@ pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
 
 pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.ticks += 1
+    s.effort = EFFORT
     let _ = g.on(mut s, .Tick)
     s.step(mut g)
     s.settle(mut g)

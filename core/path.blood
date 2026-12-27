@@ -1,0 +1,278 @@
+/// Finding a way and going it. A game keeps a `Path` for each mob in its own state and calls `follow` each tick.
+namespace bloodyhell
+
+@derive(Copy, Eq)
+pub enum Way {
+    /// On the ground, up steps and single blocks, and down short drops.
+    Walk
+    /// Through water. Its `Motion` should have no gravity.
+    Swim
+    /// Through air. Its `Motion` should have no gravity.
+    Fly
+}
+
+@derive(Copy, Eq)
+pub enum Progress {
+    /// Still looking for a way. It already goes the last one it found.
+    Searching
+    Going
+    Arrived
+    /// This is as near as it can get.
+    Stuck
+}
+
+pub struct Path {
+    /// Change it with `aim`.
+    pub goal: mc.Vec3
+    pub way: Way = .Walk
+    /// How near the goal is near enough, give or take a step.
+    pub near: f64 = 1.0
+    /// How far from where it starts it may get.
+    pub range: f64 = 50.0
+    /// How many blocks longer than the straight line a way may be. Mazes need more.
+    pub detour: f64 = 20.0
+    /// The goal, or the ground below it.
+    end: mc.Vec3 = mc.Vec3 {}
+    /// The places left to go to, the next one last.
+    route: Vec<mc.Vec3> = []
+    /// Whether the route ends where the search got nearest, and not at the goal.
+    partial: bool = false
+    /// Whether the last search led anywhere.
+    moved: bool = false
+    searching: bool = true
+    nodes: Vec<Node> = []
+    open: std.BinaryHeap<Open> = std.BinaryHeap.new()
+    known: Map<mc.BlockPos, u32> = Map.new()
+    nearest: u32 = 0
+    /// How near the next place it got, and for how many ticks it got no nearer.
+    best: f64 = std.f64.MAX
+    idle: u32 = 0
+}
+
+@derive(Copy)
+struct Node { at: mc.Vec3, cost: f64, left: f64, from: u32, done: bool = false }
+
+/// The heap gives the greatest first, so the cost is negative.
+@derive(Copy, Eq, Ord)
+struct Open { rank: f64, node: u32 }
+
+/// How many places all paths together look at in one tick, and one path alone.
+const EFFORT: u32 = 2000
+
+const SHARE: u32 = 400
+
+/// How many places a search looks at before it takes the nearest it found.
+const SEARCH: u64 = 4096
+
+/// How high a jump gets, and the speed it starts with.
+const JUMP: f64 = 1.2
+
+const JUMP_SPEED: f64 = 0.42
+
+const DROP: f64 = 5.0
+
+/// Ticks without progress after which it looks for another way.
+const PATIENCE: u32 = 20
+
+/// The speed at which vanilla lets a kind walk, in blocks per tick.
+pub fn walking_speed(kind: mc.EntityKind) -> f64 {
+    let a = mc.data.LAWS[kind.id].speed
+    a * a * 2.16
+}
+
+/// Changes the goal. Cheap to call each tick for a target that moves.
+pub fn Path.aim(mut p: Path, goal: mc.Vec3) {
+    if goal.distance(p.goal) < 1.0 { return }
+    p.goal = goal
+    p.restart()
+}
+
+/// The places still ahead, the next one last.
+pub fn Path.ahead(p: Path) -> [mc.Vec3] { p.route }
+
+/// Goes on along a path by one tick, and looks for it first if need be. `speed` is in blocks per tick. The
+/// entity needs a `Motion`. In a chunk that isn't loaded it waits, and it goes no farther than loaded ones.
+pub fn Server.follow(mut s: Server, id: EntityId, mut p: Path, speed: f64) -> Progress {
+    let .Some(e) = s.entities.get_view(id) else { return .Stuck }
+    let .Some(m) = e.motion else { return .Stuck }
+    let .Some(w) = s.worlds.get_view(e.world) else { return .Stuck }
+    let (at, form, on_ground) = (e.pos.at, e.form(), e.on_ground)
+    if w.chunk(at.block().chunk()).is_none() { return .Searching }
+    if p.searching {
+        if p.nodes.is_empty() { p.begin(w, form, at) }
+        let share = std.num.min(s.effort, SHARE)
+        let used = p.search(w, form, at, m, share)
+        s.effort -= used
+    }
+    if at.distance(p.end) < p.near { return .Arrived }
+    while p.route.len() > 0 && p.is_at(at, p.route[p.route.len() - 1], speed) {
+        let _ = p.route.try_pop()
+        p.best = std.f64.MAX
+        // The world may have changed since the way was found.
+        if p.route.len() > 0 && !w.is_free(form.moved(p.route[p.route.len() - 1])) { p.restart() }
+    }
+    if p.route.is_empty() {
+        if p.searching { return .Searching }
+        if !p.partial { return .Arrived }
+        // If it got somewhere there may be more to see from here, and later the world may be another.
+        p.idle += 1
+        if !p.moved && p.idle < PATIENCE { return .Stuck }
+        p.restart()
+        return .Searching
+    }
+    let next = p.route[p.route.len() - 1]
+    let to = next.sub(at)
+    let left = to.length()
+    if left < p.best - 0.01 {
+        p.best = left
+        p.idle = 0
+    } else {
+        p.idle += 1
+        if p.idle > PATIENCE && !p.searching { p.restart() }
+    }
+    let ahead = if p.way is .Walk { mc.Vec3 { y: 0.0, ..to } } else { to }
+    let long = ahead.length()
+    let walk = if long > 0.0 { ahead.scale(std.f64.min(speed, long) / long) } else { ahead }
+    let jump = p.way is .Walk && on_ground && to.y > m.step + 0.01
+    let _ = s.entities.modify(id) { e =>
+        e.motion = .Some(Motion { walk, ..m })
+        if long > 0.01 {
+            e.pos.yaw = yaw_to(to)
+            e.pos.pitch = 0.0
+        }
+        if jump { e.velocity.y = JUMP_SPEED }
+    }
+    if p.searching { .Searching } else { .Going }
+}
+
+fn yaw_to(to: mc.Vec3) -> f32 { (std.f64.atan2(-to.x, to.z) * DEGREES).to_f32() }
+
+priv fn Path.is_at(p: Path, at: mc.Vec3, there: mc.Vec3, speed: f64) -> bool {
+    let d = there.sub(at)
+    // What walks has to have landed.
+    if p.way is .Walk { flat(d) <= speed && d.y.abs() < 0.6 } else { d.length() <= speed }
+}
+
+priv fn Path.restart(mut p: Path) {
+    p.searching = true
+    p.idle = 0
+    p.forget()
+}
+
+/// Gives back what a search needed.
+priv fn Path.forget(mut p: Path) {
+    p.nodes = []
+    p.open = std.BinaryHeap.new()
+    p.known = Map.new()
+}
+
+priv fn Path.begin(mut p: Path, w: World, form: Bounds, at: mc.Vec3) {
+    let start = at
+    p.end = p.goal
+    if p.way is .Walk {
+        start = ground(w, form, at)
+        p.end = ground(w, form, p.goal)
+    }
+    p.nearest = 0
+    p.nodes.push(Node { at: start, cost: 0.0, left: start.distance(p.end), from: 0 })
+    p.known.insert(cell(start), 0)
+    p.open.push(Open { rank: 0.0, node: 0 })
+}
+
+/// Where something that is let go here lands.
+priv fn ground(w: World, form: Bounds, at: mc.Vec3) -> mc.Vec3 {
+    let r = w.slide(form, at, mc.Vec3.new(0.0, -64.0, 0.0))
+    if r.on_ground { r.at } else { at }
+}
+
+priv fn cell(at: mc.Vec3) -> mc.BlockPos { mc.Vec3 { y: at.y + EDGE, ..at }.block() }
+
+/// Looks at up to `share` more places and returns how many it were.
+priv fn Path.search(mut p: Path, w: World, form: Bounds, at: mc.Vec3, m: Motion, share: u32) -> u32 {
+    let used: u32 = 0
+    let heights = if p.way is .Walk { 0i32 } else { 1 }
+    while used < share {
+        let .Some(o) = p.open.pop() else {
+            p.found(w, form, at, p.nearest, true)
+            break
+        }
+        let n = p.nodes[o.node]
+        if n.done { continue }
+        used += 1
+        p.nodes[o.node].done = true
+        if n.left < p.nodes[p.nearest].left { p.nearest = o.node }
+        if n.left < std.f64.max(p.near, 0.8) {
+            p.found(w, form, at, o.node, false)
+            break
+        }
+        if p.nodes.len() >= SEARCH {
+            p.found(w, form, at, p.nearest, true)
+            break
+        }
+        let c = cell(n.at)
+        for x in -1..2i32 { for z in -1..2i32 { for y in -heights..=heights {
+            if x == 0 && z == 0 && y == 0 { continue }
+            let to = mc.Vec3.new((c.x + x).to_f64() + 0.5, (c.y + y).to_f64(), (c.z + z).to_f64() + 0.5)
+            // Nothing gets there on a shorter way any more.
+            if p.known.get_cloned(cell(to)) is .Some(k) && p.nodes[k].done { continue }
+            let next = if p.way is .Walk { w.walk_on(form, n.at, to, m.step) } else { w.swim_on(form, n.at, to, p.way is .Swim) }
+            if next is .Some(there) { p.reach(o.node, there, m.step) }
+        } } }
+    }
+    used
+}
+
+/// Notes a place that can be reached from another, if this is the shortest way there yet.
+priv fn Path.reach(mut p: Path, from: u32, at: mc.Vec3, step: f64) {
+    let f = p.nodes[from]
+    let cost = f.cost + at.distance(f.at) + (if p.way is .Walk && at.y > f.at.y + step { 0.2 } else { 0.0 })
+    let left = at.distance(p.end)
+    if at.distance(p.nodes[0].at) > p.range || cost + left > p.nodes[0].left + p.detour { return }
+    let i = p.nodes.len().to_u32()
+    if p.known.get_cloned(cell(at)) is .Some(old) {
+        if p.nodes[old].cost <= cost { return }
+        i = old
+        p.nodes[old] = Node { at, cost, left, from }
+    } else {
+        p.known.insert(cell(at), i)
+        p.nodes.push(Node { at, cost, left, from })
+    }
+    p.open.push(Open { rank: -(cost + left), node: i })
+}
+
+priv fn Path.found(mut p: Path, w: World, form: Bounds, at: mc.Vec3, last: u32, partial: bool) {
+    p.route.clear()
+    if !partial && p.near < 0.8 && w.is_free(form.moved(p.end)) { p.route.push(p.end) }
+    let i = last
+    while i != 0 {
+        p.route.push(p.nodes[i].at)
+        // It may have gone on while the search ran.
+        if p.nodes[i].at.distance(at) < 1.0 { break }
+        i = p.nodes[i].from
+    }
+    p.moved = !p.route.is_empty()
+    p.partial = partial
+    p.searching = false
+    p.best = std.f64.MAX
+    p.idle = 0
+    p.forget()
+}
+
+/// Where a step to a neighboring place ends, if it can be done.
+priv fn World.walk_on(w: World, form: Bounds, from: mc.Vec3, to: mc.Vec3, step: f64) -> Option<mc.Vec3> {
+    for rise in [0.0f64, step, JUMP] {
+        if rise > 0.0 && w.touch(form, from, mc.Vec3.new(0.0, rise, 0.0)).part <= 1.0 { return .None }
+        let up = mc.Vec3 { y: from.y + rise, ..from }
+        if w.touch(form, up, mc.Vec3.new(to.x - from.x, 0.0, to.z - from.z)).part <= 1.0 { continue }
+        let over = mc.Vec3 { y: up.y, ..to }
+        let down = w.slide(form, over, mc.Vec3.new(0.0, -rise - DROP, 0.0))
+        if !down.on_ground || w.block(cell(down.at)).same_kind(mc.block.LAVA) { return .None }
+        return .Some(down.at)
+    }
+    .None
+}
+
+priv fn World.swim_on(w: World, form: Bounds, from: mc.Vec3, to: mc.Vec3, in_water: bool) -> Option<mc.Vec3> {
+    if in_water && !w.block(to.block()).has_fluid() { return .None }
+    if w.touch(form, from, to.sub(from)).part <= 1.0 { .None } else { .Some(to) }
+}
