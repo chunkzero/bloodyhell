@@ -8,7 +8,7 @@ struct Tape { offer: Vec<u8>, from: Vec<std.sys.SocketAddr>, packets: Vec<Vec<u8
 
 priv fn Tape.read() -> Tape needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
     let t = Tape { offer: [], from: [], packets: [] }
-    for line in std.text.lines(std.sys.Fs.read_text("bedrock/net/session.txt")?) {
+    for line in std.text.lines(std.sys.Fs.read_text("pkg/bedrock/net/session.txt")?) {
         let pair = std.text.split_once(line, " ")?
         if pair.before == "offer" { t.offer = hex(pair.after) } else {
             t.from.push(std.sys.SocketAddr.parse(pair.before)?)
