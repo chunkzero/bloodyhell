@@ -63,7 +63,14 @@ pub fn Server.click<G: Game>(mut s: Server, mut g: G, id: EntityId, click: Click
     // Taken after the event, which may have changed things.
     let old = s.table(id)
     let t = s.table(id)
-    if !t.apply(click) { return false }
+    // What a recipe makes is taken whole, or what it was made of would be lost.
+    let made = s.is_made(id, at)
+    let whole: Click = match click {
+        .Right { at } if made => .Left { at },
+        .Drop { at, .. } if made => .Drop { at, count: 255 },
+        _ => click.clone(),
+    }
+    if !t.apply(whole) || (made && !t.get(at).is_empty() && t.get(at) != old.get(at)) { return false }
     for stack in t.dropped { if g.on(mut s, .Drop { player: id, stack: stack.clone() }) is .Deny { return false } }
     for i in 0..t.own.len() { if t.own[i] != old.own[i] { s.set_slot(id, i.to_u32(), t.own[i]) } }
     if t.open is .Some(inventory) {

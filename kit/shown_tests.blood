@@ -151,3 +151,18 @@ test "a placed block is used up in adventure mode, but not what the game put in 
     k.server.use_block(mut k.game, a, mc.BlockPos.new(4, 0, 3), .Up)
     assert k.server.players.get(a)?.slots[0] == k.game.game.puts
 }
+
+test "what a grid gives is taken whole or not at all" {
+    let (k, a, _) = hall()
+    let _ = k.server.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG]], bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 4 }))
+    let planks = bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 4 }
+    let out: bloodyhell.Slot = .Own(bloodyhell.CRAFTED)
+    for i in 0..36u32 { k.server.set_slot(a, i, if i == 0 { planks.counted(62) } else { bloodyhell.Stack { item: mc.item.STONE, count: 64 } }) }
+    k.server.set_slot(a, bloodyhell.CURSOR, bloodyhell.Stack { item: mc.item.OAK_LOG, count: 2 })
+    assert k.server.click(mut k.game, a, .Left { at: .Own(bloodyhell.CRAFTING) })
+    // Only two of them fit.
+    assert !k.server.click(mut k.game, a, .Shift { at: out }) && k.server.players.get(a)?.slots[bloodyhell.CRAFTING].count == 2
+    assert k.server.click(mut k.game, a, .Right { at: out }) && k.server.players.get(a)?.slots[bloodyhell.CURSOR] == planks
+    assert k.server.click(mut k.game, a, .Drop { at: out, count: 1 })
+    assert k.game.events.any { e => e is .Drop { stack, .. } && stack == planks }
+}
