@@ -42,3 +42,13 @@ test "what was never made can't be thrown away" {
     }
     assert l.out.len() == 3 && s.players.contains(id)
 }
+
+test "pieces asked of one pack aren't read from the next" {
+    let l = Link.new()
+    let packs: Vec<Pack> = [Pack { id: mc.name_uuid("a"), data: Vec.filled(400_000, 1) }, Pack { id: mc.name_uuid("b"), data: Vec.filled(10, 1) }]
+    l.queue_packs(packs, ["${packs[0].id.text()}_1.0.0"])
+    assert l.ask_piece(packs, "${packs[0].id.text()}_1.0.0", 3)
+    l.queue_packs(packs, ["${packs[1].id.text()}_1.0.0"])
+    l.send_pieces(packs)
+    assert l.out.len() == 2
+}
