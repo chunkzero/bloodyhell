@@ -7,8 +7,18 @@ pub struct Text {
     /// A key the client translates itself, with `args` filled in. Used instead of `text`.
     pub translate: str = ""
     pub args: Vec<Text> = []
+    /// Shown instead of `translate` by clients that don't know the key.
+    pub fallback: str = ""
+    /// The key a player has bound to something, such as `key.jump`. Used instead of `text`. Bedrock gets this name.
+    pub keybind: str = ""
+    /// A small picture instead of `text`. Bedrock leaves it out.
+    pub picture: Option<Picture> = .None
     /// `0xrrggbb`
     pub color: Option<u32> = .None
+    /// `0xaarrggbb`. Java only.
+    pub shadow: Option<u32> = .None
+    /// A font of a resource pack, such as `game:icons`. Java only.
+    pub font: str = ""
     pub bold: Option<bool> = .None
     pub italic: Option<bool> = .None
     pub underlined: Option<bool> = .None
@@ -16,8 +26,10 @@ pub struct Text {
     pub obfuscated: Option<bool> = .None
     /// Java only.
     pub click: Option<Click> = .None
-    /// Shown while pointing at it. Java only.
-    pub hover: Vec<Text> = []
+    /// Shown while pointing at it, one at most. Java only.
+    pub hover: Vec<Hover> = []
+    /// What a click with shift held adds to the chat line. Java only.
+    pub insertion: str = ""
     pub extra: Vec<Text> = []
 }
 
@@ -27,6 +39,26 @@ pub enum Click {
     Suggest(str)
     Open(str)
     Copy(str)
+    /// Turns to a page, in books.
+    Page(i32)
+    /// Tells the game, which gets both back in `Event.Click`. The client could send any others too.
+    Game { id: str, data: str = "" }
+}
+
+@derive(Eq)
+pub enum Hover {
+    Text(Text)
+    /// An item by its name. `components` are in the form item files have them.
+    Item { id: str, count: i32 = 1, components: Nbt = .Compound([]) }
+    Entity { kind: str, uuid: std.Uuid, name: str = "" }
+}
+
+@derive(Eq)
+pub enum Picture {
+    /// A texture of the client's own or a resource pack's, such as `item/apple` in `minecraft:items`.
+    Sprite { name: str, atlas: str = "minecraft:blocks" }
+    /// A face: of the player with this name, or from a signed `textures` value.
+    Head { player: str = "", textures: str = "" }
 }
 
 pub fn Text.of(text: str) -> Text { Text { text: text.clone() } }
@@ -37,6 +69,10 @@ pub fn Text.colored(move t: Text, rgb: u32) -> Text { Text { color: .Some(rgb), 
 
 pub fn Text.bolded(move t: Text) -> Text { Text { bold: .Some(true), ..t } }
 
+pub fn Text.clicked(move t: Text, move c: Click) -> Text { Text { click: .Some(c), ..t } }
+
+pub fn Text.hovered(move t: Text, move h: Hover) -> Text { Text { hover: [h], ..t } }
+
 /// This text, then another one.
 pub fn Text.then(move t: Text, move next: Text) -> Text {
     t.extra.push(next)
@@ -44,7 +80,9 @@ pub fn Text.then(move t: Text, move next: Text) -> Text {
 }
 
 pub fn Text.to_plain(t: Text) -> str {
-    let s = if t.translate.is_empty() { t.text.clone() } else { t.translate.clone() }
+    let s = if t.picture.is_some() { "" } else if !t.keybind.is_empty() { t.keybind.clone() } else if t.translate.is_empty() { t.text.clone() } else if t.fallback.is_empty() {
+        t.translate.clone()
+    } else { t.filled() }
     for x in t.extra { s.push(x.to_plain()) }
     s
 }
@@ -56,28 +94,69 @@ priv fn Text.styles(t: Text) -> [Option<bool>; 5] { [t.bold, t.italic, t.underli
 /// The form Java uses on the network.
 pub fn Text.to_nbt(t: Text) -> Nbt {
     let es: Vec<(str, Nbt)> = []
-    if t.translate.is_empty() { es.push(("text", .Str(t.text.clone()))) } else {
+    if t.picture is .Some(p) { es = p.to_nbt() } else if !t.keybind.is_empty() { es.push(("keybind", .Str(t.keybind.clone()))) } else if t.translate.is_empty() {
+        es.push(("text", .Str(t.text.clone())))
+    } else {
         es.push(("translate", .Str(t.translate.clone())))
+        push_str(mut es, "fallback", t.fallback)
         if !t.args.is_empty() { es.push(("with", texts_to_nbt(t.args))) }
     }
     if t.color is .Some(c) { es.push(("color", .Str(hex_color(c)))) }
+    if t.shadow is .Some(c) { es.push(("shadow_color", .Int(c.to_i32()))) }
     let on = t.styles()
     for i in 0..5u64 { if on[i] is .Some(b) { es.push((STYLES[i].clone(), .Byte(if b { 1 } else { 0 }))) } }
-    if t.click is .Some(c) {
-        let (action, key, value) = match c {
-            .Run(s) => ("run_command", "command", s.clone()),
-            .Suggest(s) => ("suggest_command", "command", s.clone()),
-            .Open(s) => ("open_url", "url", s.clone()),
-            .Copy(s) => ("copy_to_clipboard", "value", s.clone()),
-        }
-        es.push(("click_event", .Compound([("action", .Str(action)), (key, .Str(value))])))
-    }
-    if !t.hover.is_empty() { es.push(("hover_event", .Compound([("action", .Str("show_text")), ("value", t.hover[0].to_nbt())]))) }
+    push_str(mut es, "font", t.font)
+    push_str(mut es, "insertion", t.insertion)
+    if t.click is .Some(c) { es.push(("click_event", c.to_nbt())) }
+    if !t.hover.is_empty() { es.push(("hover_event", t.hover[0].to_nbt())) }
     if !t.extra.is_empty() { es.push(("extra", texts_to_nbt(t.extra))) }
-    if es.len() == 1 && t.translate.is_empty() { .Str(t.text.clone()) } else { .Compound(es) }
+    if es.len() == 1 && es[0].0 == "text" { .Str(t.text.clone()) } else { .Compound(es) }
 }
 
+priv fn push_str(mut es: Vec<(str, Nbt)>, key: str, value: str) { if !value.is_empty() { es.push((key.clone(), .Str(value.clone()))) } }
+
 priv fn texts_to_nbt(ts: Vec<Text>) -> Nbt { .List([.Compound([("text", .Str("")), ("extra", .List([t.to_nbt()]))]) for t in ts]) }
+
+priv fn Picture.to_nbt(p: Picture) -> Vec<(str, Nbt)> {
+    match p {
+        .Sprite { name, atlas } => [("object", .Str("atlas")), ("sprite", .Str(name.clone())), ("atlas", .Str(atlas.clone()))],
+        .Head { player, textures } => {
+            let who: Vec<(str, Nbt)> = []
+            push_str(mut who, "name", player)
+            if !textures.is_empty() { who.push(("properties", .List([.Compound([("name", .Str("textures")), ("value", .Str(textures.clone()))])]))) }
+            [("object", .Str("player")), ("player", .Compound(who))]
+        }
+    }
+}
+
+/// Under which id `Click.Game` travels.
+pub const CLICK: str = "bloodyhell:click"
+
+priv fn Click.to_nbt(c: Click) -> Nbt {
+    let (action, key, value): (str, str, Nbt) = match c {
+        .Run(s) => ("run_command", "command", .Str(s.clone())),
+        .Suggest(s) => ("suggest_command", "command", .Str(s.clone())),
+        .Open(s) => ("open_url", "url", .Str(s.clone())),
+        .Copy(s) => ("copy_to_clipboard", "value", .Str(s.clone())),
+        .Page(n) => ("change_page", "page", .Int(n)),
+        .Game { id, data } => return .Compound([
+            ("action", .Str("custom")), ("id", .Str(CLICK.clone())), ("payload", .Compound([("id", .Str(id.clone())), ("data", .Str(data.clone()))])),
+        ]),
+    }
+    .Compound([("action", .Str(action)), (key, value)])
+}
+
+priv fn Hover.to_nbt(h: Hover) -> Nbt {
+    match h {
+        .Text(t) => .Compound([("action", .Str("show_text")), ("value", t.to_nbt())]),
+        .Item { id, count, components } => .Compound([("action", .Str("show_item")), ("id", .Str(id.clone())), ("count", .Int(count)), ("components", components.clone())]),
+        .Entity { kind, uuid, name } => {
+            let es: Vec<(str, Nbt)> = [("action", .Str("show_entity")), ("id", .Str(kind.clone())), ("uuid", .Str(uuid.text()))]
+            push_str(mut es, "name", name)
+            .Compound(es)
+        }
+    }
+}
 
 /// Keeps the parts `Text` can hold and drops the rest.
 pub fn Text.from_nbt(n: Nbt) -> Text {
@@ -91,20 +170,119 @@ pub fn Text.from_nbt(n: Nbt) -> Text {
             match es[i].0 {
                 "text" => t.text = v,
                 "translate" => t.translate = v,
+                "fallback" => t.fallback = v,
                 "with" => t.args = Text.from_nbt(es[i].1).extra,
+                "keybind" => t.keybind = v,
+                "sprite" => t.picture = .Some(.Sprite { name: v, atlas: str_at(n, "atlas") ?? "minecraft:blocks" }),
+                "player" => t.picture = .Some(.Head { player: str_at(es[i].1, "name") ?? v }),
                 "extra" => t.extra = Text.from_nbt(es[i].1).extra,
                 "color" => t.color = parse_color(v),
+                "shadow_color" => if es[i].1 is .Int(c) { t.shadow = .Some(c.to_u32()) },
                 "bold" => t.bold = on,
                 "italic" => t.italic = on,
                 "underlined" => t.underlined = on,
                 "strikethrough" => t.strikethrough = on,
                 "obfuscated" => t.obfuscated = on,
+                "font" => t.font = v,
+                "insertion" => t.insertion = v,
+                "click_event" => t.click = Click.from_nbt(es[i].1),
+                "hover_event" => if Hover.from_nbt(es[i].1) is .Some(h) { t.hover = [h] },
                 _ => (),
             }
         },
         _ => (),
     }
     t
+}
+
+priv fn str_at(n: Nbt, key: str) -> Option<str> { n.get_view(key)?.as_str() }
+
+priv fn Click.from_nbt(n: Nbt) -> Option<Click> {
+    .Some(match str_at(n, "action")? {
+        "run_command" => .Run(str_at(n, "command")?),
+        "suggest_command" => .Suggest(str_at(n, "command")?),
+        "open_url" => .Open(str_at(n, "url")?),
+        "copy_to_clipboard" => .Copy(str_at(n, "value")?),
+        "change_page" => if n.get_view("page")? is .Int(p) { .Page(p) } else { return .None },
+        "custom" => {
+            let p = n.get_view("payload")?
+            .Game { id: str_at(p, "id")?, data: str_at(p, "data")? }
+        }
+        _ => return .None,
+    })
+}
+
+priv fn Hover.from_nbt(n: Nbt) -> Option<Hover> {
+    .Some(match str_at(n, "action")? {
+        "show_text" => .Text(Text.from_nbt(n.get_view("value")?)),
+        "show_item" => .Item {
+            id: str_at(n, "id")?, count: if n.get_view("count") is .Some(c) && c is .Int(c) { c } else { 1 },
+            components: if n.get_view("components") is .Some(c) { c.to_owned() } else { .Compound([]) },
+        },
+        "show_entity" => .Entity { kind: str_at(n, "id")?, uuid: (try std.Uuid.parse(str_at(n, "uuid")?)).ok()?, name: str_at(n, "name") ?? "" },
+        _ => return .None,
+    })
+}
+
+/// The form files and the server list have it in.
+pub fn Text.to_json(t: Text) -> str { nbt_to_json(t.to_nbt()) }
+
+pub fn Text.from_json(s: str) -> Option<Text> { .Some(Text.from_nbt(json_to_nbt((try std.json.Value.parse(s)).ok()?))) }
+
+/// In what `Text` makes, every byte is a yes or no.
+priv fn nbt_to_json(n: Nbt) -> str {
+    match n {
+        .Str(s) => std.json.encode(s),
+        .Byte(b) => if b != 0 { "true" } else { "false" },
+        .Int(v) => "$v",
+        .List(xs) => "[${std.text.join([nbt_to_json(x) for x in xs], ",")}]",
+        .Compound(es) => "{${std.text.join(["${std.json.encode(es[i].0)}:${nbt_to_json(es[i].1)}" for i in 0..es.len()], ",")}}",
+        _ => "null",
+    }
+}
+
+priv fn json_to_nbt(v: std.json.Value) -> Nbt {
+    if v.as_i64() is .Some(n) { return .Int(n.to_i32()) }
+    match v {
+        .Str(s) => .Str(s.clone()),
+        .Bool(b) => .Byte(if b { 1 } else { 0 }),
+        .List(xs) => .List([json_to_nbt(xs[i]) for i in 0..xs.len()]),
+        .Object { keys, values } => .Compound([(keys[i].clone(), json_to_nbt(values[i])) for i in 0..keys.len()]),
+        _ => .End,
+    }
+}
+
+/// Text from a short form for code and files: `<red>Hi <b>you</b></red> <#ffaa00>there`. Tags are the names of
+/// colors, `b`, `i`, `u`, `st` and `obf`. Any other `<` is itself, but still don't put what players wrote in here.
+pub fn Text.parse(s: str) -> Text {
+    let open: Vec<(str, Text)> = [("", Text {})]
+    let parts = s.split("<")
+    open[0].1.text = parts[0].clone()
+    for i in 1..parts.len() {
+        let end = parts[i].find(">") ?? 0
+        let tag = parts[i][..end].clone()
+        let rest = parts[i][std.num.min(end + 1, parts[i].len())..].clone()
+        let last = open.len() - 1
+        let look = Text { color: parse_color(tag) }
+        match tag {
+            "b" => look.bold = .Some(true),
+            "i" => look.italic = .Some(true),
+            "u" => look.underlined = .Some(true),
+            "st" => look.strikethrough = .Some(true),
+            "obf" => look.obfuscated = .Some(true),
+            _ => (),
+        }
+        if last > 0 && tag == "/${open[last].0}" {
+            close(mut open)
+            open[last - 1].1.extra.push(Text { text: rest })
+        } else if look == (Text {}) { open[last].1.extra.push(Text { text: "<${parts[i]}" }) } else { open.push((tag, Text { text: rest, ..look })) }
+    }
+    while open.len() > 1 { close(mut open) }
+    open[0].1.clone()
+}
+
+priv fn close(mut open: Vec<(str, Text)>) {
+    if open.try_pop() is .Some(done) { open[open.len() - 1].1.extra.push(done.1) }
 }
 
 pub const COLORS: [(str, u32); 16] = [
@@ -121,7 +299,7 @@ priv fn hex_color(c: u32) -> str {
     o.into_str_lossy()
 }
 
-priv fn parse_color(s: str) -> Option<u32> {
+pub fn parse_color(s: str) -> Option<u32> {
     for i in 0..COLORS.len() { if COLORS[i].0 == s { return .Some(COLORS[i].1) } }
     if s.len() != 7 || s.byte(0) != '#' { return .None }
     let c: u32 = 0
@@ -129,7 +307,8 @@ priv fn parse_color(s: str) -> Option<u32> {
     .Some(c)
 }
 
-/// With section signs, for Bedrock and old places in Java. Colors become the nearest of the sixteen.
+/// With section signs, for Bedrock and old places in Java. Colors become the nearest of the sixteen. The client
+/// still translates keys, but `args` only fit into a `fallback`.
 pub fn Text.to_legacy(t: Text) -> str {
     let s = ""
     t.push_legacy("", mut s)
@@ -138,11 +317,13 @@ pub fn Text.to_legacy(t: Text) -> str {
 
 priv fn Text.push_legacy(t: Text, look: str, mut s: str) {
     let look = look.clone()
-    if t.color is .Some(c) { look = "\u{a7}${nearest(c)}$look".replace("\u{a7}r", "") }
+    if t.color is .Some(c) { look = "\u{a7}${"0123456789abcdef"[nearest_color(c)..nearest_color(c) + 1]}$look".replace("\u{a7}r", "") }
     if t.bold == .Some(true) { look.push("\u{a7}l") }
     if t.italic == .Some(true) { look.push("\u{a7}o") }
     if t.obfuscated == .Some(true) { look.push("\u{a7}k") }
-    let words = if t.translate.is_empty() { t.text.clone() } else { "%${t.translate}" }
+    let words = if t.picture.is_some() { "" } else if !t.keybind.is_empty() { t.keybind.clone() } else if t.translate.is_empty() { t.text.clone() } else if t.fallback.is_empty() {
+        "%${t.translate}"
+    } else { t.filled() }
     if !words.is_empty() {
         if !s.is_empty() { s.push("\u{a7}r") }
         s.push(look)
@@ -151,7 +332,19 @@ priv fn Text.push_legacy(t: Text, look: str, mut s: str) {
     for x in t.extra { x.push_legacy(look, mut s) }
 }
 
-priv fn nearest(c: u32) -> str {
+/// The fallback with its `%s` replaced by the arguments in turn.
+priv fn Text.filled(t: Text) -> str {
+    let parts = t.fallback.split("%s")
+    let s = parts[0].clone()
+    for i in 1..parts.len() {
+        if i <= t.args.len() { s.push(t.args[i - 1].to_plain()) }
+        s.push(parts[i])
+    }
+    s
+}
+
+/// The place in `COLORS` of the one that comes closest.
+pub fn nearest_color(c: u32) -> u64 {
     let best: u64 = 0
     let least = std.i64.MAX
     for i in 0..COLORS.len() {
@@ -165,7 +358,7 @@ priv fn nearest(c: u32) -> str {
             best = i
         }
     }
-    "0123456789abcdef"[best..best + 1].clone()
+    best
 }
 
 test "text survives nbt" {
@@ -176,4 +369,27 @@ test "text survives nbt" {
     assert back.to_plain() == "hi you"
     assert back.color == .Some(0xff5555)
     assert Text.of("plain").to_nbt() == .Str("plain")
+}
+
+test "every part of a text survives nbt and json" {
+    let id = std.Uuid { hi: 1, lo: 2 }
+    let hovers: Vec<Hover> = [
+        .Text(Text.of("tip").colored(0x55ff55)), .Item { id: "minecraft:apple", count: 3 }, .Entity { kind: "minecraft:pig", uuid: id, name: "Pig" },
+    ]
+    let clicks: Vec<Click> = [.Run("help"), .Open("https://example.com"), .Game { id: "shop", data: "a \"b\"" }]
+    for i in 0..3u64 {
+        let t = Text { translate: "a.key", fallback: "%s!", args: [Text.of("x")], font: "game:icons", insertion: "in", shadow: .Some(0xff000000) }
+        t = t.clicked(clicks[i].clone()).hovered(hovers[i].clone()).then(Text { keybind: "key.jump" }).then(Text { picture: .Some(.Sprite { name: "item/apple" }) })
+        let back = Text.from_nbt(t.to_nbt())
+        assert back.click == t.click && back.hover == t.hover
+        assert Text.from_json(t.to_json()) == .Some(back.clone())
+        assert back.fallback == "%s!" && back.shadow == .Some(0xff000000)
+        assert t.to_legacy() == "x!\u{a7}rkey.jump"
+    }
+}
+
+test "the short form nests and keeps what isn't a tag" {
+    assert Text.parse("<red>a<b>b</b>c</red> d<#010203>e").to_legacy() == "\u{a7}ca\u{a7}r\u{a7}c\u{a7}lb\u{a7}r\u{a7}cc\u{a7}r d\u{a7}r\u{a7}0e"
+    assert Text.parse("1 < 2 </b> <x>").to_plain() == "1 < 2 </b> <x>"
+    assert Text.parse("").to_plain() == "" && Text.parse("<").to_plain() == "<"
 }
