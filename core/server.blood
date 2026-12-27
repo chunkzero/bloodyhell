@@ -17,6 +17,9 @@ pub struct Server {
     pub worlds: Map<WorldId, World>
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
+    pub bars: Map<BarId, BossBar> = Map.new()
+    pub boards: Map<BoardId, Board> = Map.new()
+    pub teams: Map<TeamId, Team> = Map.new()
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
     next: u32
@@ -52,6 +55,7 @@ pub enum Update {
     Mode { mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
+    Display(Display)
     Kick { why: mc.Text }
     /// A packet of one edition, already encoded. The other edition skips it.
     Raw { edition: Edition, bytes: Vec<u8> }
@@ -77,6 +81,7 @@ pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
 pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.ticks += 1
     let _ = g.on(mut s, .Tick)
+    s.pass_time()
     s.settle(mut g)
     s.stream(mut g)
 }

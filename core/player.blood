@@ -14,6 +14,8 @@ pub struct Player {
     /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then the off hand.
     pub slots: Vec<Stack>
     pub held: u32 = 0
+    pub listing: Listing = Listing {}
+    pub skin: Skin = Skin {}
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
     /// Why they can't join, if someone kicked them before they were in.
@@ -60,6 +62,7 @@ pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
         s.remove_entity(id)
         s.post(s.everyone(), .ListRemove { player: id, uuid })
     }
+    s.forget_boards(id)
     let _ = s.players.remove(id)
 }
 
@@ -78,6 +81,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         for other in s.everyone() { if other != id && s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
         s.post(s.everyone(), .ListAdd { player: id })
     }
+    s.show_sky(id, world)
     s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at })
     s.look_from(id, at.at.block().chunk())
 }

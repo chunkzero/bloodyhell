@@ -1,0 +1,61 @@
+/// Resource packs, cookies and sending players to other servers, and what clients answer. Answers are claims.
+namespace bloodyhell
+
+/// A resource pack that Java clients download themselves. Bedrock only takes packs while it logs in: see `bedrock.Options`.
+pub struct Pack {
+    pub id: std.Uuid
+    pub url: str
+    /// In hex. Without it clients download the pack every time.
+    pub sha1: str = ""
+    /// Who declines has to leave.
+    pub required: bool = false
+    pub prompt: Option<mc.Text> = .None
+}
+
+@derive(Copy, Eq)
+pub enum PackStatus { Accepted, Declined, Downloaded, Loaded, Failed, Removed }
+
+/// `Event.Pack` tells what became of it.
+pub fn Server.offer_pack(mut s: Server, to: [EntityId], pack: Pack) { s.display(to, .Pack { pack: pack.clone() }) }
+
+/// Takes away one pack, or all of them.
+pub fn Server.remove_pack(mut s: Server, to: [EntityId], id: Option<std.Uuid> = .None) { s.display(to, .DropPack { id }) }
+
+/// The most a client keeps in one cookie.
+pub const COOKIE_LIMIT: u64 = 5120
+
+/// Has the client keep something until it closes the game, also when it is sent to another server. `key` is of the form
+/// `game:token`. False if it is too long. Java only.
+pub fn Server.store_cookie(mut s: Server, id: EntityId, key: str, value: [u8]) -> bool {
+    if value.len() > COOKIE_LIMIT || !is_key(key) { return false }
+    s.display([id], .StoreCookie { key: key.clone(), value: std.slice.to_vec(value) })
+    true
+}
+
+/// The answer comes as `Event.Cookie`, always without a value on Bedrock. Sign what matters: a client can make cookies up.
+pub fn Server.ask_cookie(mut s: Server, id: EntityId, key: str) { if is_key(key) { s.display([id], .AskCookie { key: key.clone() }) } }
+
+/// Sends a player to another server.
+pub fn Server.transfer(mut s: Server, id: EntityId, host: str, port: u16) { s.display([id], .Transfer { host: host.clone(), port }) }
+
+/// A client disconnects over a key with other letters.
+priv fn is_key(key: str) -> bool {
+    let colons: u64 = 0
+    for c in std.bytes.of_str(key) {
+        if c == ':' { colons += 1 } else if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || (c == '/' && colons == 1)) { return false }
+    }
+    colons == 1 && !key.starts_with(":") && !key.ends_with(":")
+}
+
+/// Front ends call these with what a client says.
+pub fn Server.clicked<G: Game>(mut s: Server, mut g: G, id: EntityId, what: str, data: str) {
+    let _ = g.on(mut s, .Click { player: id, id: what.clone(), data: data.clone() })
+}
+
+pub fn Server.pack_answered<G: Game>(mut s: Server, mut g: G, id: EntityId, pack: std.Uuid, status: PackStatus) {
+    let _ = g.on(mut s, .Pack { player: id, pack, status })
+}
+
+pub fn Server.cookie_answered<G: Game>(mut s: Server, mut g: G, id: EntityId, key: str, value: Option<Vec<u8>>) {
+    let _ = g.on(mut s, .Cookie { player: id, key: key.clone(), value: value.clone() })
+}

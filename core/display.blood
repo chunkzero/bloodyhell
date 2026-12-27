@@ -1,0 +1,107 @@
+/// What players see and hear besides the world. Every function takes who gets it: `[player]`, a group,
+/// `s.viewers(entity)`, `s.watchers(world, at)` or `s.everyone()`.
+namespace bloodyhell
+
+pub enum Display {
+    Title { title: Title }
+    ClearTitle
+    Sound { sound: Sound, at: mc.Vec3 }
+    SoundOn { sound: Sound, entity: EntityId }
+    StopSound { name: str, source: Option<SoundSource> }
+    Particles { particles: Particles, at: mc.Vec3 }
+    WorldEvent { event: mc.WorldEvent, at: mc.BlockPos, data: i32 }
+    Bar { bar: BarId, part: BarPart }
+    Board { board: BoardId, part: BoardPart }
+    /// `names` are the members this is about, as `Server.entry` has them.
+    Team { team: TeamId, part: TeamPart, members: Vec<EntityId>, names: Vec<str> }
+    ListText { header: mc.Text, footer: mc.Text }
+    /// A player's place in the tab list changed.
+    Listing { player: EntityId }
+    AddFake { fake: Fake }
+    DropFake { uuid: std.Uuid }
+    /// `near` is where the player stands, for those who see them and not only their name in the list.
+    Skin { player: EntityId, near: Option<mc.Pos> }
+    Time { time: i64, rate: f32 }
+    Weather { rain: f32, thunder: f32 }
+    Border { border: Border }
+    Pack { pack: Pack }
+    DropPack { id: Option<std.Uuid> }
+    StoreCookie { key: str, value: Vec<u8> }
+    AskCookie { key: str }
+    Transfer { host: str, port: u16 }
+}
+
+fn Server.display(mut s: Server, to: [EntityId], move d: Display) { s.post(to, .Display(d)) }
+
+/// Big text in the middle of the screen. Times are in ticks.
+pub struct Title {
+    pub text: mc.Text = mc.Text {}
+    pub subtitle: mc.Text = mc.Text {}
+    pub fade_in: u32 = 10
+    pub stay: u32 = 70
+    pub fade_out: u32 = 20
+}
+
+pub fn Server.show_title(mut s: Server, to: [EntityId], title: Title) { s.display(to, .Title { title: title.clone() }) }
+
+pub fn Server.clear_title(mut s: Server, to: [EntityId]) { s.display(to, .ClearTitle) }
+
+/// Text above the hotbar, which fades after three seconds.
+pub fn Server.show_action_bar(mut s: Server, to: [EntityId], text: mc.Text) { s.post(to, .ActionBar { text: text.clone() }) }
+
+/// Whose volume slider a sound follows, on Java.
+@derive(Copy, Eq)
+pub enum SoundSource { Master, Music, Records, Weather, Blocks, Hostile, Neutral, Players, Ambient, Voice, Ui }
+
+pub struct Sound {
+    /// One of Java's, or one of a resource pack: `game:win` on both editions.
+    pub name: str
+    /// Above 1 it is heard from farther away, but not louder.
+    pub volume: f32 = 1.0
+    /// 0.5 to 2 on Java.
+    pub pitch: f32 = 1.0
+    pub source: SoundSource = .Master
+}
+
+/// One of Java's sounds. Bedrock plays its own that comes closest.
+pub fn Sound.of(sound: mc.Sound) -> Sound { Sound { name: sound.name() } }
+
+pub fn Server.play_sound(mut s: Server, to: [EntityId], sound: Sound, at: mc.Vec3) { s.display(to, .Sound { sound: sound.clone(), at }) }
+
+/// The sound moves with the entity.
+pub fn Server.play_sound_on(mut s: Server, to: [EntityId], sound: Sound, entity: EntityId) { s.display(to, .SoundOn { sound: sound.clone(), entity }) }
+
+/// Without a name it stops every sound. Bedrock can't pick them by source and stops those with the name, or all.
+pub fn Server.stop_sound(mut s: Server, to: [EntityId], name: str = "", source: Option<SoundSource> = .None) {
+    s.display(to, .StopSound { name: name.clone(), source })
+}
+
+/// Particles of one kind. Each kind uses only the fields that mean something to it.
+pub struct Particles {
+    pub kind: mc.Particle
+    /// With 0, a single one flies off along `spread`.
+    pub count: u32 = 1
+    /// How far from the place they appear, at random.
+    pub spread: mc.Vec3 = mc.Vec3 {}
+    pub speed: f32 = 0.0
+    /// Also shown to players more than 32 blocks away.
+    pub far: bool = false
+    /// `0xrrggbb`, of dust, effects, leaves, flashes and trails.
+    pub color: u32 = 0xffffff
+    /// What `dust_color_transition` turns into.
+    pub fade: u32 = 0
+    /// The size of dust, the power of effects and geysers, the speed of bubble columns, the angle of sculk.
+    pub scale: f32 = 1.0
+    pub block: mc.Block = mc.block.STONE
+    pub item: mc.Item = mc.item.STONE
+    /// Where a `trail` or `vibration` goes, and how long it takes.
+    pub target: mc.Vec3 = mc.Vec3 {}
+    pub ticks: u32 = 20
+}
+
+/// Bedrock draws its own that come closest, 32 at most, without `speed`. A few kinds have no match and are left out.
+pub fn Server.show_particles(mut s: Server, to: [EntityId], particles: Particles, at: mc.Vec3) { s.display(to, .Particles { particles: particles.clone(), at }) }
+
+/// One of the effects in `mc.world_event`: a sound, particles or both. For broken blocks `data` is the block's state.
+/// Bedrock leaves out those it has no match for.
+pub fn Server.show_world_event(mut s: Server, to: [EntityId], event: mc.WorldEvent, at: mc.BlockPos, data: i32 = 0) { s.display(to, .WorldEvent { event, at, data }) }
