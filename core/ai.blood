@@ -1,0 +1,42 @@
+/// What mobs need to decide something. A game writes its goals as an enum of its own, keeps one for each mob,
+/// and steps it in a `match` each tick; see `examples/mobs`.
+namespace bloodyhell
+
+/// The nearest entity within `range` that `wanted` accepts. For one it can see, ask `sees` there.
+pub fn Server.nearest(s: Server, id: EntityId, range: f64, wanted: (Entity) -> bool) -> Option<EntityId> {
+    let me = s.entities.get_view(id)?
+    let at = me.pos.at
+    let best = range
+    let found: Option<EntityId> = .None
+    s.each_near(me.world, Bounds { min: at, max: at }.grown(range)) { e =>
+        let far = e.pos.at.distance(at)
+        if e.id != id && far <= best && wanted(e) {
+            best = far
+            found = .Some(e.id)
+        }
+    }
+    found
+}
+
+/// Turns an entity's eyes to a point.
+pub fn Server.look_at(mut s: Server, id: EntityId, to: mc.Vec3) {
+    let _ = s.entities.modify(id) { e =>
+        let d = to.sub(e.eyes())
+        e.pos.yaw = yaw_to(d)
+        e.pos.pitch = (std.f64.atan2(-d.y, flat(d)) * DEGREES).to_f32()
+    }
+}
+
+/// Some place up to `radius` blocks away to stroll to. It may turn out to be out of reach.
+pub fn Server.somewhere(s: Server, id: EntityId, radius: f64) -> mc.Vec3 {
+    let .Some(e) = s.entities.get_view(id) else { return mc.Vec3 {} }
+    let r = s.dice(id)
+    e.pos.at.add(mc.Vec3.new(r.range_f64(-radius, radius), 0.0, r.range_f64(-radius, radius)))
+}
+
+/// Whether the boxes of two entities are no farther apart than this, as for a blow.
+pub fn Server.is_near(s: Server, id: EntityId, other: EntityId, reach: f64) -> bool {
+    let .Some(a) = s.entities.get_view(id) else { return false }
+    let .Some(b) = s.entities.get_view(other) else { return false }
+    a.world == b.world && a.bounds().grown(reach).overlaps(b.bounds())
+}

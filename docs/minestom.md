@@ -14,7 +14,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Tick loop | 20 ticks a second (configurable), catch-up limit | 1 | same |
 | Threaded ticking | Chunks are partitions spread over tick threads by a pluggable `ThreadProvider` (per chunk, per instance, single) | 2 | same |
 | Acquirable | Safe access to an entity owned by another tick thread | 2 | same |
-| Schedulers | On the server, each instance, each entity. Delay, repeat, tick or time, next tick, end of tick, park, future | 1 | same |
+| ✅ Schedulers | On the server, each instance, each entity. Delay, repeat, tick or time, next tick, end of tick, park, future | 1 | same |
 | Exception handler | One place for uncaught errors | 1 | same |
 | Snapshots | Immutable views of server, instance, chunk, entity and player for reading off-thread | 3 | same |
 | Monitoring | Tick time, acquisition time, JFR events | 2 | same |
@@ -84,7 +84,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
 | Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle | 2 | same |
 | Pathfinding | Ground, precise ground, flying and water; pluggable node generators and followers | 2 | same |
-| Projectiles | Shooting with spread, flight, collision events | 2 | same |
+| ✅ Projectiles | Shooting with spread, flight, collision events | 2 | same |
 | Item entities, experience orbs | Merging, pickup, delays | 2 | same |
 | Display entities | Block, item and text displays with interpolation | 2 | none: needs a stand-in |
 | Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | partly none |
@@ -92,7 +92,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Attributes | All vanilla ones, with modifiers from code and items | 2 | few of them |
 | Potion effects | Add, remove, time out, particles | 2 | same |
 | Damage types | Custom types; entity, projectile and positional damage | 2 | same |
-| Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same |
+| ✅ Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same, custom boxes aren't shown |
 
 ## 6. Players
 
@@ -137,10 +137,10 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Command tree | Syntaxes, subcommands, aliases, conditions, default executor, sent to the client | 1 | differs on the wire |
-| Arguments | Word, string, literal, group, loop, enum, numbers, ranges, time, UUID, color, NBT, component, item, block, entity selector, positions, particles, registries | 2 | fewer types |
-| Suggestions | Callbacks, tooltips, shared suggestion types | 2 | fixed lists only |
-| Senders | Player, console, server | 1 | same |
+| ✅ Command tree | Syntaxes, subcommands, aliases, conditions, default executor, sent to the client | 1 | same, as overloads and enums |
+| Arguments | Word, string, literal, group, loop, enum, numbers, ranges, time, UUID, color, NBT, component, item, block, entity selector, positions, particles, registries | 2 | same, but ranges aren't shown and loops are raw text |
+| Suggestions | Callbacks, tooltips, shared suggestion types | 2 | lists sent ahead, which the server can refresh |
+| ✅ Senders | Player, console, server | 1 | same |
 
 ## 10. What the player reads and sees
 
@@ -152,7 +152,7 @@ Here a game gets every event in one `match`, so the first three rows need no cod
 | Sidebar, below name, tab scores | Number formats, line by line updates | 2 | sidebar same, less control |
 | Teams | Prefix, suffix, color, collision, name visibility | 2 | none: name tags instead |
 | Tab header and footer | | 2 | none |
-| Dialogs | Native screens with bodies, inputs and buttons | 2 | forms do this job |
+| Dialogs | Native screens with bodies, inputs and buttons | 2 | forms; one with inputs has a single submit button |
 | Advancements and toasts | Custom tabs, notifications | 3 | toasts only |
 | Books | Open and edit | 3 | differs |
 | Sounds, music, particles, world effects | Custom sound ids, all particle data | 1 | differs: other names |

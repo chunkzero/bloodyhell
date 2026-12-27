@@ -103,12 +103,17 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
         .Move { entity, from, to, on_ground } => put_move(mut o, entity.raw.to_i32(), from, to, on_ground),
+        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { put(mut o, java.wire.server.SetEntityMotion { id: entity.raw.to_i32(), velocity: vec3(e.velocity) }) },
         .Look { entity } => put_look(mut o, s, entity),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => put(mut o, java.wire.server.SwingAnimation { entity: entity.raw.to_i32() }),
         .Say { text } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
         .Display(d) => put_display(mut o, s, d),
+        .Commands { words } => put(mut o, command_tree(words)),
+        .Answer { text, .. } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
+        .Form { number, form } => put(mut o, java.wire.server.ShowDialog { dialog: .Inline(dialog(number, form)) }),
+        .CloseForm => put(mut o, java.wire.server.ClearDialog {}),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
         .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } => (),
@@ -139,6 +144,7 @@ fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.Entit
     let .Some(e) = s.entities.get_view(id) else { return }
     put(mut o, java.wire.server.AddEntity {
         id: id.raw.to_i32(), uuid: e.uuid, kind: e.kind.id.to_i32(), x: at.at.x, y: at.at.y, z: at.at.z, yaw: at.yaw, pitch: at.pitch, head_yaw: at.yaw,
+        velocity: vec3(e.velocity),
     })
     put_look(mut o, s, id)
     put_worn(mut o, s, id)

@@ -48,10 +48,6 @@ priv fn is_key(key: str) -> bool {
 }
 
 /// Front ends call these with what a client says.
-pub fn Server.clicked<G: Game>(mut s: Server, mut g: G, id: EntityId, what: str, data: str) {
-    let _ = g.on(mut s, .Click { player: id, id: what.clone(), data: data.clone() })
-}
-
 pub fn Server.pack_answered<G: Game>(mut s: Server, mut g: G, id: EntityId, pack: std.Uuid, status: PackStatus) {
     let _ = g.on(mut s, .Pack { player: id, pack, status })
 }

@@ -26,6 +26,8 @@ struct Link {
     asked: Vec<str> = []
     /// When it may change its skin again.
     skin_at: u64 = 0
+    /// Of their last command, whose answers have to name it.
+    origin: Option<bedrock.wire.CommandOrigin> = .None
     /// Packets to send this turn.
     out: Vec<Vec<u8>> = []
     /// To be ended once it got what is in `out`.

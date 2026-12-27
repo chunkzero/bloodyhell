@@ -19,8 +19,10 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .Punch(_) => s.swing(id),
         .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
         .Chat(c) => s.chat(mut g, id, c.message),
-        .ChatCommand(c) => s.command(mut g, id, c.command),
-        .ChatCommandSigned(c) => s.command(mut g, id, c.command),
+        .ChatCommand(c) => { let _ = s.command(mut g, id, c.command) }
+        .ChatCommandSigned(c) => { let _ = s.command(mut g, id, c.command) }
+        .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
+        .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
             // What breaks at once is never said to be finished.
             let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
@@ -38,9 +40,6 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             if creative && core_slot(c.slot.to_i32()) is .Some(i) { s.set_slot(id, i, stack(c.item)) }
         }
         .KeepAlive(k) => l.kept(mut s, id, k.id),
-        .CustomClickAction(c) => if c.id == mc.CLICK && c.payload.get_view("id") is .Some(what) && c.payload.get_view("data") is .Some(data) {
-            s.clicked(mut g, id, what.as_str() ?? "", data.as_str() ?? "")
-        },
         .ResourcePack(p) => s.pack_answered(mut g, id, p.id, match p.status {
             .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
             .FailedDownload | .InvalidUrl | .FailedReload => .Failed,

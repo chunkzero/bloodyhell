@@ -86,7 +86,7 @@ pub enum NumberFormat {
 }
 
 @derive(Eq)
-pub struct Line {
+pub struct Row {
     pub score: i32 = 0
     /// Shown instead of the owner.
     pub text: Option<mc.Text> = .None
@@ -101,7 +101,7 @@ pub struct Board {
     pub format: NumberFormat = .Plain
     /// As hearts instead of numbers, in the tab list. Java only.
     pub hearts: bool = false
-    pub lines: Map<str, Line> = Map.new()
+    pub lines: Map<str, Row> = Map.new()
     shown: Vec<(EntityId, BoardPlace)> = []
 }
 
@@ -112,7 +112,7 @@ pub enum BoardPart {
     Show { place: BoardPlace, board: Board }
     Hide
     Look { place: BoardPlace, board: Board }
-    Line { owner: str, line: Line }
+    Line { owner: str, line: Row }
     DropLine { owner: str }
 }
 
@@ -169,7 +169,7 @@ pub fn Server.edit_board(mut s: Server, id: BoardId, f: (mut Board) -> ()) -> bo
 pub fn Server.set_lines(mut s: Server, id: BoardId, lines: [mc.Text]) -> bool {
     s.edit_board(id) { b =>
         b.lines = Map.new()
-        for i in 0..std.num.min(lines.len(), 15) { b.lines.insert("$i", Line { score: 15 - i.to_i32(), text: .Some(lines[i].clone()), format: .Some(.Blank) }) }
+        for i in 0..std.num.min(lines.len(), 15) { b.lines.insert("$i", Row { score: 15 - i.to_i32(), text: .Some(lines[i].clone()), format: .Some(.Blank) }) }
     }
 }
 

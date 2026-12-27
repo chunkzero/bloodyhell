@@ -113,7 +113,7 @@ priv fn objective(b: bloodyhell.Board) -> java.wire.Objective {
     java.wire.Objective { name: b.title.clone(), kind: if b.hearts { .Hearts } else { .Integer }, format: number_format(b.format) }
 }
 
-priv fn put_line(mut o: std.bytes.Bytes, name: str, owner: str, l: bloodyhell.Line) {
+priv fn put_line(mut o: std.bytes.Bytes, name: str, owner: str, l: bloodyhell.Row) {
     let format: Option<java.wire.NumberFormat> = if l.format is .Some(f) { number_format(f) } else { .None }
     put(mut o, java.wire.server.SetScore { owner: owner.clone(), objective: name.clone(), score: l.score, name: l.text.clone(), format })
 }

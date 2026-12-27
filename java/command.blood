@@ -1,0 +1,107 @@
+/// Commands as a tree of words, which the client checks and completes while someone types.
+namespace java
+
+/// What can follow in a command.
+struct Next { nodes: Vec<i32> = [], ends: bool = false, again: Option<i32> = .None }
+
+fn command_tree(words: Vec<bloodyhell.Word>) -> java.wire.server.Commands {
+    let nodes: Vec<java.wire.CommandNode> = [java.wire.CommandNode { kind: .Root }]
+    let top = put_shape(mut nodes, bloodyhell.Field { name: "", shape: .Choice { title: "", words: words.clone() } }, Next { ends: true })
+    nodes[0].children = top.nodes
+    java.wire.server.Commands { nodes }
+}
+
+/// Adds fields in order. They are built from the last to the first, because each points at what follows it.
+priv fn put_fields(mut nodes: Vec<java.wire.CommandNode>, fields: Vec<bloodyhell.Field>, move next: Next) -> Next {
+    let i = fields.len()
+    while i > 0 {
+        i -= 1
+        let ends = fields[i].optional && next.ends
+        next = put_shape(mut nodes, fields[i], move next)
+        next.ends = ends
+    }
+    next
+}
+
+priv fn put_shape(mut nodes: Vec<java.wire.CommandNode>, f: bloodyhell.Field, move next: Next) -> Next {
+    match f.shape {
+        .Value(kind) => {
+            let (parser, asks) = parser(kind)
+            let suggestions: Option<java.wire.SuggestionSource> = if asks || f.ask { .Some(.AskServer) } else { .None }
+            Next { nodes: [put_node(mut nodes, .Argument { name: f.name.clone(), parser, suggestions }, next)] }
+        }
+        .Choice { words, .. } => {
+            let out: Vec<i32> = []
+            for w in words {
+                let inner = put_fields(mut nodes, w.then, Next { nodes: next.nodes.clone(), ..next })
+                for name in w.names { out.push(put_node(mut nodes, .Literal(name.clone()), inner)) }
+            }
+            Next { nodes: out }
+        }
+        .Group(fields) => put_fields(mut nodes, fields, move next),
+        .Many(fields) => {
+            // Vanilla refuses a tree that contains itself, but not one that is redirected to a node outside of it.
+            let start = put_node(mut nodes, .Literal("again"), Next {})
+            let named = [bloodyhell.Field { name: f.name.clone(), ..x.clone() } for x in fields]
+            let inner = put_fields(mut nodes, named, Next { ends: true, again: .Some(start) })
+            nodes[start.to_u64()].children = inner.nodes.clone()
+            inner
+        }
+    }
+}
+
+priv fn put_node(mut nodes: Vec<java.wire.CommandNode>, kind: java.wire.NodeKind, next: Next) -> i32 {
+    nodes.push(java.wire.CommandNode { kind: kind.clone(), children: next.nodes.clone(), executable: next.ends, redirect: next.again })
+    nodes.len().to_i32() - 1
+}
+
+/// How the client reads a value, and whether it has to ask us for suggestions.
+priv fn parser(k: bloodyhell.Kind) -> (java.wire.Parser, bool) {
+    let parser: java.wire.Parser = match k {
+        .Bool => .Bool,
+        .Int { min, max } => if min < -2147483648 || max > 2147483647 {
+            .Long(java.wire.LongRange { min: limit(min, std.i64.MIN), max: limit(max, std.i64.MAX) })
+        } else {
+            .Integer(java.wire.IntRange { min: limit(min, -2147483648).map { move n => n.to_i32() }, max: limit(max, 2147483647).map { move n => n.to_i32() } })
+        },
+        .Float { min, max } => .Double(java.wire.DoubleRange {
+            min: limit(min, std.i64.MIN).map { move n => n.to_f64() }, max: limit(max, std.i64.MAX).map { move n => n.to_f64() },
+        }),
+        .Text => .QuotedString,
+        .Rest => .GreedyString,
+        .Entities { one, players } => .Entity(java.wire.EntityArgument { single: one, players_only: players }),
+        .Point => .Vec3 { centered: false },
+        .BlockPos => .BlockPos,
+        .Rotation => .Rotation,
+        .Block => .BlockState,
+        .Item => .ItemStack,
+        .Entry(registry) => .Resource("minecraft:$registry"),
+        .Styled => .Component,
+        .Nbt => .NbtTag,
+        .Ticks => .Time(java.wire.IntRange { min: .Some(0) }),
+        .Uuid => .Uuid,
+        .Color => return (.Word, true),
+        .IntRange => .IntRange,
+        .FloatRange => .FloatRange,
+    }
+    (parser, false)
+}
+
+/// The end of a type's own range isn't worth telling.
+priv fn limit(n: i64, end: i64) -> Option<i64> { if n == end { .None } else { .Some(n) } }
+
+/// Clients count a line in UTF-16 units and include the slash.
+fn suggest<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, ask: java.wire.client.CommandSuggestion) {
+    let slash: u64 = if ask.command.starts_with("/") { 1 } else { 0 }
+    let c = s.complete(mut g, id, ask.command[slash..].clone())
+    let (before, all) = (units16(ask.command[..c.from + slash].clone()), units16(ask.command))
+    l.send(java.wire.server.CommandSuggestions {
+        id: ask.id, start: before, length: all - before, suggestions: [java.wire.Suggestion { text: o.text.clone(), tooltip: o.tip.clone() } for o in c.options],
+    })
+}
+
+priv fn units16(s: str) -> i32 {
+    let n: i32 = 0
+    for c in s.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}

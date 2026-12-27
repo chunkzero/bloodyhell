@@ -35,14 +35,13 @@ pub struct Text {
 
 @derive(Eq)
 pub enum Click {
+    /// The player runs a command, which reaches the game like one they typed. The client asks them first if the game doesn't list it.
     Run(str)
     Suggest(str)
     Open(str)
     Copy(str)
     /// Turns to a page, in books.
     Page(i32)
-    /// Tells the game, which gets both back in `Event.Click`. The client could send any others too.
-    Game { id: str, data: str = "" }
 }
 
 @derive(Eq)
@@ -129,9 +128,6 @@ priv fn Picture.to_nbt(p: Picture) -> Vec<(str, Nbt)> {
     }
 }
 
-/// Under which id `Click.Game` travels.
-pub const CLICK: str = "bloodyhell:click"
-
 priv fn Click.to_nbt(c: Click) -> Nbt {
     let (action, key, value): (str, str, Nbt) = match c {
         .Run(s) => ("run_command", "command", .Str(s.clone())),
@@ -139,9 +135,6 @@ priv fn Click.to_nbt(c: Click) -> Nbt {
         .Open(s) => ("open_url", "url", .Str(s.clone())),
         .Copy(s) => ("copy_to_clipboard", "value", .Str(s.clone())),
         .Page(n) => ("change_page", "page", .Int(n)),
-        .Game { id, data } => return .Compound([
-            ("action", .Str("custom")), ("id", .Str(CLICK.clone())), ("payload", .Compound([("id", .Str(id.clone())), ("data", .Str(data.clone()))])),
-        ]),
     }
     .Compound([("action", .Str(action)), (key, value)])
 }
@@ -204,10 +197,6 @@ priv fn Click.from_nbt(n: Nbt) -> Option<Click> {
         "open_url" => .Open(str_at(n, "url")?),
         "copy_to_clipboard" => .Copy(str_at(n, "value")?),
         "change_page" => if n.get_view("page")? is .Int(p) { .Page(p) } else { return .None },
-        "custom" => {
-            let p = n.get_view("payload")?
-            .Game { id: str_at(p, "id")?, data: str_at(p, "data")? }
-        }
         _ => return .None,
     })
 }
@@ -317,7 +306,11 @@ pub fn Text.to_legacy(t: Text) -> str {
 
 priv fn Text.push_legacy(t: Text, look: str, mut s: str) {
     let look = look.clone()
-    if t.color is .Some(c) { look = "\u{a7}${"0123456789abcdef"[nearest_color(c)..nearest_color(c) + 1]}$look".replace("\u{a7}r", "") }
+    if t.color is .Some(c) {
+        // Its own color takes the place of the one around it.
+        let styles = if look.len() > 2 && std.enc.hex_nibble(look.byte(2)).is_some() { look[3..].clone() } else { look }
+        look = "\u{a7}${"0123456789abcdef"[nearest_color(c)..nearest_color(c) + 1]}$styles"
+    }
     if t.bold == .Some(true) { look.push("\u{a7}l") }
     if t.italic == .Some(true) { look.push("\u{a7}o") }
     if t.obfuscated == .Some(true) { look.push("\u{a7}k") }
@@ -365,6 +358,7 @@ test "text survives nbt" {
     let t = Text.of("hi ").colored(0xff5555).then(Text.of("you").bolded())
     assert t.to_plain() == "hi you"
     assert t.to_legacy() == "\u{a7}chi \u{a7}r\u{a7}c\u{a7}lyou"
+    assert Text.of("a").colored(0xff5555).bolded().then(Text.of("b").colored(0xaaaaaa)).to_legacy() == "\u{a7}c\u{a7}la\u{a7}r\u{a7}7\u{a7}lb"
     let back = Text.from_nbt(t.to_nbt())
     assert back.to_plain() == "hi you"
     assert back.color == .Some(0xff5555)
@@ -376,7 +370,7 @@ test "every part of a text survives nbt and json" {
     let hovers: Vec<Hover> = [
         .Text(Text.of("tip").colored(0x55ff55)), .Item { id: "minecraft:apple", count: 3 }, .Entity { kind: "minecraft:pig", uuid: id, name: "Pig" },
     ]
-    let clicks: Vec<Click> = [.Run("help"), .Open("https://example.com"), .Game { id: "shop", data: "a \"b\"" }]
+    let clicks: Vec<Click> = [.Run("help"), .Open("https://example.com"), .Copy("a \"b\"")]
     for i in 0..3u64 {
         let t = Text { translate: "a.key", fallback: "%s!", args: [Text.of("x")], font: "game:icons", insertion: "in", shadow: .Some(0xff000000) }
         t = t.clicked(clicks[i].clone()).hovered(hovers[i].clone()).then(Text { keybind: "key.jump" }).then(Text { picture: .Some(.Sprite { name: "item/apple" }) })

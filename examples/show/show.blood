@@ -1,6 +1,45 @@
 /// Everything a server can show, one command each. `just dev show` runs it; say `/title`, `/board` and so on.
 namespace show
 
+@derive(bloodyhell.Arg)
+enum Cmd {
+    Title
+    Clear
+    Action
+    Sound
+    Quiet
+    Particles
+    Effect
+    Bar(Bar)
+    Board(Board)
+    Team(Seen)
+    List(Seen)
+    Skin
+    Text
+    /// What a click on the text runs.
+    More { number: u32 }
+    Night
+    Day
+    Rain
+    Sun
+    Border(Border)
+    Pack(Seen)
+    Cookie
+    Transfer
+}
+
+@derive(bloodyhell.Arg)
+enum Seen { Show, Hide }
+
+@derive(bloodyhell.Arg)
+enum Bar { Show, Hit, Calm, Hide }
+
+@derive(bloodyhell.Arg)
+enum Board { Show, Score, Hide }
+
+@derive(bloodyhell.Arg)
+enum Border { Show, Shrink, Hide }
+
 /// What was made to be shown stays in the server. The game keeps the ids.
 pub struct Game {
     spawn: bloodyhell.WorldId
@@ -26,6 +65,8 @@ impl bedrock.Tap for Game {}
 // The code is in a function of its own because Blood reloads those twice as fast as what is in an `impl`.
 impl bloodyhell.Game for Game {
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Cmd>() }
 }
 
 fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
@@ -40,10 +81,9 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             s.set_chunk(world, at, c)
         }
         .Command { player, line } => {
-            g.show(mut s, player, line)
+            if s.parse<Cmd>(player, line) is .Some(c) { g.show(mut s, player, c) }
             return .Deny
         }
-        .Click { player, id, data } => tell(mut s, player, "clicked $id with $data"),
         .Pack { player, pack: _, status } => tell(mut s, player, "pack ${match status { .Accepted => "accepted", .Declined => "declined", .Downloaded => "downloaded", .Loaded => "loaded", .Failed => "failed", .Removed => "removed" }}"),
         .Cookie { player, key, value } => tell(mut s, player, "cookie $key is ${if value is .Some(v) { "${v.len()} bytes" } else { "missing" }}"),
         _ => (),
@@ -53,56 +93,56 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
 
 fn tell(mut s: bloodyhell.Server, player: bloodyhell.EntityId, what: str) { s.say([player], mc.Text.of(what)) }
 
-fn Game.show(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, what: str) {
+fn Game.show(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, what: Cmd) {
     let all = s.players.keys()
     let at = mc.Vec3.new(2.5, -59.0, 2.5)
     match what {
-        "title" => s.show_title(all, bloodyhell.Title { text: mc.Text.parse("<gold>Big <b>title</b></gold>"), subtitle: mc.Text.of("small one"), fade_in: 5, stay: 40, fade_out: 6 }),
-        "clear" => s.clear_title(all),
-        "action" => s.show_action_bar(all, mc.Text.of("above the hotbar")),
-        "sound" => {
+        .Title => s.show_title(all, bloodyhell.Title { text: mc.Text.parse("<gold>Big <b>title</b></gold>"), subtitle: mc.Text.of("small one"), fade_in: 5, stay: 40, fade_out: 6 }),
+        .Clear => s.clear_title(all),
+        .Action => s.show_action_bar(all, mc.Text.of("above the hotbar")),
+        .Sound => {
             s.play_sound(all, bloodyhell.Sound { volume: 0.5, pitch: 1.5, ..bloodyhell.Sound.of(mc.sound.ENTITY_EXPERIENCE_ORB_PICKUP) }, at)
             s.play_sound(all, bloodyhell.Sound { name: "game:custom" }, at)
             s.play_sound_on(all, bloodyhell.Sound.of(mc.sound.BLOCK_ANVIL_LAND), player)
         }
-        "quiet" => {
+        .Quiet => {
             s.stop_sound(all, "minecraft:block.anvil.land")
             s.stop_sound(all)
         }
-        "particles" => {
+        .Particles => {
             s.show_particles(all, bloodyhell.Particles { kind: mc.particle.FLAME, count: 3, spread: mc.Vec3.new(0.5, 0.5, 0.5) }, at)
             s.show_particles(all, bloodyhell.Particles { kind: mc.particle.DUST, color: 0xff8000, scale: 2.0 }, at)
             s.show_particles(all, bloodyhell.Particles { kind: mc.particle.BLOCK, block: mc.block.STONE }, at)
             s.show_particles(all, bloodyhell.Particles { kind: mc.particle.ENTITY_EFFECT, color: 0x00ff00 }, at)
         }
-        "effect" => {
+        .Effect => {
             s.show_world_event(all, mc.world_event.PARTICLES_AND_SOUND_DESTROY_BLOCK, at.block(), mc.block.STONE.id.to_i32())
             s.show_world_event(all, mc.world_event.SOUND_ANVIL_LAND, at.block())
         }
-        "bar" => s.show_bar(g.bar, all),
-        "hit" => { let _ = s.edit_bar(g.bar) { b => b.health -= 0.25 } }
-        "calm" => { let _ = s.edit_bar(g.bar) { b =>
+        .Bar(.Show) => s.show_bar(g.bar, all),
+        .Bar(.Hit) => { let _ = s.edit_bar(g.bar) { b => b.health -= 0.25 } }
+        .Bar(.Calm) => { let _ = s.edit_bar(g.bar) { b =>
             b.title = mc.Text.of("Tired dragon")
             b.color = .Green
         } }
-        "no bar" => s.hide_bar(g.bar, all),
-        "board" => {
+        .Bar(.Hide) => s.hide_bar(g.bar, all),
+        .Board(.Show) => {
             s.show_board(g.board, all)
             let names = [p.name.clone() for p in s.players.values_view()]
-            let _ = s.edit_board(g.hearts) { b => for name in names { b.lines.insert(name.clone(), bloodyhell.Line { score: 20 }) } }
+            let _ = s.edit_board(g.hearts) { b => for name in names { b.lines.insert(name.clone(), bloodyhell.Row { score: 20 }) } }
             s.show_board(g.hearts, all, .BelowName)
         }
-        "score" => {
+        .Board(.Score) => {
             let _ = s.set_lines(g.board, [mc.Text.parse("Kills: <red>3</red>"), mc.Text {}, mc.Text.of("play.example")])
             let _ = s.edit_board(g.board) { b => b.title = mc.Text.of("Round 2") }
         }
-        "no board" => s.hide_board(g.board, all),
-        "team" => {
+        .Board(.Hide) => s.hide_board(g.board, all),
+        .Team(.Show) => {
             let _ = s.edit_team(g.red) { t => t.members = all.clone() }
             s.show_team(g.red, all)
         }
-        "no team" => s.hide_team(g.red, all),
-        "list" => {
+        .Team(.Hide) => s.hide_team(g.red, all),
+        .List(.Show) => {
             s.set_list_text(all, mc.Text.of("Welcome"), mc.Text.of("Have fun"))
             s.edit_listing(player) { l =>
                 l.name = .Some(mc.Text.parse("<gold>First</gold>"))
@@ -110,32 +150,32 @@ fn Game.show(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId,
             }
             s.add_fake(all, bloodyhell.Fake { uuid: mc.name_uuid("fake"), name: "Ghost", listing: bloodyhell.Listing { latency: 42 } })
         }
-        "no list" => s.remove_fake(all, mc.name_uuid("fake")),
-        "skin" => {
+        .List(.Hide) => s.remove_fake(all, mc.name_uuid("fake")),
+        .Skin => {
             let pixels: Vec<u8> = []
             for _ in 0..64 * 64u64 { for part in [200u8, 40, 40, 255] { pixels.push(part) } }
             s.set_skin(player, bloodyhell.Skin { textures: "e30=", signature: "none", pixels })
         }
-        "text" => s.say(all, mc.Text.of("Look: ")
-            .then(mc.Text.of("[more]").colored(0xffaa00).clicked(.Game { id: "game:more", data: "7" }).hovered(.Text(mc.Text.of("click me"))))
+        .Text => s.say(all, mc.Text.of("Look: ")
+            .then(mc.Text.of("[more]").colored(0xffaa00).clicked(.Run("more 7")).hovered(.Text(mc.Text.of("click me"))))
             .then(mc.Text.of("[sword]").hovered(.Item { id: "minecraft:diamond_sword" }))
             .then(mc.Text { keybind: "key.jump" }).then(mc.Text { translate: "game.missing", fallback: "fallback" })
             .then(mc.Text { picture: .Some(.Sprite { name: "minecraft:item/apple", atlas: "minecraft:items" }) })),
-        "night" => s.set_time(g.spawn, 18000, 0.0),
-        "day" => s.set_time(g.spawn, 1000),
-        "rain" => s.set_weather(g.spawn, 1.0, 0.5, 4),
-        "sun" => s.show_weather([player], 0.0),
-        "border" => s.set_border(g.spawn, .Some(bloodyhell.Border { size: 20.0 })),
-        "shrink" => s.resize_border(g.spawn, 10.0, 40),
-        "no border" => s.set_border(g.spawn, .None),
-        "pack" => s.offer_pack(all, bloodyhell.Pack { id: mc.name_uuid("pack"), url: "http://127.0.0.1:25642/pack.zip", prompt: .Some(mc.Text.of("Pretty please")) }),
-        "no pack" => s.remove_pack(all),
-        "cookie" => {
+        .More { number } => tell(mut s, player, "clicked $number"),
+        .Night => s.set_time(g.spawn, 18000, 0.0),
+        .Day => s.set_time(g.spawn, 1000),
+        .Rain => s.set_weather(g.spawn, 1.0, 0.5, 4),
+        .Sun => s.show_weather([player], 0.0),
+        .Border(.Show) => s.set_border(g.spawn, .Some(bloodyhell.Border { size: 20.0 })),
+        .Border(.Shrink) => s.resize_border(g.spawn, 10.0, 40),
+        .Border(.Hide) => s.set_border(g.spawn, .None),
+        .Pack(.Show) => s.offer_pack(all, bloodyhell.Pack { id: mc.name_uuid("pack"), url: "http://127.0.0.1:25642/pack.zip", prompt: .Some(mc.Text.of("Pretty please")) }),
+        .Pack(.Hide) => s.remove_pack(all),
+        .Cookie => {
             let _ = s.store_cookie(player, "game:seen", [1, 2, 3])
             s.ask_cookie(player, "game:seen")
         }
-        "transfer" => s.transfer(player, "127.0.0.1", 25643),
-        _ => tell(mut s, player, "There is no $what"),
+        .Transfer => s.transfer(player, "127.0.0.1", 25643),
     }
 }
 

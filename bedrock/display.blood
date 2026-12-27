@@ -224,7 +224,7 @@ priv fn show_board(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, name: str, place: 
 }
 
 /// Only a score that belongs to a player shows in the list and below names.
-priv fn score(s: bloodyhell.Server, name: str, owner: str, l: bloodyhell.Line) -> bedrock.wire.ScoreEntry {
+priv fn score(s: bloodyhell.Server, name: str, owner: str, l: bloodyhell.Row) -> bedrock.wire.ScoreEntry {
     let id = line_id(name, owner)
     if l.text.is_none() { for p in s.players.values_view() { if p.name == owner { return .Player { id, objective: name.clone(), score: l.score, unique_id: p.id.raw.to_i64() } } } }
     let words = if l.text is .Some(t) { t.to_legacy() } else { owner.clone() }

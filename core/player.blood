@@ -1,6 +1,6 @@
 namespace bloodyhell
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Arg)
 pub enum GameMode { Survival, Creative, Adventure, Spectator }
 
 pub struct Player {
@@ -18,6 +18,13 @@ pub struct Player {
     pub skin: Skin = Skin {}
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
+    /// The words in commands' `needs` they may use.
+    allowed: Vec<str> = []
+    /// Whether they were sent the commands they have now.
+    listed: bool = false
+    /// The form they have yet to answer, and how many they were shown.
+    pub form: Option<Form> = .None
+    pub forms: u32 = 0
     /// Why they can't join, if someone kicked them before they were in.
     refused: mc.Text = mc.Text { text: "Disconnected" }
     /// How far they see, in chunks.
@@ -74,6 +81,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
     let first = !s.entities.contains(id)
+    let epoch = if s.entities.get_view(id) is .Some(e) { e.epoch + 1 } else { 0 }
     if !first {
         s.forget_view(id)
         s.remove_entity(id)
@@ -88,8 +96,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         s.post(s.everyone(), .ListAdd { player: id })
     }
     s.show_sky(id, world)
-    s.next += 1
-    s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, epoch: s.next })
+    s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, epoch })
     s.look_from(id, at.at.block().chunk())
 }
 

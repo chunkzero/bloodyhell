@@ -1,0 +1,291 @@
+/// The cases of Minestom's collision tests, as inputs and results, and falls and shots worked out from vanilla.
+namespace bloodyhell.physics.tests
+
+struct Case { name: str, blocks: Vec<(i32, i32, i32, mc.Block)>, size: (f32, f32), from: mc.Vec3, by: mc.Vec3, to: Vec<mc.Vec3> }
+
+const MAN: (f32, f32) = (0.6, 1.95)
+
+const POINT: (f32, f32) = (0.0, 0.0)
+
+priv fn v(x: f64, y: f64, z: f64) -> mc.Vec3 { mc.Vec3.new(x, y, z) }
+
+/// Stone up to 40 and air above, with chunks from -2 to 20 in x and -2 to 2 in z.
+priv fn flat(blocks: Vec<(i32, i32, i32, mc.Block)>) -> (bloodyhell.Server, bloodyhell.WorldId) {
+    let s = bloodyhell.Server.new()
+    let w = s.add_world(bloodyhell.World { min_y: 0, sections: 8 })
+    for x in -2..21i32 { for z in -2..3i32 {
+        let c = bloodyhell.Chunk.blank(8)
+        for y in 0..40i32 { for i in 0..256i32 { c.set(i & 15, y, i >> 4, mc.block.STONE) } }
+        s.set_chunk(w, mc.ChunkPos { x, z }, c)
+    } }
+    for b in blocks { let _ = s.set_block(w, mc.BlockPos.new(b.0, b.1, b.2), b.3) }
+    (s, w)
+}
+
+priv fn state(b: mc.Block, props: str) -> mc.Block {
+    let out = b
+    for p in props.split(",") { out = out.with(p.split("=")[0], p.split("=")[1]) ?? mc.block.AIR }
+    out
+}
+
+priv fn close(a: mc.Vec3, b: mc.Vec3) -> bool { a.distance(b) < 0.01 }
+
+test "moves end where Minestom's do" {
+    let stone = mc.block.STONE
+    let fence = mc.block.OAK_FENCE
+    let carpet = mc.block.BROWN_CARPET
+    let door = mc.block.ACACIA_TRAPDOOR
+    let corner: Vec<(i32, i32, i32, mc.Block)> = [(0, 42, 1, state(fence, "north=true,west=true")), (0, 42, 0, state(fence, "south=true")), (-1, 42, 1, state(fence, "east=true")), (0, 43, 1, carpet), (0, 43, 0, carpet), (-1, 43, 1, carpet)]
+    let room: Vec<(i32, i32, i32, mc.Block)> = [(0, 43, 1, stone), (1, 43, 0, stone), (0, 43, -1, stone), (-1, 43, 0, stone), (0, 41, 0, stone), (0, 44, 0, stone)]
+    let cases: Vec<Case> = [
+        Case { name: "wall", blocks: [(0, 43, 1, stone)], size: MAN, from: v(0.0, 42.0, 0.0), by: v(0.0, 0.0, 10.0), to: [v(0.0, 42.0, 0.7)] },
+        Case { name: "slab", blocks: [(0, 42, 0, mc.block.STONE_SLAB)], size: MAN, from: v(0.0, 44.0, 0.0), by: v(0.0, -10.0, 0.0), to: [v(0.0, 42.5, 0.0)] },
+        Case { name: "shallow angle", blocks: [(13, 99, 16, stone)], size: MAN, from: v(12.812, 100.0, 16.498), by: v(0.273, -0.0784, 0.0), to: [v(13.085, 100.0, 16.498)] },
+        Case { name: "on a fence", blocks: [(0, 42, 0, fence)], size: MAN, from: v(0.5, 43.5, 0.5), by: v(0.0, -0.25, 0.0), to: [v(0.5, 43.5, 0.5)] },
+        Case { name: "carpet beside a fence", blocks: [(0, 42, 0, fence), (0, 43, 0, carpet)], size: MAN, from: v(0.0, 54.0625, 0.0), by: v(0.0, -11.03, 0.0), to: [v(0.0, 43.0625, 0.0)] },
+        Case { name: "fence under a carpet", blocks: [(0, 42, 0, fence), (0, 43, 0, carpet)], size: MAN, from: v(0.5, 54.0625, 0.5), by: v(0.0, -21.0, 0.0), to: [v(0.5, 43.5, 0.5)] },
+        Case { name: "into a fence's top", blocks: [(1, 42, 0, fence)], size: MAN, from: v(0.5, 43.25, 0.5), by: v(2.0, 0.0, 0.0), to: [v(1.075, 43.25, 0.5)] },
+        Case { name: "past stairs", blocks: [(4, 40, -1, mc.block.SANDSTONE_STAIRS), (16, 40, 0, stone)], size: MAN, from: v(0.0, 40.51, 0.0), by: v(20.0, 0.0, 0.0), to: [v(15.7, 40.51, 0.0)] },
+        Case { name: "the nearer of two", blocks: [(4, 40, 0, mc.block.GRASS_BLOCK), (16, 40, 0, stone)], size: MAN, from: v(0.0, 40.51, 0.0), by: v(20.0, 0.0, 0.0), to: [v(3.7, 40.51, 0.0)] },
+        Case { name: "carpeted fence", blocks: [(1, 42, 0, fence), (1, 43, 0, carpet)], size: MAN, from: v(0.5, 43.25, 0.5), by: v(2.0, 0.0, 0.0), to: [v(1.075, 43.25, 0.5)] },
+        Case { name: "down onto it, x", blocks: [(1, 42, 0, fence), (1, 43, 0, carpet)], size: MAN, from: v(0.075, 44.0625, 0.5), by: v(2.0, -2.0, 0.0), to: [v(1.075, 43.0625, 0.5)] },
+        Case { name: "down onto it, z", blocks: [(0, 42, 1, fence), (0, 43, 1, carpet)], size: MAN, from: v(0.5, 44.0625, 0.075), by: v(0.0, -2.0, 2.0), to: [v(0.5, 43.0625, 1.075)] },
+        Case { name: "fence corner", blocks: corner.clone(), size: MAN, from: v(-0.925, 44.0625, 0.075), by: v(2.0, -2.0, 2.0), to: [v(0.075, 43.0625, 1.075)] },
+        Case { name: "fence corner, steep", blocks: corner.clone(), size: MAN, from: v(-0.925, 44.0625, 0.075), by: v(5.0, -5.0, 2.0), to: [v(0.075, 43.0625, 1.075)] },
+        Case { name: "fence corner, steep in z", blocks: corner, size: MAN, from: v(-0.925, 44.0625, 0.075), by: v(2.0, -5.0, 5.0), to: [v(0.075, 43.0625, 1.075)] },
+        Case { name: "head on a fence", blocks: [(0, 45, 0, fence)], size: MAN, from: v(0.5, 43.0, 0.5), by: v(0.0, 2.0, 0.0), to: [v(0.5, 43.05, 0.5)] },
+        Case { name: "diagonal", blocks: [(1, 43, 1, stone), (1, 43, 2, stone)], size: MAN, from: v(0.0, 42.0, 0.0), by: v(10.0, 0.0, 10.0), to: [v(10.0, 42.0, 0.7), v(0.7, 42.0, 10.0)] },
+        Case { name: "slide", blocks: [(1, 43, 1, stone), (1, 43, 2, stone)], size: MAN, from: v(0.69, 42.0, 0.69), by: v(10.0, 0.0, 11.0), to: [v(0.7, 42.0, 11.69)] },
+        Case { name: "slide along three", blocks: [(1, 43, 1, stone), (1, 43, 2, stone), (1, 43, 3, stone)], size: MAN, from: v(0.0, 42.0, 0.0), by: v(11.0, 0.0, 10.0), to: [v(11.0, 42.0, 0.7)] },
+        Case { name: "corner", blocks: [(5, 43, -5, stone)], size: MAN, from: v(-0.3, 42.0, -0.3), by: v(10.0, 0.0, -10.0), to: [v(4.7, 42.0, -10.3)] },
+        Case { name: "small corner", blocks: [(1, 42, 1, stone)], size: MAN, from: v(0.6999, 42.0, 0.6999), by: v(0.702, 0.0, 0.702), to: [v(1.402, 42.0, 0.7), v(0.7, 42.0, 1.402)] },
+        Case { name: "block inside a slime", blocks: [(8, 42, 8, stone)], size: (10.4, 10.4), from: v(5.0, 50.0, 5.0), by: v(0.0, -20.0, 0.0), to: [v(5.0, 43.0, 5.0)] },
+        Case { name: "lantern inside a slime", blocks: [(8, 42, 8, mc.block.LANTERN)], size: (10.4, 10.4), from: v(5.0, 42.8, 5.0), by: v(0.0, -0.4, 0.0), to: [v(5.0, 42.5625, 5.0)] },
+        Case { name: "block beside a slime", blocks: [(11, 43, 11, stone)], size: (2.6, 2.6), from: v(5.0, 44.0, 5.0), by: v(0.0, -2.0, 0.0), to: [v(5.0, 42.0, 5.0)] },
+        Case { name: "trapdoor north", blocks: [(0, 42, 0, state(door, "facing=north,open=true"))], size: MAN, from: v(0.5, 42.5, 0.5), by: v(0.0, 0.0, 0.4), to: [v(0.5, 42.5, 0.5125)] },
+        Case { name: "trapdoor south", blocks: [(0, 42, 0, state(door, "facing=south,open=true"))], size: MAN, from: v(0.5, 42.5, 0.5), by: v(0.0, 0.0, -0.4), to: [v(0.5, 42.5, 0.4875)] },
+        Case { name: "trapdoor west", blocks: [(0, 42, 0, state(door, "facing=west,open=true"))], size: MAN, from: v(0.5, 42.5, 0.5), by: v(0.6, 0.0, 0.0), to: [v(0.5125, 42.5, 0.5)] },
+        Case { name: "trapdoor east", blocks: [(0, 42, 0, state(door, "facing=east,open=true"))], size: MAN, from: v(0.5, 42.5, 0.5), by: v(-0.6, 0.0, 0.0), to: [v(0.4875, 42.5, 0.5)] },
+        Case { name: "trapdoor above", blocks: [(0, 44, 0, state(door, "half=top"))], size: MAN, from: v(0.5, 42.7, 0.5), by: v(0.0, 0.4, 0.0), to: [v(0.5, 42.8625, 0.5)] },
+        Case { name: "trapdoor below", blocks: [(0, 42, 0, door)], size: MAN, from: v(0.5, 42.2, 0.5), by: v(0.0, -0.4, 0.0), to: [v(0.5, 42.1875, 0.5)] },
+        Case { name: "on stairs", blocks: [(0, 42, 0, mc.block.ACACIA_STAIRS)], size: MAN, from: v(0.4, 42.5, 0.9), by: v(0.0, 0.0, -1.2), to: [v(0.4, 42.5, 0.8)] },
+        Case { name: "short step", blocks: [(1, 43, 0, stone)], size: MAN, from: v(0.6, 42.0, 0.0), by: v(0.3, 0.0, 0.0), to: [v(0.7, 42.0, 0.0)] },
+        Case { name: "point", blocks: [(0, 42, 1, stone)], size: POINT, from: v(0.0, 42.0, 0.9), by: v(0.0, 0.0, 1.3), to: [v(0.0, 42.0, 1.0)] },
+        Case { name: "point 0", blocks: [(1, 42, 0, stone)], size: POINT, from: v(0.7, 42.0, 0.5), by: v(0.6, 0.0, 0.6), to: [v(1.0, 42.0, 1.1)] },
+        Case { name: "point 1", blocks: [(0, 42, 1, stone)], size: POINT, from: v(0.5, 42.0, 0.7), by: v(0.6, 0.0, 0.6), to: [v(1.1, 42.0, 1.0)] },
+        Case { name: "point 2", blocks: [(1, 42, 1, stone)], size: POINT, from: v(0.8, 42.0, 1.3), by: v(0.6, 0.0, -0.6), to: [v(1.0, 42.0, 0.7)] },
+        Case { name: "point 3", blocks: [(0, 42, 0, stone)], size: POINT, from: v(0.7, 42.0, 1.1), by: v(0.6, 0.0, -0.6), to: [v(1.3, 42.0, 1.0)] },
+        Case { name: "point 4", blocks: [(0, 42, 1, stone)], size: POINT, from: v(1.1, 42.0, 1.3), by: v(-0.6, 0.0, -0.6), to: [v(1.0, 42.0, 0.7)] },
+        Case { name: "point 5", blocks: [(1, 42, 0, stone)], size: POINT, from: v(1.3, 42.0, 1.1), by: v(-0.6, 0.0, -0.6), to: [v(0.7, 42.0, 1.0)] },
+        Case { name: "point 6", blocks: [(0, 42, 0, stone)], size: POINT, from: v(1.1, 42.0, 0.7), by: v(-0.6, 0.0, 0.6), to: [v(1.0, 42.0, 1.3)] },
+        Case { name: "point 7", blocks: [(1, 42, 1, stone)], size: POINT, from: v(1.3, 42.0, 0.8), by: v(-0.6, 0.0, 0.6), to: [v(0.7, 42.0, 1.0)] },
+        // Here a point meets the very edge of a block. Minestom stops it in one direction, we in both.
+        Case { name: "point up 0", blocks: [(1, 43, 0, stone)], size: POINT, from: v(0.51, 42.51, 0.5), by: v(0.57, 0.57, 0.57), to: [v(1.08, 43.0, 1.07), v(1.0, 43.0, 1.07)] },
+        Case { name: "point up 1", blocks: [(0, 43, 1, stone)], size: POINT, from: v(0.5, 42.51, 0.51), by: v(0.57, 0.57, 0.57), to: [v(1.07, 43.0, 1.08), v(1.07, 43.0, 1.0)] },
+        Case { name: "point up 2", blocks: [(1, 43, 1, stone)], size: POINT, from: v(0.51, 42.5, 0.51), by: v(0.57, 0.57, 0.57), to: [v(1.0, 43.08, 1.08), v(1.08, 43.0, 1.08), v(1.08, 43.08, 1.0)] },
+        Case { name: "nothing there", blocks: [], size: MAN, from: v(0.0, 42.0, 0.0), by: v(0.0, 0.0, 10.0), to: [v(0.0, 42.0, 10.0)] },
+        Case { name: "between two", blocks: [(0, 43, 2, stone), (2, 43, 0, stone)], size: MAN, from: v(0.0, 42.0, 0.0), by: v(10.0, 0.0, 10.0), to: [v(10.0, 42.0, 10.0)] },
+        Case { name: "room +x", blocks: room.clone(), size: MAN, from: v(0.5, 42.0, 0.5), by: v(10.0, 0.0, 0.0), to: [v(0.7, 42.0, 0.5)] },
+        Case { name: "room +y", blocks: room.clone(), size: MAN, from: v(0.5, 42.0, 0.5), by: v(0.0, 10.0, 0.0), to: [v(0.5, 42.05, 0.5)] },
+        Case { name: "room +z", blocks: room.clone(), size: MAN, from: v(0.5, 42.0, 0.5), by: v(0.0, 0.0, 10.0), to: [v(0.5, 42.0, 0.7)] },
+        Case { name: "room -x", blocks: room.clone(), size: MAN, from: v(0.5, 42.0, 0.5), by: v(-10.0, 0.0, 0.0), to: [v(0.3, 42.0, 0.5)] },
+        Case { name: "room -y", blocks: room.clone(), size: MAN, from: v(0.5, 42.0, 0.5), by: v(0.0, -10.0, 0.0), to: [v(0.5, 42.0, 0.5)] },
+        Case { name: "room -z", blocks: room, size: MAN, from: v(0.5, 42.0, 0.5), by: v(0.0, 0.0, -10.0), to: [v(0.5, 42.0, 0.3)] },
+        Case { name: "far", blocks: [], size: MAN, from: v(5.0, 42.0, 5.0), by: v(304.0, 0.0, 0.0), to: [v(309.0, 42.0, 5.0)] },
+        Case { name: "far hit", blocks: [(160, 43, 5, stone)], size: MAN, from: v(5.0, 42.0, 5.0), by: v(304.0, 0.0, 0.0), to: [v(159.7, 42.0, 5.0)] },
+        Case { name: "standing", blocks: [], size: MAN, from: v(5.0, 42.0, 5.0), by: v(0.0, 0.0, 0.0), to: [v(5.0, 42.0, 5.0)] },
+        // Minestom stops here, although the box only touches the block's side. Vanilla passes, and so do we.
+        Case { name: "along a side", blocks: [(1, 43, 1, stone)], size: MAN, from: v(0.0, 42.0, 0.7), by: v(10.0, 0.0, 0.0), to: [v(10.0, 42.0, 0.7)] },
+        Case { name: "out of the loaded chunks", blocks: [], size: MAN, from: v(0.0, 42.0, 40.0), by: v(0.0, 0.0, 20.0), to: [v(0.0, 42.0, 47.7)] },
+    ]
+    let wrong: Vec<str> = []
+    for c in cases {
+        let (s, w) = flat(c.blocks)
+        let form = bloodyhell.Bounds.of(mc.data.Size { width: c.size.0, height: c.size.1, eyes: 0.0 })
+        let r = s.slide(w, form, c.from, c.by)
+        if !c.to.any({ p => close(p, r.at) }) { wrong.push("${c.name}: ${r.at.x} ${r.at.y} ${r.at.z}") }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "a move says what stopped it" {
+    let (s, w) = flat([(-3, 42, 5, mc.block.STONE), (-2, 43, 5, mc.block.STONE)])
+    let form = bloodyhell.Bounds.of(mc.data.SIZES[mc.entity.ZOMBIE.id])
+    let r = s.slide(w, form, v(-2.5, 43.5, 5.5), v(3.0, -10.0, 0.0))
+    assert r.on_ground && r.y == .Some(mc.BlockPos.new(-3, 42, 5)) && r.x == .Some(mc.BlockPos.new(-2, 43, 5)) && r.z.is_none()
+    assert r.at.y == 43.0
+    assert !s.slide(w, form, v(0.0, 50.0, 0.0), v(0.0, -1.0, 0.0)).on_ground
+}
+
+test "it walks up steps, but not up blocks" {
+    let (s, w) = flat([(2, 40, 0, mc.block.STONE_SLAB), (3, 40, 0, mc.block.STONE)])
+    let form = bloodyhell.Bounds.of(mc.data.SIZES[mc.entity.ZOMBIE.id])
+    let low = s.slide(w, form, v(1.5, 40.0, 0.5), v(0.5, -0.08, 0.0), 0.6)
+    assert low.at == v(2.0, 40.5, 0.5) && low.on_ground && low.x.is_none()
+    let top = s.slide(w, form, low.at, v(1.5, -0.08, 0.0), 0.6)
+    assert top.at == v(3.5, 41.0, 0.5)
+    let (s, w) = flat([(2, 40, 0, mc.block.STONE)])
+    assert close(s.slide(w, form, v(1.5, 40.0, 0.5), v(0.5, -0.08, 0.0), 0.6).at, v(1.7, 40.0, 0.5))
+}
+
+struct Range { hits: Vec<bloodyhell.Hit> = [], deny: bool = false, bounce: bool = false }
+
+impl bloodyhell.Game for Range {
+    fn on(mut g: Range, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        if e is .Hit { shot, hit } {
+            g.hits.push(hit)
+            if g.bounce { let _ = s.entities.modify(shot) { x => x.velocity = v(-1.0, 0.0, 0.0) } }
+        }
+        if g.deny { .Deny } else { .Allow }
+    }
+}
+
+priv fn drop(mut s: bloodyhell.Server, w: bloodyhell.WorldId, kind: mc.EntityKind, at: mc.Vec3) -> bloodyhell.EntityId {
+    let id = s.add_entity(kind, w, mc.Pos { at })
+    let _ = s.entities.modify(id) { e => e.motion = .Some(bloodyhell.Motion.of(kind)) }
+    id
+}
+
+const LOST: mc.Vec3 = mc.Vec3 { x: -999.0, y: 0.0, z: 0.0 }
+
+priv fn at(s: bloodyhell.Server, id: bloodyhell.EntityId) -> mc.Vec3 { if s.entities.get_view(id) is .Some(e) { e.pos.at } else { LOST } }
+
+test "a mob falls like vanilla's" {
+    let (s, w) = flat([])
+    let g = Range {}
+    let id = drop(mut s, w, mc.entity.ZOMBIE, v(0.5, 100.0, 0.5))
+    // Vanilla's living entities move by v, and then v = (v - 0.08) * 0.98.
+    let y: f64 = 100.0
+    let speed: f64 = 0.0
+    for _ in 0..40u64 {
+        s.tick(mut g)
+        y += speed
+        speed = (speed - 0.08) * 0.98
+        assert std.f64.abs(at(s, id).y - y) < 1.0e-9
+    }
+    for _ in 0..40u64 { s.tick(mut g) }
+    let e = s.entities.get(id)?
+    assert e.pos.at == v(0.5, 40.0, 0.5) && e.on_ground
+}
+
+test "ice slides farther than stone, and an unloaded chunk stops everything" {
+    let ice: Vec<(i32, i32, i32, mc.Block)> = [(x, 39, 5, mc.block.ICE) for x in 0..30i32]
+    let (s, w) = flat(ice)
+    let g = Range {}
+    let ids = [drop(mut s, w, mc.entity.ITEM, v(0.5, 40.0, 0.5)), drop(mut s, w, mc.entity.ITEM, v(0.5, 40.0, 5.5)), drop(mut s, w, mc.entity.ITEM, v(0.5, 40.0, 100.0))]
+    for _ in 0..2u64 { s.tick(mut g) }
+    for id in ids { let _ = s.entities.modify(id) { e => e.velocity.x = 0.5 } }
+    for _ in 0..200u64 { s.tick(mut g) }
+    // 0.5 / (1 - 0.98 * friction), as every tick keeps that much.
+    assert close(at(s, ids[0]), v(0.5 + 0.5 / (1.0 - 0.98 * 0.6), 40.0, 0.5))
+    assert close(at(s, ids[1]), v(0.5 + 0.5 / (1.0 - 0.98 * 0.98), 40.0, 5.5))
+    assert at(s, ids[2]) == v(0.5, 40.0, 100.0)
+}
+
+test "rays hit the first thing and miss what they start in" {
+    let (s, w) = flat([(5, 41, 0, mc.block.STONE), (3, 41, 0, mc.block.SHORT_GRASS)])
+    let a = s.add_entity(mc.entity.ZOMBIE, w, mc.Pos.new(0.5, 40.0, 0.5))
+    let b = s.add_entity(mc.entity.ZOMBIE, w, mc.Pos.new(8.5, 40.0, 0.5))
+    let c = s.add_entity(mc.entity.ZOMBIE, w, mc.Pos.new(0.5, 40.0, 8.5))
+    let (from, to) = (v(0.5, 41.5, 0.5), v(10.5, 41.5, 0.5))
+    let hit = s.ray(w, from, to) { _ => true }
+    assert hit is .Some(h) && close(h.at, v(5.0, 41.5, 0.5)) && h.face is .West && h.on == .Block { at: mc.BlockPos.new(5, 41, 0) }
+    assert !s.sees(a, b) && s.sees(a, c)
+    let _ = s.set_block(w, mc.BlockPos.new(5, 41, 0), mc.block.AIR)
+    let hit = s.ray(w, from, to) { _ => true }
+    assert hit is .Some(h) && close(h.at, v(8.2, 41.5, 0.5)) && h.on == .Entity { id: b }
+    assert (s.ray(w, from, to) { e => e.id != b }).is_none() && s.sees(a, b)
+    assert s.ray(w, v(0.0 / 0.0, 0.0, 0.0), v(1.0e300, 0.0, 0.0)) { _ => true } is .None
+}
+
+test "a moving box meets entities where Minestom's does" {
+    let (s, w) = flat([])
+    let form = bloodyhell.Bounds.of(mc.data.SIZES[mc.entity.ZOMBIE.id])
+    let id = s.add_entity(mc.entity.ZOMBIE, w, mc.Pos.new(0.0, 42.0, 2.0))
+    let hit = s.hit_entity(w, form.moved(v(0.0, 42.0, 0.0)), v(0.0, 0.0, 4.0)) { _ => true }
+    assert hit is .Some(h) && std.f64.abs(h.part - 0.35) < 1.0e-6 && h.on == .Entity { id }
+    assert (s.hit_entity(w, form.moved(v(0.0, 42.0, 0.0)), v(0.0, 0.0, 1.0)) { _ => true }).is_none()
+}
+
+test "blocks_in finds what a box is in, not what it touches" {
+    let (s, w) = flat([(0, 40, 0, mc.block.LAVA), (1, 40, 0, mc.block.CACTUS)])
+    let form = bloodyhell.Bounds.of(mc.data.SIZES[mc.entity.ZOMBIE.id])
+    assert [b.1.name() for b in s.blocks_in(w, form.moved(v(0.7, 40.0, 0.5)))] == ["lava"]
+    assert s.blocks_in(w, form.moved(v(0.8, 40.0, 0.5))).len() == 2
+}
+
+test "an arrow flies its arc, sticks, and falls when its block goes" {
+    let (s, w) = flat([(5, 40, 0, mc.block.GRASS_BLOCK)])
+    let g = Range {}
+    let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 41.7, 0.5))
+    s.shoot(id, v(5.0, 40.5, 0.5), 1.0)
+    for _ in 0..20u64 { s.tick(mut g) }
+    assert g.hits.len() == 1 && g.hits[0].on == .Block { at: mc.BlockPos.new(5, 40, 0) }
+    assert at(s, id) == g.hits[0].at
+    let _ = s.set_block(w, mc.BlockPos.new(5, 40, 0), mc.block.AIR)
+    for _ in 0..20u64 { s.tick(mut g) }
+    assert g.hits.len() == 2 && at(s, id).y == 40.0
+    // In the open, vanilla's arrow moves by v, and then v = v * 0.99 - (0, 0.05, 0).
+    let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 90.0, 0.5))
+    s.shoot(id, v(9.0, 90.0, 0.5), 3.0)
+    let x: f64 = 0.0
+    let y: f64 = 90.0
+    let start = s.entities.get(id)?.velocity
+    assert std.f64.abs(start.length() - 3.0) < 1.0e-9 && start.y > 0.0
+    let (vx, vy) = (start.x, start.y)
+    for _ in 0..30u64 {
+        s.tick(mut g)
+        x += vx
+        y += vy
+        vx *= 0.99
+        vy = vy * 0.99 - 0.05
+    }
+    assert at(s, id).distance(v(x, y, 0.5)) < 1.0e-9
+}
+
+test "an arrow hits who is in its way, however near, and the game decides what then" {
+    for n in 0..11u64 {
+        let (s, w) = flat([])
+        let g = Range {}
+        let shooter = s.add_entity(mc.entity.SKELETON, w, mc.Pos.new(0.0, 40.0, 0.0))
+        let to = v(1.0 + n.to_f64() * 0.2, 40.0, 0.0)
+        let rabbit = s.add_entity(mc.entity.RABBIT, w, mc.Pos { at: to })
+        let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 41.74, 0.0))
+        s.shoot(id, to, 1.0)
+        for _ in 0..20u64 { s.tick(mut g) }
+        assert g.hits.any({ h => h.on == .Entity { id: rabbit } }) && !g.hits.any({ h => h.on == .Entity { id: shooter } })
+    }
+    let (s, w) = flat([(3, 40, 0, mc.block.STONE), (3, 41, 0, mc.block.STONE)])
+    let g = Range { bounce: true }
+    let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 40.5, 0.5))
+    s.shoot(id, v(4.0, 40.5, 0.5), 2.0)
+    for _ in 0..3u64 { s.tick(mut g) }
+    assert g.hits.len() == 1 && at(s, id).x < 2.5
+    let g = Range { deny: true }
+    let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 40.5, 0.5))
+    s.shoot(id, v(4.0, 40.5, 0.5), 2.0)
+    for _ in 0..3u64 { s.tick(mut g) }
+    assert g.hits.len() > 0 && at(s, id).x > 4.0
+}
+
+test "a shot comes down where it is aimed, near, far, up and down" {
+    for (to, speed) in [(v(8.0, 44.0, 0.5), 1.6f64), (v(10.0, 41.0, 0.5), 1.6), (v(20.0, 41.0, 0.5), 1.6), (v(20.0, 48.0, 0.5), 3.0), (v(15.0, 41.0, 0.5), 1.0)] {
+        let (s, w) = flat([])
+        let g = Range {}
+        for y in -1..2i32 { let _ = s.set_block(w, mc.BlockPos { y: to.y.to_i32() + y, ..to.block() }, mc.block.STONE) }
+        let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 43.0, 0.5))
+        s.shoot(id, to, speed)
+        for _ in 0..60u64 { s.tick(mut g) }
+        assert g.hits.len() == 1 && std.f64.abs(g.hits[0].at.y - to.y) < 1.0 && g.hits[0].at.x == to.x
+    }
+}
+
+test "an arrow shot up comes back to who shot it" {
+    let (s, w) = flat([])
+    let g = Range {}
+    let shooter = s.add_entity(mc.entity.SKELETON, w, mc.Pos.new(0.0, 40.0, 0.0))
+    let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 41.74, 0.0))
+    s.shoot(id, v(0.0, 60.0, 0.0), 1.0)
+    for _ in 0..100u64 { s.tick(mut g) }
+    assert g.hits.len() >= 1 && g.hits[0].on == .Entity { id: shooter }
+}

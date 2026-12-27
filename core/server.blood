@@ -23,6 +23,12 @@ pub struct Server {
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
     next: u32
+    /// How many more places paths may look at in this tick.
+    effort: u32 = EFFORT
+    commands: Shape = Shape.Group([])
+    /// Of the command that is running.
+    outcome: Outcome = Outcome { ok: true, answers: [] }
+    suggested: Vec<Suggestion> = []
     /// When the next tick should start, in nanoseconds.
     due: u64 = 0
 }
@@ -46,6 +52,8 @@ pub enum Update {
     Show { entity: EntityId, at: mc.Pos }
     Hide { entity: EntityId }
     Move { entity: EntityId, from: mc.Pos, to: mc.Pos, on_ground: bool }
+    /// Its velocity became another than its gravity and drag explain.
+    Velocity { entity: EntityId }
     /// Something about how it looks changed: sneaking, its name, being on fire.
     Look { entity: EntityId }
     Swing { entity: EntityId }
@@ -56,6 +64,13 @@ pub enum Update {
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
     Display(Display)
+    /// What this player can type.
+    Commands { words: Vec<Word> }
+    /// What came of their command.
+    Answer { text: mc.Text, ok: bool }
+    /// `number` tells its answer from those to earlier ones.
+    Form { number: u32, form: Form }
+    CloseForm
     Kick { why: mc.Text }
     /// A packet of one edition, already encoded. The other edition skips it.
     Raw { edition: Edition, bytes: Vec<u8> }
@@ -77,16 +92,20 @@ pub fn Server.clear(mut s: Server) {
         p.mail.clear()
         p.sent = false
     }
+    s.outcome = Outcome { ok: true, answers: [] }
 }
 
 pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
 
 pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.ticks += 1
+    s.effort = EFFORT
     let _ = g.on(mut s, .Tick)
+    s.step(mut g)
     s.pass_time()
     s.settle(mut g)
     s.stream(mut g)
+    s.list_commands(mut g)
 }
 
 /// How long to sleep before the next turn. A server that fell behind by more than a second doesn't catch up.
