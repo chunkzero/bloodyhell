@@ -26,6 +26,16 @@ pub enum Event {
     Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// A click on a block. `Deny` also keeps the held block from being placed.
     Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
+    /// Before a click in an inventory does anything. `at` is the slot it is about, `CURSOR` if none.
+    Click { player: EntityId, click: Click, at: Spot }
+    /// After it did. The place to work out what a crafting grid gives.
+    Clicked { player: EntityId, click: Click, at: Spot }
+    /// They threw something out, which is gone unless you put it into the world. `Deny` lets them keep it.
+    Drop { player: EntityId, stack: Stack }
+    /// They closed it. Not raised when the server did.
+    Close { player: EntityId, inventory: InventoryId }
+    /// They used what an inventory's window has besides slots.
+    Input { player: EntityId, inventory: InventoryId, input: Input }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
 }

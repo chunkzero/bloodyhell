@@ -17,11 +17,29 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             s.posed(id, i.inputs.contains(.Sneaking), i.inputs.contains(.Sprinting))
             if i.inputs.contains(.MissedSwing) { s.swing(id) }
             for a in i.block_actions ?? [] { if a.action is .PredictDestroyBlock { s.dig(mut g, id, a.pos) } }
+            if i.request is .Some(r) { l.request(mut s, mut g, id, r) }
         }
         .Animate(a) => if a.action is .Swing { s.swing(id) },
         .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
-        .InventoryTransaction(t) => if t.transaction is .UseItem { use: u, .. } {
-            if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) { s.use_block(mut g, id, u.pos, face) }
+        .InventoryTransaction(t) => match t.transaction {
+            .UseItem { use: u, .. } => if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) {
+                s.use_block(mut g, id, u.pos, face)
+                // The client has already taken one off.
+                if s.players.get_view(id) is .Some(p) { l.window.forget(.Own(p.held)) }
+            },
+            .Normal { actions } => l.throw(mut s, mut g, id, actions),
+            .Mismatch { .. } => for i in 0..36u32 { l.window.forget(.Own(i)) },
+            _ => (),
+        },
+        .ItemStackRequest(r) => for one in r.requests { l.request(mut s, mut g, id, one) },
+        .Interact(i) => if i.action is .OpenInventory { l.open_own(s, id) },
+        .ContainerClose(c) => l.closed(mut s, mut g, id, c.window, c.kind),
+        .VirtualContainerClose(c) => if c.kind is .Closed { l.closed_virtual(mut s, mut g, id, c.session) },
+        .PlayerAction(a) => if a.action is .SwapOffhand && s.players.get_view(id) is .Some(p) {
+            let (at, with): (bloodyhell.Spot, bloodyhell.Spot) = (.Own(p.held), .Own(bloodyhell.OFF_HAND))
+            let _ = s.click(mut g, id, .Swap { at, with })
+            l.window.forget(at)
+            l.window.forget(with)
         },
         .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
         .CommandRequest(c) => s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command }),

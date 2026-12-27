@@ -74,7 +74,7 @@ priv fn Server.place<G: Game>(mut s: Server, mut g: G, id: EntityId, w: WorldId,
     let .Some(block) = mc.Block.find(stack.item.name()) else { return }
     if !s.block(w, at).kind().replaceable || (block.is_solid() && s.is_occupied(w, at)) { return }
     if g.on(mut s, .Place { player: id, at, block }) is .Deny || !s.set_block(w, at, block) { return }
-    if mode is .Survival { s.set_slot(id, slot, Stack { count: stack.count - 1, ..stack }) }
+    if mode is .Survival { s.set_slot(id, slot, stack.counted(stack.count - 1)) }
 }
 
 /// Whether someone stands where a full block would go.

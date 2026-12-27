@@ -11,9 +11,12 @@ pub struct Player {
     /// What they get to see this turn, as places in `Server.updates`.
     pub mail: Vec<u32> = []
     pub mode: GameMode = .Survival
-    /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then the off hand.
+    /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then `OFF_HAND`, then the four of `CRAFTING`,
+    /// `CRAFTED` and `CURSOR`.
     pub slots: Vec<Stack>
     pub held: u32 = 0
+    /// The inventory they look at.
+    pub open: Option<InventoryId> = .None
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
     /// Why they can't join, if someone kicked them before they were in.
@@ -25,15 +28,21 @@ pub struct Player {
     center: mc.ChunkPos = mc.ChunkPos { x: 0, z: 0 }
 }
 
-pub const SLOTS: u64 = 41
+pub const SLOTS: u64 = 47
+
+pub const OFF_HAND: u32 = 40
+
+/// The four slots to craft in next to a player's own inventory.
+pub const CRAFTING: u32 = 41
+
+/// What comes out of them. The game puts it there.
+pub const CRAFTED: u32 = 45
+
+/// What hangs on the mouse while an inventory is open.
+pub const CURSOR: u32 = 46
 
 /// How many chunks a player gets each tick.
 const CHUNK_RATE: u64 = 12
-
-@derive(Copy, Eq)
-pub struct Stack { pub item: mc.Item = mc.item.AIR, pub count: u8 = 0 }
-
-pub fn Stack.is_empty(s: Stack) -> bool { s.count == 0 || s.item == mc.item.AIR }
 
 pub struct Refused { pub why: mc.Text }
 
@@ -54,6 +63,7 @@ pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str
 pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
     let .Some(p) = s.players.get_view(id) else { return }
     let uuid = p.uuid
+    s.detach(id)
     if s.entities.contains(id) {
         let _ = g.on(mut s, .Quit { player: id })
         s.forget_view(id)
@@ -69,6 +79,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
     let uuid = p.uuid
     let first = !s.entities.contains(id)
     if !first {
+        s.detach(id)
         s.forget_view(id)
         s.remove_entity(id)
     }
@@ -97,9 +108,9 @@ pub fn Server.set_mode(mut s: Server, id: EntityId, mode: GameMode) {
 
 pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
     if index.to_u64() >= SLOTS { return }
-    let worn = index >= 36
+    let worn = index >= 36 && index <= OFF_HAND
     let _ = s.players.modify(id) { p =>
-        p.slots[index] = stack
+        p.slots[index] = stack.clone()
         worn = worn || p.held == index
     }
     s.post([id], .Slot { index })
@@ -121,7 +132,7 @@ pub fn Server.set_view(mut s: Server, id: EntityId, view: i32) {
     s.look_from(id, center)
 }
 
-pub fn Player.holding(p: Player) -> Stack { p.slots[p.held] }
+pub fn Player.holding(p: Player) -> Stack { p.slots[p.held].clone() }
 
 /// Starts over with the chunks around a new center: far ones go, missing ones are queued.
 fn Server.look_from(mut s: Server, id: EntityId, center: mc.ChunkPos) {

@@ -42,6 +42,7 @@ struct Link {
     /// How far the client wants to see, in chunks.
     view: i32 = 8
     player: Option<bloodyhell.EntityId> = .None
+    window: Window = Window {}
     /// It got the packet that starts the game.
     entered: bool = false
     /// Block actions to confirm once their outcome was sent.

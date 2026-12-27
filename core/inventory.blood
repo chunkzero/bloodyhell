@@ -1,0 +1,235 @@
+/// Inventories that players open, and moving items in and out of them.
+namespace bloodyhell
+
+@derive(Copy, Eq, Hash)
+pub struct InventoryId { pub raw: u32 }
+
+/// Not tied to a place in the world. What belongs to a chest is for the game to know.
+pub struct Inventory {
+    pub id: InventoryId
+    /// The window it opens as. Bedrock shows furnaces and brewing stands as such and all others as a chest with this
+    /// many slots, so what `Status` says about those isn't seen there.
+    pub kind: mc.Menu
+    pub title: mc.Text
+    pub slots: Vec<Stack>
+    pub status: Status = .Plain
+    /// Who has it open.
+    pub viewers: Vec<EntityId> = []
+}
+
+/// What a window shows besides its slots.
+pub enum Status {
+    Plain
+    /// In ticks.
+    Furnace { fuel: i16, full_fuel: i16, done: i16, needed: i16 }
+    /// `left` counts down from 400 ticks, and `fuel` from 20.
+    Brewing { left: i16, fuel: i16 }
+    /// Three offers.
+    Enchanting { offers: Vec<Offer>, seed: i16 = 0 }
+    Beacon { level: i16, primary: Option<mc.Effect> = .None, secondary: Option<mc.Effect> = .None }
+    Anvil { cost: i16 }
+    /// The page of a lectern, the recipe of a stonecutter, the pattern of a loom.
+    Chosen { index: i16 }
+    Merchant { trades: Vec<Trade>, level: i32 = 0, xp: i32 = 0 }
+}
+
+/// `cost` is in levels, and 0 for no offer. `hint` is the one enchantment it tells about.
+pub struct Offer { pub cost: i16 = 0, pub hint: Option<(mc.Enchantment, u8)> = .None }
+
+pub struct Trade { pub give: Stack, pub also: Stack = Stack {}, pub get: Stack, pub uses: i32 = 0, pub max_uses: i32 = 12, pub xp: i32 = 0 }
+
+/// Only Java clients have these windows.
+pub enum Input {
+    /// An offer, recipe or pattern, or a lectern's page button.
+    Button { index: i32 }
+    /// Typed into an anvil.
+    Rename { name: str }
+    Trade { index: i32 }
+    Beacon { primary: Option<mc.Effect>, secondary: Option<mc.Effect> }
+}
+
+/// Slots by `mc.Menu`, and which one only gives.
+const SIZE: [u8; 26] = [9, 18, 27, 36, 45, 54, 9, 9, 27, 3, 1, 3, 5, 10, 2, 3, 3, 5, 1, 4, 3, 27, 4, 3, 3, 2]
+
+const RESULT: [u8; 26] = [99, 99, 99, 99, 99, 99, 99, 99, 99, 2, 99, 2, 99, 0, 99, 2, 2, 99, 99, 3, 2, 99, 3, 2, 2, 1]
+
+fn result_slot(kind: mc.Menu) -> u32 { RESULT[kind.id].to_u32() }
+
+/// Stays until `remove_inventory`, whether anyone looks or not.
+pub fn Server.add_inventory(mut s: Server, kind: mc.Menu, title: mc.Text) -> InventoryId {
+    let id = InventoryId { raw: s.next }
+    s.next += 1
+    s.inventories.insert(id, Inventory { id, kind, title: title.clone(), slots: Vec.filled(SIZE[kind.id].to_u64(), Stack {}) })
+    id
+}
+
+pub fn Server.remove_inventory(mut s: Server, id: InventoryId) {
+    let .Some(i) = s.inventories.get_view(id) else { return }
+    for v in i.viewers.clone() { s.close(v) }
+    let _ = s.inventories.remove(id)
+}
+
+/// Shows an inventory to a player, in place of the one they had open.
+pub fn Server.open(mut s: Server, player: EntityId, id: InventoryId) {
+    if !s.inventories.contains(id) || !s.players.contains(player) { return }
+    s.detach(player)
+    let _ = s.inventories.modify(id) { i => i.viewers.push(player) }
+    let _ = s.players.modify(player) { p => p.open = .Some(id) }
+    s.post([player], .Open { inventory: id })
+}
+
+/// What was on their cursor goes back into their slots as far as it fits.
+pub fn Server.close(mut s: Server, player: EntityId) {
+    let .Some(id) = s.detach(player) else { return }
+    s.post([player], .Close { inventory: id })
+    s.stow(player)
+}
+
+pub fn Server.set_item(mut s: Server, id: InventoryId, index: u32, stack: Stack) {
+    let viewers: Vec<EntityId> = []
+    let _ = s.inventories.modify(id) { i =>
+        if index.to_u64() < i.slots.len() {
+            i.slots[index] = stack.clone()
+            viewers = i.viewers.clone()
+        }
+    }
+    s.post(viewers, .Item { inventory: id, index })
+}
+
+pub fn Server.set_status(mut s: Server, id: InventoryId, status: Status) {
+    let viewers: Vec<EntityId> = []
+    let _ = s.inventories.modify(id) { i =>
+        i.status = status.clone()
+        viewers = i.viewers.clone()
+    }
+    s.post(viewers, .Status { inventory: id })
+}
+
+/// Opens it again for those who look at it, because clients can't change a title.
+pub fn Server.set_title(mut s: Server, id: InventoryId, title: mc.Text) {
+    let viewers: Vec<EntityId> = []
+    let _ = s.inventories.modify(id) { i =>
+        i.title = title.clone()
+        viewers = i.viewers.clone()
+    }
+    s.post(viewers, .Open { inventory: id })
+}
+
+/// Front ends call this when a player closed what they had open, or only their own inventory.
+pub fn Server.closed<G: Game>(mut s: Server, mut g: G, player: EntityId) {
+    let open = s.detach(player)
+    s.stow(player)
+    for index in CRAFTING..=CURSOR {
+        let .Some(p) = s.players.get_view(player) else { return }
+        let stack = p.slots[index].clone()
+        if stack.is_empty() || index == CRAFTED { continue }
+        if g.on(mut s, .Drop { player, stack }) is .Allow { s.set_slot(player, index, Stack {}) }
+    }
+    if open is .Some(inventory) { let _ = g.on(mut s, .Close { player, inventory }) }
+}
+
+/// Front ends call this for what a client does in a window besides clicking slots.
+pub fn Server.input<G: Game>(mut s: Server, mut g: G, player: EntityId, move input: Input) {
+    let .Some(p) = s.players.get_view(player) else { return }
+    if p.open is .Some(inventory) { let _ = g.on(mut s, .Input { player, inventory, input }) }
+}
+
+/// Forgets what a player has open, without telling them.
+fn Server.detach(mut s: Server, player: EntityId) -> Option<InventoryId> {
+    let open: Option<InventoryId> = .None
+    let _ = s.players.modify(player) { p => open = std.mem.replace(mut p.open, .None) }
+    if open is .Some(id) { let _ = s.inventories.modify(id) { i => i.viewers.retain { v => v != player } } }
+    open
+}
+
+/// Puts what is on the cursor and in the crafting slots back.
+priv fn Server.stow(mut s: Server, player: EntityId) {
+    for index in [CURSOR, CRAFTING, CRAFTING + 1, CRAFTING + 2, CRAFTING + 3] {
+        let .Some(p) = s.players.get_view(player) else { return }
+        let stack = p.slots[index].clone()
+        if stack.is_empty() { continue }
+        let kept = s.give(.Player(player), stack, stack.count.to_u32())
+        s.set_slot(player, index, stack.counted(stack.count - kept.to_u8()))
+    }
+}
+
+/// Whose slots to change. A player's are the hotbar and the 27 above it.
+@derive(Copy, Eq)
+pub enum Owner { Player(EntityId), Inventory(InventoryId) }
+
+/// Adds this many, first to stacks that have room and then to empty slots, and returns how many fit. With `whole` it
+/// is all or none.
+pub fn Server.give(mut s: Server, to: Owner, stack: Stack, count: u32, whole: bool = false) -> u32 {
+    let slots = s.slots_of(to)
+    let n = add(mut slots, stack, count)
+    if whole && n < count { return 0 }
+    s.put_slots(to, slots)
+    n
+}
+
+/// Removes this many that match, and returns how many there were. With `whole` it is all or none.
+pub fn Server.take(mut s: Server, from: Owner, stack: Stack, count: u32, whole: bool = false) -> u32 {
+    let slots = s.slots_of(from)
+    let n = remove(mut slots, stack, count)
+    if whole && n < count { return 0 }
+    s.put_slots(from, slots)
+    n
+}
+
+/// Takes one thing and gives another, or changes nothing and returns false if either can't be done in full.
+pub fn Server.trade(mut s: Server, with: Owner, take: Stack, give: Stack) -> bool {
+    let slots = s.slots_of(with)
+    if remove(mut slots, take, take.count.to_u32()) < take.count.to_u32() || add(mut slots, give, give.count.to_u32()) < give.count.to_u32() { return false }
+    s.put_slots(with, slots)
+    true
+}
+
+/// How many of these there are.
+pub fn Server.count(s: Server, of: Owner, stack: Stack) -> u32 {
+    let n: u32 = 0
+    for x in s.slots_of(of) { if x.matches(stack) { n += x.count.to_u32() } }
+    n
+}
+
+priv fn Server.slots_of(s: Server, o: Owner) -> Vec<Stack> {
+    match o {
+        .Player(id) => if s.players.get_view(id) is .Some(p) { std.slice.to_vec(p.slots[0..36]) } else { [] },
+        .Inventory(id) => if s.inventories.get_view(id) is .Some(i) { i.slots.clone() } else { [] },
+    }
+}
+
+priv fn Server.put_slots(mut s: Server, o: Owner, slots: Vec<Stack>) {
+    let old = s.slots_of(o)
+    for i in 0..slots.len() {
+        if slots[i] == old[i] { continue }
+        match o { .Player(id) => s.set_slot(id, i.to_u32(), slots[i]), .Inventory(id) => s.set_item(id, i.to_u32(), slots[i]) }
+    }
+}
+
+priv fn add(mut slots: Vec<Stack>, stack: Stack, count: u32) -> u32 {
+    if stack.item == mc.item.AIR { return 0 }
+    let left = count
+    for empty in [false, true] {
+        for i in 0..slots.len() {
+            let here = slots[i].count.to_u32()
+            let limit = stack.limit().to_u32()
+            if left == 0 || slots[i].is_empty() != empty || (!empty && (!slots[i].matches(stack) || here >= limit)) { continue }
+            let had = if empty { 0 } else { here }
+            let n = std.num.min(left, limit - had)
+            slots[i] = stack.counted((had + n).to_u8())
+            left -= n
+        }
+    }
+    count - left
+}
+
+priv fn remove(mut slots: Vec<Stack>, stack: Stack, count: u32) -> u32 {
+    let left = count
+    for i in 0..slots.len() {
+        if left == 0 || slots[i].is_empty() || !slots[i].matches(stack) { continue }
+        let n = std.num.min(left, slots[i].count.to_u32())
+        slots[i] = stack.counted(slots[i].count - n.to_u8())
+        left -= n
+    }
+    count - left
+}

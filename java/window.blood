@@ -1,0 +1,225 @@
+/// The window a Java client has open, and its clicks.
+namespace java
+
+/// The client guesses what a click does and says what it thinks changed. Slots it got right aren't sent again.
+struct Window {
+    /// 0 is the player's own.
+    id: i32 = 0
+    size: u32 = 0
+    /// Counts what was sent. A client that hasn't seen the last of it guessed from something old.
+    state: i32 = 0
+    /// Slots that changed this turn, and what the client is known to show in some.
+    dirty: Vec<bloodyhell.Spot> = []
+    agreed: Map<bloodyhell.Spot, bloodyhell.Stack> = Map.new()
+    drag: Vec<bloodyhell.Spot> = []
+    /// What it points at in a bundle.
+    picked: Option<(bloodyhell.Spot, u32)> = .None
+}
+
+const HAND: bloodyhell.Spot = .Own(bloodyhell.CURSOR)
+
+/// The slots of an open window come first, then the player's 27 and the hotbar. In their own window armor starts with
+/// the helmet at 5, and the off hand is 45.
+fn Window.spot(w: Window, i: i32) -> Option<bloodyhell.Spot> {
+    if i < 0 { return .None }
+    let i = i.to_u32()
+    if w.id != 0 {
+        if i < w.size { return .Some(.Window(i)) }
+        let at = i - w.size
+        return if at < 27 { .Some(.Own(at + 9)) } else if at < 36 { .Some(.Own(at - 27)) } else { .None }
+    }
+    .Some(.Own(if i == 0 { bloodyhell.CRAFTED } else if i < 5 { bloodyhell.CRAFTING + i - 1 } else if i < 9 { 44 - i } else if i < 36 { i } else if i < 45 { i - 36 } else if i == 45 { bloodyhell.OFF_HAND } else { return .None }))
+}
+
+/// Where a spot is, as a window and its slot. The client also takes slots of its own window while another is open.
+priv fn Window.place(w: Window, at: bloodyhell.Spot) -> (i32, i32) {
+    match at {
+        .Window(i) => (w.id, i.to_i32()),
+        .Own(i) if w.id != 0 && i < 36 => (w.id, (w.size + (if i < 9 { i + 27 } else { i - 9 })).to_i32()),
+        .Own(i) => (0, (if i < 9 { i + 36 } else if i < 36 { i } else if i < 40 { 44 - i } else if i == bloodyhell.OFF_HAND { 45 } else if i == bloodyhell.CRAFTED { 0 } else { i - bloodyhell.CRAFTING + 1 }).to_i32()),
+    }
+}
+
+priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Spot) -> bloodyhell.Stack {
+    let .Some(p) = s.players.get_view(id) else { return bloodyhell.Stack {} }
+    match at {
+        .Own(i) => p.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {},
+        .Window(i) => if p.open is .Some(open) && s.inventories.get_view(open) is .Some(w) { w.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {} } else { bloodyhell.Stack {} },
+    }
+}
+
+/// Another window opens, or none. What is still to be sent of the player's own slots stays.
+fn Window.turn(mut w: Window, id: i32 = 0, size: u32 = 0) {
+    w.dirty.retain { at => at is .Own(_) }
+    w = Window { id, size, state: w.state, dirty: std.mem.take(mut w.dirty) }
+}
+
+fn Link.show_window(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let items: Vec<java.wire.Slot> = []
+    while l.window.spot(items.len().to_i32()) is .Some(at) { items.push(slot(look(s, id, at))) }
+    // The client's lectern has a book and nothing else, and it can't take more.
+    if l.window.size == 1 && s.players.get_view(id) is .Some(p) && p.open is .Some(i) && s.inventories.get_view(i) is .Some(i) && i.kind == mc.menu.LECTERN { items.truncate(1) }
+    l.window.state += 1
+    l.send(java.wire.server.ContainerSetContent { container: l.window.id, state: l.window.state, items, carried: slot(look(s, id, HAND)) })
+}
+
+fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, inventory: bloodyhell.InventoryId) {
+    let .Some(i) = s.inventories.get_view(inventory) else { return }
+    // It may have been closed again this turn.
+    if !i.viewers.contains(id) { return }
+    l.window.turn((inventory.raw % 1_000_000).to_i32() + 1, i.slots.len().to_u32())
+    l.send(java.wire.server.OpenScreen { container: l.window.id, kind: i.kind.id.to_i32(), title: i.title.clone() })
+    l.show_window(s, id)
+    l.show_status(s, inventory)
+}
+
+fn Link.close(mut l: Link) {
+    if l.window.id == 0 { return }
+    l.send(java.wire.server.ContainerClose { container: l.window.id })
+    l.window.turn()
+}
+
+/// Sends the slots that changed, unless the client already shows them right.
+fn Link.show_slots(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let agreed = std.mem.replace(mut l.window.agreed, Map.new())
+    for at in std.mem.take(mut l.window.dirty) {
+        let now = look(s, id, at)
+        if agreed.get_view(at) is .Some(a) && a == now { continue }
+        // Once is enough.
+        agreed.insert(at, now.clone())
+        if at == HAND {
+            l.send(java.wire.server.SetCursorItem { item: slot(now) })
+            continue
+        }
+        let (container, i) = l.window.place(at)
+        l.window.state += 1
+        l.send(java.wire.server.ContainerSetSlot { container, state: l.window.state, slot: i.to_i16(), item: slot(now) })
+    }
+}
+
+fn Link.show_status(mut l: Link, s: bloodyhell.Server, inventory: bloodyhell.InventoryId) {
+    let .Some(i) = s.inventories.get_view(inventory) else { return }
+    let container = l.window.id
+    let values: Vec<i16> = match i.status {
+        .Plain => [],
+        .Furnace { fuel, full_fuel, done, needed } => [fuel, full_fuel, done, needed],
+        .Brewing { left, fuel } => [left, fuel],
+        .Enchanting { offers, seed } => {
+            let (cost, hint, level): ([i16; 3], [i16; 3], [i16; 3]) = ([0, 0, 0], [-1, -1, -1], [-1, -1, -1])
+            for n in 0..std.num.min(offers.len(), 3) {
+                cost[n] = offers[n].cost
+                if offers[n].hint is .Some(h) {
+                    hint[n] = h.0.id.to_i16()
+                    level[n] = h.1.to_i16()
+                }
+            }
+            [cost[0], cost[1], cost[2], seed, hint[0], hint[1], hint[2], level[0], level[1], level[2]]
+        }
+        .Beacon { level, primary, secondary } => [level, effect_value(primary), effect_value(secondary)],
+        .Anvil { cost } => [cost],
+        .Chosen { index } => [index],
+        .Merchant { trades, level, xp } => {
+            let offers = [java.wire.Trade {
+                cost: trade_cost(t.give), result: slot(t.get), extra_cost: if t.also.is_empty() { .None } else { .Some(trade_cost(t.also)) },
+                out_of_stock: t.uses >= t.max_uses, uses: t.uses, max_uses: t.max_uses, xp: t.xp,
+            } for t in trades]
+            return l.send(java.wire.server.MerchantOffers { container, offers, level, xp, show_progress: level > 0 })
+        }
+    }
+    for n in 0..values.len() { l.send(java.wire.server.ContainerSetData { container, property: n.to_i16(), value: values[n] }) }
+}
+
+priv fn effect_value(e: Option<mc.Effect>) -> i16 { if e is .Some(e) { e.id.to_i16() + 1 } else { 0 } }
+
+fn effect(id: Option<i32>) -> Option<mc.Effect> { mc.Effect.from_id(id?.to_i64()) }
+
+priv fn trade_cost(s: bloodyhell.Stack) -> java.wire.TradeCost { java.wire.TradeCost { item: s.item.id.to_i32(), count: s.count.to_i32(), components: wire_stack(s).components } }
+
+fn Link.click<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, c: java.wire.client.ContainerClick) {
+    if c.container != l.window.id { return }
+    let current = c.state == l.window.state
+    if l.read_click(c) is .Some(click) { let _ = s.click(mut g, id, click) }
+    // The game may have opened or closed something, or the player is gone.
+    for n in c.changed { if l.window.spot(n.slot.to_i32()) is .Some(at) { l.compare(at, look(s, id, at), n.item, current) } }
+    l.compare(HAND, look(s, id, HAND), c.carried, current)
+}
+
+priv fn Link.read_click(mut l: Link, c: java.wire.client.ContainerClick) -> Option<bloodyhell.Click> {
+    let at = l.window.spot(c.slot.to_i32())
+    let button = c.button.to_i32()
+    .Some(match c.kind {
+        .Pickup if c.slot == -999 => .Drop { at: HAND, count: if button == 0 { 255 } else { 1 } },
+        .Pickup if button == 1 => if l.window.picked is .Some((bundle, index)) && at == .Some(bundle) { .Unpack { at: bundle, index } } else { .Right { at: at? } },
+        .Pickup => .Left { at: at? },
+        .QuickMove => .Shift { at: at? },
+        .Swap if button == 40 || (button >= 0 && button < 9) => .Swap { at: at?, with: .Own(button.to_u32()) },
+        .Clone => .Clone { at: at? },
+        .Throw => .Drop { at: at?, count: if button == 0 { 1 } else { 255 } },
+        .PickupAll => .Gather,
+        // Three messages: that it starts, one for each slot, and that it is over.
+        .QuickCraft => match button & 3 {
+            1 => {
+                let at = at?
+                if l.window.drag.len() < 128 && !l.window.drag.contains(at) { l.window.drag.push(at) }
+                return .None
+            }
+            2 => .Drag { over: std.mem.take(mut l.window.drag), share: match button >> 2 { 0 => .Evenly, 1 => .One, _ => .Full } },
+            _ => {
+                l.window.drag.clear()
+                return .None
+            }
+        },
+        _ => return .None,
+    })
+}
+
+/// Components come as hashes, so a stack that has any is always sent again.
+priv fn Link.compare(mut l: Link, at: bloodyhell.Spot, now: bloodyhell.Stack, claim: Option<java.wire.HashedStack>, current: bool) {
+    let same = match claim {
+        .Some(c) => !now.is_empty() && now.extra.is_none() && c.added.is_empty() && c.removed.is_empty() && c.item == now.item.id.to_i32() && c.count == now.count.to_i32(),
+        .None => now.is_empty(),
+    }
+    if same && current { l.window.agreed.insert(at, now.clone()) } else {
+        let _ = l.window.agreed.remove(at)
+        l.window.dirty.push(at)
+    }
+}
+
+/// Creative clients say what they want in a slot of their own window. Slot -1 throws it out.
+fn Link.create<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, c: java.wire.client.SetCreativeModeSlot) {
+    let stack = stack(c.item)
+    if c.slot < 0 {
+        if s.click(mut g, id, .Create { at: HAND, stack }) && !s.click(mut g, id, .Drop { at: HAND, count: 255 }) { s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack {}) }
+        return
+    }
+    let .Some(at) = (Window {}).spot(c.slot.to_i32()) else { return }
+    let _ = s.click(mut g, id, .Create { at, stack: stack.clone() })
+    if look(s, id, at) == stack { l.window.agreed.insert(at, stack) } else { l.window.dirty.push(at) }
+}
+
+/// The keys that work without a window.
+fn Link.held_action<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: java.wire.DigAction) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let at = bloodyhell.Spot.Own(p.held)
+    let click: bloodyhell.Click = match a {
+        .DropItem => .Drop { at, count: 1 },
+        .DropStack => .Drop { at, count: 255 },
+        .SwapHands => .Swap { at, with: .Own(bloodyhell.OFF_HAND) },
+        _ => return,
+    }
+    if !s.click(mut g, id, click) {
+        l.window.dirty.push(at)
+        l.window.dirty.push(.Own(bloodyhell.OFF_HAND))
+    }
+}
+
+test "window slots go both ways" {
+    for w in [Window {}, Window { id: 7, size: 27 }] {
+        let n: i32 = 0
+        while w.spot(n) is .Some(at) {
+            assert w.place(at) == (w.id, n)
+            n += 1
+        }
+        assert n == (if w.id == 0 { 46 } else { 63 }) && w.spot(-999) is .None
+    }
+}

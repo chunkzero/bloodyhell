@@ -1,0 +1,175 @@
+namespace bloodyhell.tests
+
+/// Notes what happens, and refuses to let go of what it is told to keep.
+struct Desk { world: bloodyhell.WorldId, log: Vec<str>, locked: Option<bloodyhell.Spot>, keep: bool }
+
+impl bloodyhell.Game for Desk {
+    fn on(mut g: Desk, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5)),
+            .Click { at, .. } => if g.locked == .Some(at) { return .Deny },
+            .Drop { stack, .. } => {
+                if g.keep { return .Deny }
+                g.log.push("drop ${stack.count} ${stack.item.name()}")
+            }
+            .Close { .. } => g.log.push("close"),
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+const STONE: mc.Item = mc.item.STONE
+
+const HAND: bloodyhell.Spot = .Own(bloodyhell.CURSOR)
+
+priv fn sit(mut s: bloodyhell.Server) -> (Desk, bloodyhell.EntityId, bloodyhell.InventoryId) {
+    let g = Desk { world: s.add_world(bloodyhell.World {}), log: [], locked: .None, keep: false }
+    let id = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
+    let chest = s.add_inventory(mc.menu.GENERIC_9X1, mc.Text.of("Chest"))
+    s.open(id, chest)
+    (g, id, chest)
+}
+
+/// What is in a slot, as `3 stone`.
+priv fn at(s: bloodyhell.Server, id: bloodyhell.EntityId, spot: bloodyhell.Spot) -> str {
+    let .Some(p) = s.players.get_view(id) else { return "nobody" }
+    let stack = match spot {
+        .Own(i) => p.slots[i].clone(),
+        .Window(i) => if p.open is .Some(open) && s.inventories.get_view(open) is .Some(w) { w.slots[i].clone() } else { bloodyhell.Stack {} },
+    }
+    if stack.is_empty() { "" } else { "${stack.count} ${stack.item.name()}" }
+}
+
+test "buttons pick up, put down, split and swap" {
+    let s = bloodyhell.Server.new()
+    let (g, id, chest) = sit(mut s)
+    s.set_item(chest, 0, bloodyhell.Stack.of(STONE, 7))
+    assert s.click(mut g, id, .Right { at: .Window(0) })
+    assert at(s, id, HAND) == "4 stone" && at(s, id, .Window(0)) == "3 stone"
+    assert s.click(mut g, id, .Right { at: .Window(1) }) && at(s, id, .Window(1)) == "1 stone"
+    assert s.click(mut g, id, .Left { at: .Window(0) })
+    assert at(s, id, .Window(0)) == "6 stone" && at(s, id, HAND) == ""
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT, 2))
+    assert s.click(mut g, id, .Left { at: .Own(0) }) && s.click(mut g, id, .Left { at: .Window(0) })
+    assert at(s, id, HAND) == "6 stone" && at(s, id, .Window(0)) == "2 dirt"
+    assert s.click(mut g, id, .Swap { at: .Window(0), with: .Own(3) }) && at(s, id, .Own(3)) == "2 dirt"
+    // A double click takes all that are alike.
+    assert s.click(mut g, id, .Gather) && at(s, id, HAND) == "7 stone" && at(s, id, .Window(1)) == ""
+}
+
+test "a shift click fills stacks first and starts at the end of the hotbar" {
+    let s = bloodyhell.Server.new()
+    let (g, id, chest) = sit(mut s)
+    s.set_item(chest, 0, bloodyhell.Stack.of(STONE, 10))
+    s.set_slot(id, 12, bloodyhell.Stack.of(STONE, 60))
+    assert s.click(mut g, id, .Shift { at: .Window(0) })
+    assert at(s, id, .Own(12)) == "64 stone" && at(s, id, .Own(8)) == "6 stone"
+    assert s.click(mut g, id, .Shift { at: .Own(12) }) && at(s, id, .Window(0)) == "64 stone"
+    s.close(id)
+    s.set_slot(id, 20, bloodyhell.Stack.of(mc.item.DIAMOND_HELMET))
+    assert s.click(mut g, id, .Shift { at: .Own(20) }) && at(s, id, .Own(39)) == "1 diamond_helmet"
+    // Stone can't be worn.
+    assert !s.click(mut g, id, .Swap { at: .Own(39), with: .Own(8) })
+}
+
+test "a drag shares what is held" {
+    let s = bloodyhell.Server.new()
+    let (g, id, _) = sit(mut s)
+    s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack.of(STONE, 10))
+    let over: Vec<bloodyhell.Spot> = [.Window(0), .Window(1), .Own(9)]
+    assert s.click(mut g, id, .Drag { over: over.clone(), share: .Evenly })
+    assert at(s, id, .Own(9)) == "3 stone" && at(s, id, HAND) == "1 stone"
+    assert !s.click(mut g, id, .Drag { over: over.clone(), share: .Full })
+    s.set_mode(id, .Creative)
+    assert s.click(mut g, id, .Drag { over: over.clone(), share: .Full }) && at(s, id, .Window(1)) == "64 stone" && at(s, id, HAND) == "1 stone"
+}
+
+test "nothing a client claims goes beyond the slots or its mode" {
+    let s = bloodyhell.Server.new()
+    let (g, id, chest) = sit(mut s)
+    s.set_item(chest, 0, bloodyhell.Stack.of(STONE, 5))
+    for c in [bloodyhell.Click.Left { at: .Window(9) }, .Shift { at: .Own(900) }, .Swap { at: .Window(0), with: .Own(77) }, .Move { from: .Window(0), to: .Own(0), count: 6 },
+        .Move { from: .Window(0), to: .Window(0), count: 1 }, .Clone { at: .Window(0) }, .Create { at: .Own(0), stack: bloodyhell.Stack.of(STONE) },
+        .Destroy { at: .Window(0), count: 1 }, .Unpack { at: .Window(0), index: 4 }, .Drag { over: [], share: .Evenly }] { assert !s.click(mut g, id, c) }
+    assert at(s, id, .Window(0)) == "5 stone" && at(s, id, .Own(0)) == ""
+    g.locked = .Some(.Window(0))
+    assert !s.click(mut g, id, .Move { from: .Window(0), to: HAND, count: 5 })
+    // A result can be taken but nothing can be put there.
+    let furnace = s.add_inventory(mc.menu.FURNACE, mc.Text.of("Furnace"))
+    s.open(id, furnace)
+    s.set_item(furnace, 2, bloodyhell.Stack.of(STONE, 5))
+    assert s.click(mut g, id, .Left { at: .Window(2) }) && at(s, id, HAND) == "5 stone"
+    assert !s.click(mut g, id, .Left { at: .Window(2) })
+}
+
+test "what is thrown out is the game's, and closing gives back what is held" {
+    let s = bloodyhell.Server.new()
+    let (g, id, chest) = sit(mut s)
+    s.set_item(chest, 0, bloodyhell.Stack.of(STONE, 5))
+    assert s.click(mut g, id, .Drop { at: .Window(0), count: 1 }) && g.log == ["drop 1 stone"]
+    g.keep = true
+    assert !s.click(mut g, id, .Drop { at: .Window(0), count: 255 }) && at(s, id, .Window(0)) == "4 stone"
+    assert s.click(mut g, id, .Left { at: .Window(0) })
+    s.closed(mut g, id)
+    assert at(s, id, .Own(0)) == "4 stone" && at(s, id, HAND) == "" && g.log == ["drop 1 stone", "close"]
+    assert s.inventories.get_view(chest) is .Some(i) && i.viewers.is_empty()
+    // With no room left it is thrown out.
+    g.keep = false
+    for i in 0..36u32 { s.set_slot(id, i, bloodyhell.Stack.of(mc.item.DIRT, 64)) }
+    s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack.of(STONE, 4))
+    s.closed(mut g, id)
+    assert at(s, id, HAND) == "" && g.log.len() == 3 && g.log[2] == "drop 4 stone"
+}
+
+test "bundles take in and give out" {
+    let s = bloodyhell.Server.new()
+    let (g, id, chest) = sit(mut s)
+    s.set_item(chest, 0, bloodyhell.Stack.of(mc.item.BUNDLE))
+    s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack.of(STONE, 40))
+    assert s.click(mut g, id, .Left { at: .Window(0) }) && at(s, id, HAND) == ""
+    s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack.of(mc.item.ENDER_PEARL, 16))
+    assert s.click(mut g, id, .Left { at: .Window(0) }) && at(s, id, HAND) == "10 ender_pearl"
+    assert !s.click(mut g, id, .Left { at: .Window(0) })
+    s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack {})
+    assert s.click(mut g, id, .Unpack { at: .Window(0), index: 1 }) && at(s, id, HAND) == "40 stone"
+    s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack {})
+    assert s.click(mut g, id, .Right { at: .Window(0) }) && at(s, id, HAND) == "6 ender_pearl"
+}
+
+test "transactions are whole or not at all" {
+    let s = bloodyhell.Server.new()
+    let (_, id, chest) = sit(mut s)
+    let stone = bloodyhell.Stack.of(STONE)
+    let box = bloodyhell.Owner.Inventory(chest)
+    assert s.give(box, stone, 9 * 64 - 10) == 566 && s.give(box, stone, 11, true) == 0
+    assert s.give(box, stone, 11) == 10 && s.count(box, stone) == 576
+    assert s.take(box, stone, 600, true) == 0 && s.take(box, stone, 70) == 70
+    assert !s.trade(box, stone, bloodyhell.Stack.of(mc.item.DIRT, 99)) && s.count(box, stone) == 506
+    assert s.trade(box, bloodyhell.Stack.of(STONE, 6), bloodyhell.Stack.of(mc.item.DIRT, 3)) && s.count(box, stone) == 500
+    let named = stone.clone().with { x => x.name = .Some(mc.Text.of("Rock")) }
+    assert s.give(.Player(id), named, 1) == 1 && s.give(.Player(id), stone, 1) == 1 && at(s, id, .Own(1)) == "1 stone"
+}
+
+test "a stack survives being saved" {
+    let plain = bloodyhell.Stack.of(STONE, 3)
+    assert bloodyhell.Stack.from_nbt(plain.to_nbt()) == .Some(plain.clone()) && plain.clone().with { x => x.damage = 0 } == plain
+    let s = plain.clone().with { x =>
+        x.name = .Some(mc.Text.of("Rock").colored(0xff0000))
+        x.lore = [mc.Text.of("Old"), mc.Text.of("Heavy").bolded()]
+        x.enchantments = [(mc.enchantment.SHARPNESS, 5)]
+        x.damage = 7
+        x.unbreakable = true
+        x.glint = .Some(false)
+        x.color = .Some(0xabcdef)
+        x.limit = .Some(5)
+        x.model = .Some("a:b")
+        x.model_data = bloodyhell.ModelData { floats: [1.5], flags: [true, false], strings: ["x"], colors: [-1] }
+        x.food = .Some(bloodyhell.Food { nutrition: 4, saturation: 2.5, always: true })
+        x.tool = .Some(bloodyhell.Tool { rules: [bloodyhell.ToolRule { blocks: [mc.block.DIRT], speed: 9.0 }], speed: 2.0, wear: 3 })
+        x.modifiers = [bloodyhell.ItemModifier { attribute: mc.attribute.ATTACK_DAMAGE, id: "a:c", amount: 3.0, how: .MultiplyTotal, worn: .Head }]
+        x.contents = [bloodyhell.Stack.of(mc.item.DIRT, 2)]
+        x.data = .Some(.Compound([("owner", .Int(3))]))
+    }
+    assert bloodyhell.Stack.from_nbt(s.to_nbt()) == .Some(s.clone()) && s.limit() == 5
+}
