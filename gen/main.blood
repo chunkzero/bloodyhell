@@ -8,7 +8,7 @@ struct Input { file: str, sha256: str, url: str }
 
 const JAVA: str = "26.4.1"
 
-const INPUTS: [Input; 18] = [
+const INPUTS: [Input; 19] = [
     Input {
         file: "server.jar",
         sha256: "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
@@ -75,6 +75,11 @@ const INPUTS: [Input; 18] = [
         url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/biomes.json",
     },
     Input {
+        file: "minestom_metadata.java",
+        sha256: "53710128ad35e1645cbc9699c865a45ad46d881a76f7da1a3130d63bbe659cd0",
+        url: "https://raw.githubusercontent.com/Minestom/Minestom/c811ef8a4038622a862f1f5687f20a430ab99e9d/src/main/java/net/minestom/server/entity/MetadataDef.java",
+    },
+    Input {
         file: "geyser_sounds.json",
         sha256: "fd5127bc30f0a7b1e1f09d3463147848442234763e9426d21961c7046635617c",
         url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/sounds.json",
@@ -126,6 +131,7 @@ priv fn run() needs { std.sys.Host, http.Client } fails { Bad, std.sys.IoError, 
     schema("java/wire/java.schema", "java/wire/generated", ids)?
     schema("bedrock/wire/bedrock.schema", "bedrock/wire/generated", .Null)?
     data()?
+    details()?
 }
 
 priv fn fetch(i: Input) needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Bad, std.sys.IoError } {

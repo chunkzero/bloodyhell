@@ -60,7 +60,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs; the custom biome is untested |
 | Game rules | Typed rules sent to the client | 3 | same |
 | Explosions | A hook and the packet; you decide what breaks | 2 | same |
-| Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
+| ✅ Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
 
 ## 4. Blocks
 
@@ -78,19 +78,19 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, glow none |
-| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | differs: own keys |
-| Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
-| Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
+| ✅ Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, no glow |
+| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | partly: colors, variants, sizes, ages, moods |
+| ✅ Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
+| ✅ Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
 | Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle | 2 | same |
 | Pathfinding | Ground, precise ground, flying and water; pluggable node generators and followers | 2 | same |
 | ✅ Projectiles | Shooting with spread, flight, collision events | 2 | same |
-| Item entities, experience orbs | Merging, pickup, delays | 2 | same |
-| Display entities | Block, item and text displays with interpolation | 2 | none: needs a stand-in |
-| Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | partly none |
-| Passengers, leashes | Stacking, leash holders | 2 | same |
-| Attributes | All vanilla ones, with modifiers from code and items | 2 | few of them |
-| Potion effects | Add, remove, time out, particles | 2 | same |
+| ✅ Item entities, experience orbs | Merging, pickup, delays | 2 | same |
+| ✅ Display entities | Block, item and text displays with interpolation | 2 | stand-ins: a falling block, an item, a name in the air |
+| ✅ Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | vehicles same; frames, mannequins and interactions are invisible |
+| ✅ Passengers, leashes | Stacking, leash holders | 2 | same |
+| ✅ Attributes | All vanilla ones, with modifiers from code and items | 2 | seven of them |
+| ✅ Potion effects | Add, remove, time out, particles | 2 | same, a few don't exist |
 | Damage types | Custom types; entity, projectile and positional damage | 2 | same |
 | ✅ Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same, custom boxes aren't shown |
 
@@ -98,14 +98,14 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | differs |
-| Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same |
-| Health, food, experience | Values are shown; you make the rules | 1 | same |
+| ✅ Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | same, but no `Steer` |
+| ✅ Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same, no field of view |
+| ✅ Health, food, experience | Values are shown; you make the rules | 1 | same |
 | Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs: pixels instead of a signed texture |
 | ✅ Tab list entry | Display name, listed, order, latency | 2 | only fake entries |
-| Spectate, camera, face a point | | 2 | differs |
-| Respawn, death place, portals | | 2 | same |
-| Settings | Language, view distance, hand, skin parts | 1 | same |
+| Spectate, camera, face a point | | 2 | the player is moved along |
+| ✅ Respawn, death place, portals | | 2 | same, by way of another dimension |
+| Settings | Language, view distance, hand, skin parts | 1 | language only |
 | Statistics | Shown in the client's screen | 3 | none |
 
 ## 7. Items and inventories
