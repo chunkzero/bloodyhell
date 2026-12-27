@@ -4,6 +4,9 @@ namespace bedrock
 /// Bedrock gives a player's position at the eyes.
 const EYES: f64 = 1.62
 
+/// More blocks or requests than this in one packet are no player's.
+const MOST_AT_ONCE: u64 = 128
+
 fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, p: bedrock.wire.packet.Any) {
     match p {
         .RequestChunkRadius(r) => l.radius = .Some(r.radius),
@@ -19,7 +22,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             if on.contains(.StartFlying) || on.contains(.StopFlying) { s.wants_flight(mut g, id, on.contains(.StartFlying)) }
             if on.contains(.StartGliding) || on.contains(.StopGliding) { s.wants_glide(mut g, id, on.contains(.StartGliding)) }
             if i.inputs.contains(.MissedSwing) { s.swing(id) }
-            for a in i.block_actions ?? [] { l.dug(mut s, mut g, id, a) }
+            if (i.block_actions ?? []).len() <= MOST_AT_ONCE { for a in i.block_actions ?? [] { l.dug(mut s, mut g, id, a) } }
             if i.request is .Some(r) { l.request(mut s, mut g, id, r) }
         }
         .ScriptMessage(m) => { let _ = g.on(mut s, .Message { player: id, channel: m.id.clone(), data: m.data.clone() }) }
@@ -41,9 +44,9 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             // It decides on its own when it has eaten up; the server counts for itself.
             .Release { action, .. } => if action is .Release { s.release(mut g, id) },
             .Normal { actions } => l.throw(mut s, mut g, id, actions),
-            .Mismatch { .. } => for i in 0..36u32 { l.window.forget(.Own(i)) },
+            .Mismatch { .. } => if l.resend == 0 { l.resend = 36 },
         },
-        .ItemStackRequest(r) => for one in r.requests { l.request(mut s, mut g, id, one) },
+        .ItemStackRequest(r) => if r.requests.len() <= MOST_AT_ONCE { for one in r.requests { l.request(mut s, mut g, id, one) } },
         .ContainerClose(c) => l.closed(mut s, mut g, id, c.window, c.kind),
         .VirtualContainerClose(c) => if c.kind is .Closed { l.closed_virtual(mut s, mut g, id, c.session) },
         .PlayerAction(a) => match a.action {

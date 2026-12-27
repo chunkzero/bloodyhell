@@ -18,11 +18,17 @@ struct Link {
     login: Option<bloodyhell.EntityId> = .None
     /// Messages yet to be handled, and their bytes.
     inbox: Vec<Vec<u8>> = []
+    /// Packets of the message being handled, the next one last.
+    packets: Vec<Vec<u8>> = []
     waiting: u64 = 0
     effort: u64 = 0
+    /// Nanoseconds its packets took lately, beyond its share of the turns since.
+    spent: u64 = 0
     age: u32 = 0
     /// Turns spent waiting for the issuer's keys.
     patience: u32 = 0
+    /// Slots of its inventory yet to be sent again, one each turn.
+    resend: u32 = 0
     player: Option<bloodyhell.EntityId> = .None
     window: Window = Window {}
     /// It got the packets that start the game.
@@ -85,14 +91,28 @@ fn Link.work<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, accounts: 
     l.effort = 0
     l.age += 1
     let done: u64 = 0
-    while done < l.inbox.len() && l.effort < WORK_LIMIT && !l.closing {
+    let from = std.perf.now_ns()
+    l.spent = l.spent.saturating_sub(bloodyhell.TURN_SHARE)
+    while l.effort < WORK_LIMIT && !l.closing && l.spent + std.perf.now_ns() - from < bloodyhell.TURN_SHARE {
+        l.effort += PACKET_COST
+        if l.packets.try_pop() is .Some(packet) {
+            l.effort += packet.len()
+            if !handle(mut l, options, mut skins, mut s, mut g, packet) { l.closing = true }
+            continue
+        }
+        if done == l.inbox.len() { break }
         let raw = std.mem.take(mut l.inbox[done])
         done += 1
-        l.waiting -= raw.len()
-        l.effort += raw.len()
-        if !handle(mut l, options, mut skins, mut s, mut g, raw) { l.closing = true }
+        l.waiting -= MESSAGE_COST + raw.len()
+        let .Some(packets) = bedrock.wire.unbatch(raw, l.settled) else {
+            l.closing = true
+            break
+        }
+        l.packets = packets
+        l.packets.reverse()
     }
     l.inbox.drop_front(done)
+    l.spent = std.num.min(l.spent + std.perf.now_ns() - from, bloodyhell.TURN_DEBT)
     if l.closing { return }
     l.resize(mut s)
     if l.stage is .Account { l.check(options, accounts, unix, mut s, mut g) }
@@ -137,20 +157,14 @@ priv fn Link.settle(mut l: Link, options: Options, s: bloodyhell.Server) {
     }
 }
 
-/// Takes one message. False ends the connection at once.
-fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
-    let .Some(packets) = bedrock.wire.unbatch(raw, l.settled) else { return false }
-    for bytes in packets {
-        // One that can't be read is of no use to the server, but newer clients may send some.
-        let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
-        l.effort += PACKET_COST
-        if l.closing { return true }
-        if l.stage is .Play {
-            let .Some(id) = l.player else { return false }
-            if g.incoming(mut s, Player { id }, mut p) is .Deny { continue }
-            if p is .PlayerSkin(p) { l.dress(mut skins, mut s, id, p.skin) } else { play(mut l, mut s, mut g, id, p) }
-        } else if !greet(mut l, options, mut skins, mut s, mut g, p) { return false }
-    }
+/// Takes one packet. False ends the connection at once.
+fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, bytes: [u8]) -> bool {
+    // One that can't be read is of no use to the server, but newer clients may send some.
+    let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { return true }
+    if l.stage != .Play { return greet(mut l, options, mut skins, mut s, mut g, p) }
+    let .Some(id) = l.player else { return false }
+    if g.incoming(mut s, Player { id }, mut p) is .Deny { return true }
+    if p is .PlayerSkin(p) { l.dress(mut skins, mut s, id, p.skin) } else { play(mut l, mut s, mut g, id, p) }
     true
 }
 
@@ -201,7 +215,7 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins
 
 /// A player changed their skin in the menu. Everyone gets it, so not too often.
 priv fn Link.dress(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, id: bloodyhell.EntityId, x: bedrock.wire.Skin) {
-    if s.ticks < l.skin_at || x.image.pixels.is_empty() || !is_image(x.image) || !is_image(x.cape) || x.geometry.len() > 1 << 18 { return }
+    if s.ticks < l.skin_at || !is_skin(x) { return }
     l.skin_at = s.ticks + 100
     skins.insert(id, bedrock.wire.Skin { animations: [], pieces: [], tints: [], trusted: .Some(true), ..x.clone() })
     s.show_skin(id)

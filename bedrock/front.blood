@@ -50,8 +50,10 @@ const WORK_LIMIT: u64 = 2_097_152
 
 const PACKET_COST: u64 = 4096
 
-/// A client whose messages pile up beyond this is flooding us.
+/// A client whose messages pile up beyond this many bytes is flooding us. Even an empty one counts as `MESSAGE_COST`.
 const READ_LIMIT: u64 = 16_777_216
+
+const MESSAGE_COST: u64 = 256
 
 pub struct Front {
     pub options: Options
@@ -106,7 +108,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             .Message(id, raw) => {
                 f.timing.bytes_in += raw.len()
                 let _ = f.links.modify(id) { l =>
-                    l.waiting += raw.len()
+                    l.waiting += MESSAGE_COST + raw.len()
                     if !l.closing { l.inbox.push(std.mem.take(mut raw)) }
                     if l.waiting > READ_LIMIT { l.closing = true }
                 }

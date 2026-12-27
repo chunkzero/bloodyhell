@@ -62,6 +62,13 @@ priv fn blob(v: std.json.Value, key: str) -> Vec<u8> { (try std.enc.base64_decod
 /// Wrong sizes crash the clients of others.
 fn is_image(i: bedrock.wire.Image) -> bool { i.width <= 512 && i.height <= 512 && i.pixels.len() == i.width.to_u64() * i.height.to_u64() * 4 }
 
+/// Everyone gets a skin, so its texts and shapes have a limit as well.
+fn is_skin(x: bedrock.wire.Skin) -> bool {
+    let names = x.id.len() + x.full_id.len() + x.cape_id.len() + x.profile_hash.len()
+    let shapes = x.resource_patch.len() + x.geometry.len() + x.geometry_version.len() + x.animation_data.len()
+    !x.image.pixels.is_empty() && is_image(x.image) && is_image(x.cape) && names + shapes <= 1 << 19
+}
+
 priv fn picture(v: std.json.Value, width: str, height: str, data: str) -> bedrock.wire.Image {
     let i = bedrock.wire.Image { width: number(v, width), height: number(v, height), pixels: blob(v, data) }
     if is_image(i) { i } else { bedrock.wire.Image {} }
@@ -70,13 +77,13 @@ priv fn picture(v: std.json.Value, width: str, height: str, data: str) -> bedroc
 /// Other clients draw this, so a picture whose size is a lie would hurt them.
 priv fn skin(v: std.json.Value) -> bedrock.wire.Skin {
     let image = picture(v, "SkinImageWidth", "SkinImageHeight", "SkinData")
-    if image.pixels.is_empty() { return plain_skin() }
-    bedrock.wire.Skin {
+    let x = bedrock.wire.Skin {
         id: text(v, "SkinId"), full_id: text(v, "SkinId"), image, resource_patch: blob(v, "SkinResourcePatch"), geometry: blob(v, "SkinGeometryData"),
         geometry_version: blob(v, "SkinGeometryDataEngineVersion"), cape: picture(v, "CapeImageWidth", "CapeImageHeight", "CapeData"),
         cape_id: text(v, "CapeId"), arm_size: if text(v, "ArmSize") == "slim" { .Slim } else { .Wide }, persona: yes(v, "PersonaSkin"),
         premium: yes(v, "PremiumSkin"), trusted: .Some(true),
     }
+    if is_skin(x) { x } else { plain_skin() }
 }
 
 /// For players who have none that Bedrock can show.
