@@ -40,6 +40,8 @@ pub struct Player {
     pub open: Option<InventoryId> = .None
     pub listing: Listing = Listing {}
     pub skin: Skin = Skin {}
+    /// Whom and what they see differently from others.
+    pub views: Map<EntityId, View> = Map.new()
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
     pub suspended: bool = false
@@ -165,6 +167,7 @@ pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
         s.post(s.everyone(), .ListRemove { player: id, uuid })
     }
     s.forget_boards(id)
+    s.forget_views(id)
     let _ = s.players.remove(id)
 }
 

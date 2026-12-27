@@ -82,6 +82,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, no glow |
 | ✅ Metadata | 176 typed classes, so a sheep has a color and a display has a scale. All of it as `Detail`, but for what `Entity` and `Player` have fields for | 2 | partly: colors, variants, sizes, ages, moods |
 | ✅ Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
+| ✅ Gear for single viewers | `set_gear_for`, all but saddles | 2 | same |
 | ✅ Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
 | ✅ Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle. Here a game's own enum, as in `examples/mobs`, from `nearest`, `sees`, `follow`, `shoot` and `look_at` | 2 | same |
 | ✅ Pathfinding | Ground, flying and water, around walls and up steps. No node generators or followers to plug in: a game that wants another way moves the entity itself | 2 | same |
@@ -103,7 +104,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same, no field of view |
 | ✅ Health, food, experience | Values are shown; you make the rules | 1 | same |
 | ✅ Skins and profiles | Set or change a skin. A game asks Mojang through `web`, and `Skin.from_profile` reads the answer; that was only tested with a stand-in for Mojang | 2 | differs: pixels instead of a signed texture |
-| ✅ Tab list entry | Display name, listed, order, latency | 2 | only fake entries |
+| ✅ Tab list entry | Display name, listed, order, latency; another one for single viewers with `set_listing_for` | 2 | name and listed or not |
 | ✅ Spectate, camera, face a point | `spectate`, `look_at`. Clicks in Java's own menu for spectators only reach `Tap` | 2 | the player is moved along |
 | ✅ Respawn, death place, portals | | 2 | same, by way of another dimension |
 | ✅ Settings | Language, view distance, hand, skin parts | 1 | language and view distance |

@@ -1,7 +1,7 @@
 /// Turns the server's updates into Bedrock packets.
 namespace bedrock
 
-/// An update looks the same to every Bedrock player, so it is encoded once a turn.
+/// Most updates look the same to every Bedrock player, so they are encoded once a turn.
 struct Cache { packets: Vec<Option<Vec<Vec<u8>>>> }
 
 /// Turns between two looks at how long messages take.
@@ -16,19 +16,17 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
     let watched = g.watches(Player { id })
     for i in mail {
         own(mut l, s, id, s.updates[i])
-        if cache.packets[i] is .None {
+        if s.sees_otherwise(id, s.updates[i]) {
             let o: Vec<Vec<u8>> = []
-            encode(mut o, skins, mut chunks, s, s.updates[i])
-            cache.packets[i] = .Some(o)
-        }
-        let .Some(packets) = cache.packets[i] else { continue }
-        for bytes in packets {
-            if !watched {
-                l.push(bytes.clone())
-                continue
+            encode(mut o, skins, mut chunks, s, s.updates[i], .Some(id))
+            l.pass(s, mut g, id, watched, o)
+        } else {
+            if cache.packets[i] is .None {
+                let o: Vec<Vec<u8>> = []
+                encode(mut o, skins, mut chunks, s, s.updates[i], .None)
+                cache.packets[i] = .Some(o)
             }
-            let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
-            if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
+            if cache.packets[i] is .Some(packets) { l.pass(s, mut g, id, watched, packets) }
         }
         l.tag(s, id, s.updates[i])
     }
@@ -41,6 +39,18 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloo
         l.window.forget(.Own(l.resend))
     }
     l.show_slots(s, id)
+}
+
+/// Queues packets, past a game that watches them.
+priv fn Link.pass<G: bloodyhell.Game + Tap>(mut l: Link, s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, watched: bool, packets: Vec<Vec<u8>>) {
+    for bytes in packets {
+        if !watched {
+            l.push(bytes.clone())
+            continue
+        }
+        let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
+        if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
+    }
 }
 
 /// What only this player gets, because it depends on them.
@@ -161,8 +171,8 @@ priv fn Link.teleport(mut l: Link, id: bloodyhell.EntityId, to: mc.Pos) {
     })
 }
 
-/// What everyone who gets this update sees alike.
-priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, u: bloodyhell.Update) {
+/// What everyone who gets this update sees alike, or what `viewer` does if they see it otherwise.
+priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, u: bloodyhell.Update, viewer: Option<bloodyhell.EntityId>) {
     match u {
         .Chunk { world, at } => if chunks.get(s, world, at) is .Some(bytes) { o.push(bytes) },
         .Blocks { blocks } => {
@@ -187,12 +197,17 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         }
         .ListAdd { player } => {
             let .Some(p) = s.players.get_view(player) else { return }
-            let skin = skin_of(skins, p)
-            add(mut o, bedrock.wire.packet.PlayerList { entries: [.Add { uuid: p.uuid, unique_id: player.raw.to_i64(), name: p.name.clone(), skin }] })
+            if s.listing(player, viewer).shown { add(mut o, bedrock.wire.packet.PlayerList { entries: [listed(skins, p)] }) }
         }
         .Mode { player, mode: m } => add(mut o, bedrock.wire.packet.UpdatePlayerGameType { mode: mode(m), unique_id: player.raw.to_i64() }),
         .ListRemove { uuid, .. } => add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid }] }),
-        .Show { entity, at } => put_entity(mut o, s, entity, at),
+        .Show { entity, at } => {
+            // Clients take a player's skin from the list, so those who aren't in it are for as long as they need to appear.
+            let unlisted = !s.listing(entity, viewer).shown
+            if unlisted && s.players.get_view(entity) is .Some(p) { add(mut o, bedrock.wire.packet.PlayerList { entries: [listed(skins, p)] }) }
+            put_entity(mut o, s, entity, at, viewer)
+            if unlisted && s.players.get_view(entity) is .Some(p) { add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid: p.uuid }] }) }
+        }
         .Hide { entity } => add(mut o, bedrock.wire.packet.RemoveActor { unique_id: entity.raw.to_i64() }),
         .Move { entity, to, on_ground, .. } => {
             put_place(mut o, s, entity, to, on_ground)
@@ -229,14 +244,14 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .Wake { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64(), action: .WakeUp }),
         .Taken { entity, by, .. } => add(mut o, bedrock.wire.packet.TakeItemActor { item_runtime_id: entity.raw.to_u64(), taker_runtime_id: by.raw.to_u64() }),
         .Look { entity } | .Leash { entity } => put_look(mut o, s, entity),
-        .Worn { entity } => put_worn(mut o, s, entity),
+        .Worn { entity } => put_worn(mut o, s, entity, viewer),
         .Swing { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64() }),
         .Say { text } => add(mut o, if text.translate.is_empty() { bedrock.wire.packet.Text { body: .Message { message: text.to_legacy() } } } else {
             // Its key goes with its style, and what goes into it apart.
             bedrock.wire.packet.Text { needs_translation: true, body: .WithParameters { message: text.to_legacy(), parameters: [a.to_legacy() for a in text.args] } }
         }),
         .ActionBar { text } => add(mut o, bedrock.wire.packet.SetTitle { action: .ActionBar, text: text.to_legacy() }),
-        .Display(d) => put_display(mut o, skins, s, d),
+        .Display(d) => put_display(mut o, skins, s, d, viewer),
         .Form { number, form } => add(mut o, bedrock.wire.packet.ModalFormRequest { id: number, json: std.bytes.of_str(form_json(form)).clone() }),
         .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),

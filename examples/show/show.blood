@@ -14,7 +14,16 @@ enum Cmd {
     Board(Board)
     Team(Seen)
     List(Seen)
+    /// How only you see the others.
+    View(View)
     Skin
+    /// Everyone puts a helmet on.
+    Hats
+    Hold { item: mc.Item }
+    /// Enters the world again.
+    Back
+    /// Java only: goes through the client's configuration again.
+    Again
     Text
     /// What a click on the text runs.
     More { number: u32 }
@@ -30,6 +39,9 @@ enum Cmd {
 
 @derive(bloodyhell.Arg)
 enum Seen { Show, Hide }
+
+@derive(bloodyhell.Arg)
+enum View { Rename, Unlist, Clear }
 
 @derive(bloodyhell.Arg)
 enum Bar { Show, Hit, Calm, Hide }
@@ -142,6 +154,19 @@ fn Game.show(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId,
             s.add_fake(all, bloodyhell.Fake { uuid: mc.name_uuid("fake"), name: "Ghost", listing: bloodyhell.Listing { latency: 42 } })
         }
         .List(.Hide) => s.remove_fake(all, mc.name_uuid("fake")),
+        .View(v) => for other in all {
+            if other == player { continue }
+            s.set_listing_for([player], other, match v {
+                .Rename => .Some(bloodyhell.Listing { name: .Some(mc.Text.of("Somebody")), order: 9 }),
+                .Unlist => .Some(bloodyhell.Listing { shown: false }),
+                .Clear => .None,
+            })
+            s.set_gear_for([player], other, if v is .Clear { bloodyhell.GearView {} } else { bloodyhell.GearView { head: .Some(bloodyhell.Stack {}) } })
+        },
+        .Hats => for p in all { s.set_slot(p, 39, bloodyhell.Stack.of(mc.item.IRON_HELMET)) },
+        .Hold { item } => for p in all { s.set_slot(p, 0, bloodyhell.Stack.of(item)) },
+        .Back => s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5)),
+        .Again => if java.player(s, player) is .Some(p) { java.reconfigure(mut s, p) },
         .Skin => {
             let pixels: Vec<u8> = []
             for _ in 0..64 * 64u64 { for part in [200u8, 40, 40, 255] { pixels.push(part) } }

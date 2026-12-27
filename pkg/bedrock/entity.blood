@@ -1,15 +1,15 @@
 /// How entities look and feel to Bedrock clients.
 namespace bedrock
 
-fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
+fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos, viewer: Option<bloodyhell.EntityId>) {
     let .Some(e) = s.entities.get_view(id) else { return }
     let (unique_id, runtime_id, metadata, head_yaw) = (id.raw.to_i64(), id.raw.to_u64(), looks(s, id), e.head ?? at.yaw)
     if s.players.get_view(id) is .Some(p) {
         add(mut o, bedrock.wire.packet.AddPlayer {
-            uuid: p.uuid, name: p.name.clone(), runtime_id, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, held: item(p.holding()),
+            uuid: p.uuid, name: p.name.clone(), runtime_id, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, held: item(s.gear(id, viewer).main),
             game_mode: mode(p.mode), metadata, abilities: abilities(s, id).abilities,
         })
-        put_worn(mut o, s, id)
+        put_worn(mut o, s, id, viewer)
     } else if (e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY) && !stands_in(e) {
         return add(mut o, bedrock.wire.packet.AddItemActor { unique_id, runtime_id, item: item(e.stack()), pos: at.at, velocity: e.velocity, metadata })
     } else if e.kind == mc.entity.PAINTING {
@@ -24,7 +24,7 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
         add(mut o, bedrock.wire.packet.AddActor {
             unique_id, runtime_id, kind, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, body_yaw: at.yaw, metadata, properties: properties(e),
         })
-        if e.worn != (bloodyhell.Gear {}) { put_worn(mut o, s, id) }
+        if s.gear(id, viewer) != (bloodyhell.Gear {}) { put_worn(mut o, s, id, viewer) }
     }
     if !e.kind.is_living() { return }
     put_health(mut o, s, id)
@@ -45,7 +45,7 @@ fn put_look(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) 
     if e.kind == mc.entity.ITEM || e.kind == mc.entity.ITEM_DISPLAY {
         // Which item it is can only be told anew.
         add(mut o, bedrock.wire.packet.RemoveActor { unique_id: id.raw.to_i64() })
-        return put_entity(mut o, s, id, e.pos)
+        return put_entity(mut o, s, id, e.pos, .None)
     }
     add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id), properties: properties(e) })
 }
@@ -56,8 +56,8 @@ fn put_place(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId,
     add(mut o, bedrock.wire.packet.MoveActorAbsolute { runtime_id: id.raw.to_u64(), flags: if on_ground { 1 } else { 0 }, pos, pitch: to.pitch, yaw: to.yaw, head_yaw: e.head ?? to.yaw })
 }
 
-fn put_worn(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let g = s.gear(id)
+fn put_worn(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId, viewer: Option<bloodyhell.EntityId>) {
+    let g = s.gear(id, viewer)
     let (runtime_id, held) = (id.raw.to_u64(), if s.players.get_view(id) is .Some(p) { p.held.to_u8() } else { 0 })
     add(mut o, bedrock.wire.packet.MobEquipment { runtime_id, item: item(g.main), slot: held, hotbar_slot: held })
     add(mut o, bedrock.wire.packet.MobEquipment { runtime_id, item: item(g.off), slot: 0, hotbar_slot: 0, window: 119 })

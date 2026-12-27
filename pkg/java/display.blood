@@ -1,7 +1,7 @@
 /// Titles, sounds, boards and the rest of `bloodyhell.Display` as Java packets.
 namespace java
 
-fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Display) {
+fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Display, viewer: Option<bloodyhell.EntityId>) {
     match d {
         .Title { title: t } => {
             put(mut o, java.wire.server.SetTitlesAnimation { fade_in: t.fade_in.to_i32(), stay: t.stay.to_i32(), fade_out: t.fade_out.to_i32() })
@@ -47,8 +47,8 @@ fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Displ
             .Leave => .RemoveMembers(names.clone()),
         } }),
         .ListText { header, footer } => put(mut o, java.wire.server.TabList { header: header.clone(), footer: footer.clone() }),
-        .Listing { player } => if s.players.get_view(player) is .Some(p) {
-            put_info(mut o, java.wire.PlayerParts { listed: true, latency: true, display_name: true, list_order: true }, p.uuid, p.name, p.mode, p.skin, p.listing)
+        .Listing { player, .. } => if s.players.get_view(player) is .Some(p) {
+            put_info(mut o, java.wire.PlayerParts { listed: true, latency: true, display_name: true, list_order: true }, p.uuid, p.name, p.mode, p.skin, s.listing(player, viewer))
         },
         .AddFake { fake: f } => {
             put(mut o, java.wire.server.PlayerInfoRemove { players: [f.uuid] })
@@ -59,8 +59,8 @@ fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Displ
             let .Some(p) = s.players.get_view(player) else { return }
             if near.is_some() { put(mut o, java.wire.server.RemoveEntities { ids: [player.raw.to_i32()] }) }
             put(mut o, java.wire.server.PlayerInfoRemove { players: [p.uuid] })
-            put_listed(mut o, s, player)
-            if near is .Some(at) { put_entity(mut o, s, player, at) }
+            put_listed(mut o, s, player, viewer)
+            if near is .Some(at) { put_entity(mut o, s, player, at, viewer) }
         }
         .Time { time, rate, .. } => put(mut o, java.wire.server.SetTime {
             game_time: s.ticks.to_i64(), clocks: [java.wire.ClockUpdate { clock: synced_id("world_clock", c), ticks: time, rate } for c in ["overworld", "the_end"]],
