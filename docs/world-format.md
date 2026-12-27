@@ -57,11 +57,14 @@ One zstd frame. For each chunk it has, in the order of the bits: a varint with i
 
 A section is 16 by 16 by 16 blocks:
 
-- 1 byte: bits per block, 0, 4, 8 or 16; plus 128 if the biomes differ
+- 1 byte: bits per block, 0, 4, 8 or 16; plus 128 if the biomes differ only between cubes of 4 by 4 by 4 blocks, or 64 if they differ within one
 - unless it's 0 bits: varint, the number of blocks it has, 1 to 4096
 - for each (one if 0 bits) a varint: its place in the list of blocks
 - 4096 places in those, by y, then z, then x, each with that many bits, the lower half of a byte first
-- a varint for its biome; or, if they differ, 64 of them for each 4 by 4 by 4, by y, then z, then x: places in the list of biomes
+- its biomes, as places in the list of biomes:
+  - with neither: one varint
+  - with 128: 64 varints, one for each cube, by y, then z, then x
+  - with 64: the four points above once more, for biomes instead of blocks, with nothing added to the bits
 
 Parts:
 
@@ -95,6 +98,7 @@ Measured with three kinds of worlds and Blood's zstd, `test/save` and `test/pola
 - Groups of 4 by 4 instead of single chunks make a lobby 53% smaller and hills 27%. Groups of 8 by 8 gain 1 to 8% more, and one chunk would mean reading four times as much.
 - Half a byte per block, as in memory, beats a whole one by 2 to 8%.
 - Sorting a section's blocks by their place in the list saves 1 to 3%.
+- Biomes that differ within a cube are stored like blocks. Vanilla makes them so since 26.4: 121 chunks of its overworld take 618 KB instead of the 489 KB with one biome per cube. Other sections pay nothing for it.
 - Left out, because they gained nothing or too little: a shared dictionary (up to 78% larger), storing the same kind of data of a group together, larger windows, and storing identical sections once in a file (0 to 6%, and groups would depend on each other).
 
 | | Lobby | Vanilla terrain | Town | Hills |

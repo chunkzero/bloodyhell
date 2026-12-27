@@ -22,9 +22,12 @@ priv fn chunk(n: i32) -> Stored {
     let r = std.rand.seeded(n.to_u64())
     c.fill(0, 20, mc.block.STONE)
     for i in 0..40i32 { c.set(i % 16, 20 + n, i / 16, mc.block.OAK_STAIRS.with("facing", ["north", "east", "south", "west"][(i % 4).to_u64()]) ?? mc.block.STONE) }
-    c.sections[2] = bloodyhell.Section.of(Vec.from_fn(4096) { i => (i % 60).to_u16() + n.to_u16() }, mc.biome.DESERT)
-    c.sections[3] = bloodyhell.Section.of(Vec.from_fn(4096) { i => (i % 260).to_u16() })
+    c.sections[2] = bloodyhell.Section.of(Vec.from_fn(4096) { i => (i % 60).to_u16() + n.to_u16() })
+    c.sections[3] = bloodyhell.Section.of(Vec.from_fn(4096) { i => (i % 260).to_u16() }, mc.biome.DESERT)
     c.sections[4].set_biome(5, 0, 9, mc.Biome { id: mc.biome.NAMES.len().to_u16() })
+    let biomes = c.sections[4].biome_ids()
+    for i in 0..300u64 { biomes[i * 7] = ((i + n.to_u64()) % 3).to_u16() }
+    c.sections[2].set_biomes(biomes)
     // One that was there and is gone.
     c.set(3, 40, 3, mc.Block { id: 20000 })
     c.set(3, 40, 3, mc.block.DIRT)
@@ -38,8 +41,7 @@ priv fn same(a: Stored, b: Stored) -> bool {
     for (at, _, n) in a.chunk.block_entities() { if (b.chunk.nbt.get_cloned(bloodyhell.Chunk.place(at.x, at.y, at.z)) ?? .End) != n { return false } }
     for i in 0..a.chunk.sections.len() {
         let (x, y) = (a.chunk.sections[i].clone(), b.chunk.sections[i].clone())
-        if x.ids() != y.ids() { return false }
-        for k in 0..64i32 { if x.biome_at((k & 3) * 4, (k >> 4) * 4, (k >> 2 & 3) * 4) != y.biome_at((k & 3) * 4, (k >> 4) * 4, (k >> 2 & 3) * 4) { return false } }
+        if x.ids() != y.ids() || x.biome_ids() != y.biome_ids() { return false }
     }
     a.chunk.nbt.len() == b.chunk.nbt.len()
 }
