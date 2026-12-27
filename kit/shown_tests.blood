@@ -135,3 +135,19 @@ test "everyone hears of a new mode, and only spectators look through others" {
     assert k.server.players.get(a)?.camera.is_none() && k.got(a).any { u => u is .Camera { entity } && entity == a }
     assert k.got(b).any { u => u is .Mode { .. } }
 }
+
+test "a placed block is used up in adventure mode, but not what the game put in its place" {
+    let (k, a, b) = hall()
+    let stone = bloodyhell.Stack { item: mc.item.STONE, count: 5 }
+    k.server.set_slot(a, 0, stone.with { x => x.places_on = [mc.block.STONE] })
+    k.server.set_mode(a, .Adventure)
+    // Nobody is in the way who isn't really there.
+    k.server.set_mode(b, .Spectator)
+    k.server.teleport(b, mc.Pos.new(3.5, 1.0, 3.5))
+    k.server.use_block(mut k.game, a, mc.BlockPos.new(3, 0, 3), .Up)
+    assert k.server.block(k.game.game.world, mc.BlockPos.new(3, 1, 3)) == mc.block.STONE && k.server.players.get(a)?.slots[0].count == 4
+    k.server.set_mode(a, .Survival)
+    k.game.game.puts = bloodyhell.Stack { item: mc.item.DIRT, count: 9 }
+    k.server.use_block(mut k.game, a, mc.BlockPos.new(4, 0, 3), .Up)
+    assert k.server.players.get(a)?.slots[0] == k.game.game.puts
+}
