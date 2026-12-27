@@ -13,6 +13,16 @@ if [ ! -x "$cache/go/go/bin/go" ]; then
 	echo "$sum  $cache/go/$version.tar.gz" | sha256sum -c - >&2
 	tar -C "$cache/go" -xzf "$cache/go/$version.tar.gz"
 fi
+# go.mod points at these two.
+fetch() {
+	[ ! -e "$cache/$2" ] || return 0
+	mkdir "$cache/$2.$$"
+	curl -fsSL -o "$cache/$2.tar.gz" "https://github.com/$1/$2/archive/$3.tar.gz"
+	tar -C "$cache/$2.$$" --strip-components=1 -xzf "$cache/$2.tar.gz"
+	mv "$cache/$2.$$" "$cache/$2"
+}
+fetch df-mc dragonfly 0c07324ab0b81a36fd4db54c55d3ed72ebc403cb
+fetch Sandertv gophertunnel dd47b582c155fb454ce8a747242a71c88b8502a7
 export GOPATH="$cache/go/path" GOCACHE="$cache/go/build" GOMODCACHE="$cache/go/mod"
 export GOTOOLCHAIN=local GOENV=off GOTELEMETRY=off
 
