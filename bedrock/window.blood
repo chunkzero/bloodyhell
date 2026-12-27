@@ -17,6 +17,8 @@ struct Window {
     dirty: Vec<bloodyhell.Slot> = []
     /// Taken from the creative list, but not yet put anywhere.
     created: bloodyhell.Stack = bloodyhell.Stack {}
+    /// Whether that was crafted, so that there is only as much of it.
+    crafted: bool = false
     sessions: u64 = 0
     ids: i32 = 0
 }
@@ -43,6 +45,7 @@ priv fn Window.spot(w: Window, at: bedrock.wire.StackSlot) -> Option<bloodyhell.
         .Offhand => .Own(bloodyhell.OFF_HAND),
         .Cursor => HAND,
         .CraftingInput if i >= 28 && i < 32 => .Own(bloodyhell.CRAFTING + i - 28),
+        .CraftingInput if w.kind is .Workbench && i >= 32 && i < 41 => .Window(i - 31),
         .BrewingInput | .BrewingResult | .BrewingFuel if w.kind is .BrewingStand && i < 5 => .Window(BREWING[i]),
         .VirtualContainer | .FurnaceFuel | .FurnaceIngredient | .FurnaceResult | .BlastFurnaceIngredient | .SmokerIngredient if w.id != 0 => .Window(i),
         _ => return .None,
@@ -54,6 +57,7 @@ priv fn Window.place(w: Window, at: bloodyhell.Slot) -> Option<(u32, u32)> {
     match at {
         .Own(i) => if i < 36 { .Some((0, i)) } else if i < 40 { .Some((120, 39 - i)) } else if i == bloodyhell.OFF_HAND { .Some((119, 0)) } else if i < bloodyhell.CRAFTED { .Some((124, i - bloodyhell.CRAFTING + 28)) } else if i == bloodyhell.CURSOR { .Some((124, 0)) } else { .None },
         .Window(_) if w.id == 0 => .None,
+        .Window(i) if w.kind is .Workbench => if i == 0 { .None } else { .Some((124, i + 31)) },
         .Window(i) => .Some((w.id.to_u32(), if w.kind is .BrewingStand { [1u32, 2, 3, 0, 4][i % 5] } else { i })),
     }
 }
@@ -130,6 +134,7 @@ fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     l.window.id = window
     let slots = i.slots.len().to_u32()
     let block: Option<(mc.Block, bedrock.wire.ContainerKind, str)> = match i.kind.name() {
+        "crafting" => .Some((mc.block.CRAFTING_TABLE, .Workbench, "")),
         "furnace" => .Some((mc.block.FURNACE, .Furnace, "Furnace")),
         "blast_furnace" => .Some((mc.block.BLAST_FURNACE, .BlastFurnace, "BlastFurnace")),
         "smoker" => .Some((mc.block.SMOKER, .Smoker, "Smoker")),
@@ -150,10 +155,15 @@ fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     l.window.kind = kind
     l.window.block = .Some(pos)
     l.send(bedrock.wire.packet.UpdateBlock { pos, block: block_id(block).to_u32() })
-    l.send(bedrock.wire.packet.BlockActorData { pos, nbt: .Compound([
+    if !name.is_empty() { l.send(bedrock.wire.packet.BlockActorData { pos, nbt: .Compound([
         ("id", .Str(name)), ("x", .Int(pos.x)), ("y", .Int(pos.y)), ("z", .Int(pos.z)), ("CustomName", .Str(title)),
-    ]) })
+    ]) }) }
     l.send(bedrock.wire.packet.ContainerOpen { window, kind, pos })
+    // Its grid is part of the screen, and so sent slot by slot.
+    if kind is .Workbench {
+        for n in 1..slots { if !i.slots[n].is_empty() { l.window.dirty.push(.Window(n)) } }
+        return
+    }
     let order: Vec<bloodyhell.Slot> = [.Window(if kind is .BrewingStand { BREWING[n] } else { n }) for n in 0..slots]
     l.send(bedrock.wire.packet.InventoryContent { window: window.to_u32(), items: l.content(s, id, order) })
     l.show_status(s, open)
@@ -229,7 +239,11 @@ fn Link.request<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g
     // What the client expects to see afterwards.
     let guess: Map<bloodyhell.Slot, bloodyhell.Stack> = Map.new()
     let ok = r.actions.len() <= 128
+    l.window.crafted = false
+    for a in r.actions { if a is .CraftRecipe { recipe, times } | .CraftRecipeAuto { recipe, times, .. } { ok = ok && l.craft(mut s, mut g, id, recipe, times, r, mut touched, mut guess) } }
     for a in r.actions { ok = ok && l.act(mut s, mut g, id, a, mut touched, mut guess) }
+    // Whatever they didn't put anywhere is still theirs.
+    if l.window.crafted && !l.window.created.is_empty() { let _ = s.give(.Player(id), l.window.created, l.window.created.count.to_u32()) }
     l.window.created = bloodyhell.Stack {}
     if !ok {
         for t in touched { l.window.forget(t.1) }
@@ -250,6 +264,26 @@ fn Link.request<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g
     l.send(bedrock.wire.packet.ItemStackResponse { results: [bedrock.wire.StackResult { request: r.id, containers: .Some(containers) }] })
 }
 
+/// Uses up what the client says it did, before it takes what it made.
+priv fn Link.craft<G: bloodyhell.Game>(
+    mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, recipe: u32, times: u8, r: bedrock.wire.StackRequest,
+    mut touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Slot)>, mut guess: Map<bloodyhell.Slot, bloodyhell.Stack>,
+) -> bool {
+    let used: Vec<(bloodyhell.Slot, u8)> = []
+    for a in r.actions { if a is .Consume { count, from } {
+        let .Some(at) = l.window.spot(from) else { return false }
+        used.push((at, count))
+        if !guess.contains(at) { touched.push((from.clone(), at)) }
+        guess.insert(at, bloodyhell.Stack {})
+    } }
+    // Recipes are numbered from 1 there.
+    let .Some(made) = s.crafted(mut g, id, recipe.wrapping_sub(1), times, used) else { return false }
+    for u in used { guess.insert(u.0, look(s, id, u.0)) }
+    l.window.created = made
+    l.window.crafted = true
+    true
+}
+
 priv fn Link.act<G: bloodyhell.Game>(
     mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.StackAction, mut touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Slot)>,
     mut guess: Map<bloodyhell.Slot, bloodyhell.Stack>,
@@ -261,7 +295,7 @@ priv fn Link.act<G: bloodyhell.Game>(
             return creative && !l.window.created.is_empty()
         }
         // Comes with every block broken, for tools to wear out.
-        .MineBlock { .. } | .ResultsDeprecated { .. } | .Consume { .. } => return true,
+        .MineBlock { .. } | .ResultsDeprecated { .. } | .Consume { .. } | .CraftRecipe { .. } | .CraftRecipeAuto { .. } => return true,
         _ => (),
     }
     let (from, to, count): (bedrock.wire.StackSlot, Option<bedrock.wire.StackSlot>, u8) = match a {
@@ -287,6 +321,17 @@ priv fn Link.act<G: bloodyhell.Game>(
     let at = spots[0]
     let there = guess.get_cloned(at) ?? bloodyhell.Stack {}
     if made {
+        if l.window.crafted {
+            if to.is_none() || count == 0 || count > l.window.created.count || !(there.is_empty() || there.matches(l.window.created)) || there.count.to_u32() + count.to_u32() > l.window.created.limit().to_u32() { return false }
+            let stack = l.window.created.counted(there.count + count)
+            l.window.created = l.window.created.counted(l.window.created.count - count)
+            guess.insert(at, stack.clone())
+            match at {
+                .Own(i) => s.set_slot(id, i, stack),
+                .Window(i) => if s.players.get_view(id) is .Some(p) && p.open is .Some(open) { s.set_item(open, i, stack) },
+            }
+            return true
+        }
         // Creative players make as many as they like.
         if to.is_none() || l.window.created.is_empty() || !(there.is_empty() || there.matches(l.window.created)) { return false }
         let n = std.num.min(there.count.to_u32() + count.to_u32(), l.window.created.limit().to_u32()).to_u8()

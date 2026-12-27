@@ -114,6 +114,37 @@ pub fn Block.with(b: Block, property: str, value: str) -> Option<Block> {
     out
 }
 
+/// `oak_log[axis=x]`, which later versions can read too.
+pub fn Block.text(b: Block) -> str {
+    let kind = b.kind()
+    let at = (b.id - kind.first).to_u64()
+    let parts: Vec<str> = []
+    kind.each_property { name, values, step => parts.push("$name=${values[at / step % values.len()]}") }
+    if parts.is_empty() { kind.name } else { "${kind.name}[${std.text.join(parts, ",")}]" }
+}
+
+/// Reads what `text` gives.
+pub fn Block.parse(text: str) -> Option<Block> {
+    let open = text.find("[") ?? return Block.find(text)
+    let b = Block.find(text[..open].clone())?
+    if !text.ends_with("]") { return .None }
+    for part in text[open + 1..text.len() - 1].clone().split(",") {
+        let eq = part.find("=") ?? return .None
+        b = b.with(part[..eq].clone(), part[eq + 1..].clone())?
+    }
+    .Some(b)
+}
+
+impl std.Json for Block {
+    fn to_json(b: Block, mut out: [u8], mut at: u64) { std.Json.to_json(b.text(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Block fails { std.json.Bad } {
+        let from = at
+        Block.parse(std.Json.from_json<str>(bytes, mut at)?) ?? fail std.json.Bad { at: from, expected: "a block", found: .Str }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Block fails { std.json.Bad } { std.Json.from_json<Block>(bytes, mut at)? }
+    fn absent() -> Block fails { std.json.Bad } { Block { id: std.Json.absent<u16>()? } }
+}
+
 namespace mc.data
 
 pub struct Kind {
@@ -188,6 +219,29 @@ pub fn find(names: [str], sorted: [u16], name: str) -> Option<u16> {
     .None
 }
 
+/// The entries of a tag, with or without `minecraft:`. None for a tag there isn't.
+fn tagged(tags: [str], starts: [u32], ids: [u16], tag: str) -> [u16] from { ids } {
+    let tag = if tag.starts_with("minecraft:") { tag[10..] } else { tag[..] }
+    let (lo, hi) = (0u64, tags.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        match tags[mid].cmp(tag) { .Less => lo = mid + 1, .Greater => hi = mid, .Equal => return ids[starts[mid].to_u64()..starts[mid + 1].to_u64()] }
+    }
+    ids[..0]
+}
+
+/// A name for an entry, also if a game added it.
+fn name(names: [str], id: u16) -> str { if id.to_u64() < names.len() { names[id].clone() } else { "#$id" } }
+
+/// Reads what `name` wrote.
+fn read_id(bytes: [u8], mut at: u64, names: [str], sorted: [u16]) -> u16 fails { std.json.Bad } {
+    let from = at
+    let name = std.Json.from_json<str>(bytes, mut at)?
+    if find(names, sorted, name) is .Some(id) { return id }
+    if name.starts_with("#") { if (try std.num.parse_u64(name[1..])).ok() is .Some(id) && id < 65536 { return id.to_u16() } }
+    fail std.json.Bad { at: from, expected: "a name", found: .Str }
+}
+
 test "properties move between states" {
     let stairs = mc.block.OAK_STAIRS
     assert stairs.name() == "oak_stairs"
@@ -199,6 +253,9 @@ test "properties move between states" {
     assert stairs.with("facing", "sideways") is .None
     assert mc.Block.find("minecraft:oak_stairs") == .Some(stairs)
     assert mc.Block.find("oak_stair") is .None
+    assert mc.item.OAK_LOG.is("minecraft:logs") && !mc.item.STONE.is("logs") && !mc.item.STONE.is("nothing") && mc.Enchantment.tagged("curse").len() == 2
+    assert mc.Block.parse(turned.text()) == .Some(turned) && mc.Block.parse("stone") == .Some(mc.block.STONE)
+    assert (try std.json.decode<Vec<mc.Item>>("[\"stone\",\"#60000\"]")).ok() == .Some([mc.item.STONE, mc.Item { id: 60000 }])
 }
 
 test "every name finds itself" {

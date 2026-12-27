@@ -22,7 +22,7 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
     } else {
         let kind = if e.kind == mc.entity.BLOCK_DISPLAY { "minecraft:falling_block" } else if stands_in(e) { "minecraft:armor_stand" } else { bedrock.data.ACTOR[e.kind.id].clone() }
         add(mut o, bedrock.wire.packet.AddActor {
-            unique_id, runtime_id, kind, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, body_yaw: at.yaw, metadata,
+            unique_id, runtime_id, kind, pos: at.at, velocity: e.velocity, pitch: at.pitch, yaw: at.yaw, head_yaw, body_yaw: at.yaw, metadata, properties: properties(e),
         })
         if e.worn != (bloodyhell.Gear {}) { put_worn(mut o, s, id) }
     }
@@ -47,7 +47,7 @@ fn put_look(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId) 
         add(mut o, bedrock.wire.packet.RemoveActor { unique_id: id.raw.to_i64() })
         return put_entity(mut o, s, id, e.pos)
     }
-    add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id) })
+    add(mut o, bedrock.wire.packet.SetActorData { runtime_id: id.raw.to_u64(), metadata: looks(s, id), properties: properties(e) })
 }
 
 /// `skull_and_roses` as `SkullAndRoses`.
@@ -222,8 +222,25 @@ priv const PROFESSIONS: [i32; 15] = [0, 8, 11, 6, 7, 1, 2, 4, 12, 5, 13, 14, 3, 
 
 priv const VILLAGES: [i32; 7] = [1, 2, 0, 3, 4, 5, 6]
 
-/// What Bedrock has of a `Detail`. Cows, pigs, chickens and wolves keep their usual variant, since those are
-/// properties that a server has to define first.
+/// Whether a cow, pig or chicken is from somewhere warm or cold. Clients have to be told that such a thing exists.
+const CLIMATES: [str; 3] = ["minecraft:cow", "minecraft:pig", "minecraft:chicken"]
+
+fn climates(kind: str) -> bedrock.wire.packet.SyncActorProperty {
+    bedrock.wire.packet.SyncActorProperty { properties: .Compound([("type", .Str(kind.clone())), ("properties", .List([.Compound([
+        ("name", .Str("minecraft:climate_variant")), ("type", .Int(3)), ("enum", .List([.Str("temperate"), .Str("warm"), .Str("cold")])),
+    ])]))]) }
+}
+
+fn properties(e: bloodyhell.Entity) -> bedrock.wire.Properties {
+    if !CLIMATES.any({ k => k == bedrock.data.ACTOR[e.kind.id] }) { return bedrock.wire.Properties {} }
+    for d in e.details { if d is .Cow(mc.CowVariant { id }) | .Pig(mc.PigVariant { id }) | .Chicken(mc.ChickenVariant { id }) {
+        // Java's order is cold, temperate, warm.
+        return bedrock.wire.Properties { ints: [bedrock.wire.IntProperty { index: 0, value: (id.to_i32() + 2) % 3 }] }
+    } }
+    bedrock.wire.Properties {}
+}
+
+/// What Bedrock has of a `Detail`, besides `properties`.
 priv fn Looks.detail(mut l: Looks, d: bloodyhell.Detail, kind: mc.EntityKind) {
     match d {
         .Baby(v) => {
@@ -258,6 +275,8 @@ priv fn Looks.detail(mut l: Looks, d: bloodyhell.Detail, kind: mc.EntityKind) {
             l.put(.TradeTier, .Int(v.level.saturating_sub(1)))
         }
         .Cat(v) => l.put(.Variant, .Int(CATS[v.id])),
+        // By name, but pale is first.
+        .Wolf(v) => l.put(.Variant, .Int(if v == mc.wolf_variant.PALE { 0 } else if v.id < mc.wolf_variant.PALE.id { v.id.to_i32() + 1 } else { v.id.to_i32() })),
         .Frog(v) => l.put(.Variant, .Int(if v == mc.frog_variant.TEMPERATE { 0 } else if v == mc.frog_variant.COLD { 1 } else { 2 })),
         .Axolotl(v) => l.put(.Variant, .Int(if v == mc.axolotl_variant.WILD { 3 } else if v == mc.axolotl_variant.CYAN { 1 } else { v.id.to_i32() })),
         .Llama(v) => l.put(.Variant, .Int(v.id.to_i32())),

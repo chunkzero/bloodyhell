@@ -29,6 +29,7 @@ type windows struct {
 	now      screen
 	undo     map[int32]map[place]protocol.ItemInstance
 	creative []protocol.CreativeItem
+	recipes  map[uint32]protocol.ItemStack
 }
 
 const (
@@ -166,6 +167,21 @@ func (b *bot) window(pk packet.Packet) bool {
 		}
 		b.win.creative = pk.Items
 		emit("creative", fields{"items": len(pk.Items), "groups": len(pk.Groups)})
+	case *packet.CraftingData:
+		b.win.recipes = map[uint32]protocol.ItemStack{}
+		for _, r := range pk.ShapedRecipes {
+			if len(r.Input) != int(r.Width*r.Height) || r.Block == "" {
+				warn("recipe %s has %d items for %d by %d, or no block", r.RecipeID, len(r.Input), r.Width, r.Height)
+			}
+			b.win.recipes[r.RecipeNetworkID] = r.Output[0]
+		}
+		for _, r := range pk.ShapelessRecipes {
+			b.win.recipes[r.RecipeNetworkID] = r.Output[0]
+		}
+		if len(b.win.recipes) != len(pk.ShapedRecipes)+len(pk.ShapelessRecipes) || b.win.recipes[0].Count != 0 {
+			warn("recipes share a number or have none")
+		}
+		emit("recipes", fields{"count": len(b.win.recipes)})
 	case *packet.ItemStackResponse:
 		for _, r := range pk.Responses {
 			b.answer(r)
@@ -231,7 +247,7 @@ func (b *bot) change(at place, item protocol.ItemInstance, count int) {
 	b.win.items[at] = item
 }
 
-// request sends actions, one for each `take|place|swap|drop|destroy|create ...` between commas.
+// request sends actions, one for each `take|place|swap|drop|destroy|create|craft ...` between commas.
 func (b *bot) ask(rest string) error {
 	b.request -= 2
 	b.win.undo[b.request] = map[place]protocol.ItemInstance{}
@@ -255,6 +271,37 @@ func (b *bot) ask(rest string) error {
 			pk.Actions = append(pk.Actions, &protocol.CraftCreativeStackRequestAction{CreativeItemNetworkID: b.win.creative[entry-1].CreativeItemNetworkID, NumberOfCrafts: 1},
 				&protocol.CraftResultsDeprecatedStackRequestAction{TimesCrafted: 1}, a)
 			b.change(at, protocol.ItemInstance{Stack: b.win.creative[entry-1].Item}, int(b.win.items[at].Stack.Count)+count)
+			continue
+		}
+		if words[0] == "craft" { // craft RECIPE TIMES TO FROM...
+			recipe, _ := strconv.Atoi(words[1])
+			times, _ := strconv.Atoi(words[2])
+			made, known := b.win.recipes[uint32(recipe)]
+			if !known || times < 1 || len(words) < 5 {
+				return errors.New("no such recipe, or nothing to make it from")
+			}
+			pk.Actions = append(pk.Actions, &protocol.CraftRecipeStackRequestAction{RecipeNetworkID: uint32(recipe), NumberOfCrafts: byte(times)},
+				&protocol.CraftResultsDeprecatedStackRequestAction{TimesCrafted: byte(times)})
+			for _, name := range words[4:] {
+				at, container, err := b.slot(name)
+				if err != nil {
+					return err
+				}
+				a := &protocol.ConsumeStackRequestAction{}
+				a.Count, a.Source = byte(times), b.info(at, container)
+				pk.Actions = append(pk.Actions, a)
+				b.change(at, b.win.items[at], int(b.win.items[at].Stack.Count)-times)
+			}
+			at, container, err := b.slot(words[3])
+			if err != nil {
+				return err
+			}
+			a := &protocol.TakeStackRequestAction{}
+			a.Count = byte(int(made.Count) * times)
+			a.Source = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerCreatedOutput}, Slot: 50, StackNetworkID: b.request}
+			a.Destination = b.info(at, container)
+			pk.Actions = append(pk.Actions, a)
+			b.change(at, protocol.ItemInstance{Stack: made}, int(b.win.items[at].Stack.Count)+int(a.Count))
 			continue
 		}
 		from, container, err := b.slot(words[1])

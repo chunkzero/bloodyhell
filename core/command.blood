@@ -78,6 +78,7 @@ pub enum Kind {
     Entities { one: bool, players: bool }
     Point
     BlockPos
+    Column
     Rotation
     Block
     Item
@@ -93,7 +94,7 @@ pub enum Kind {
 }
 
 /// How many words a value takes.
-fn Kind.width(k: Kind) -> u64 { match k { .Point | .BlockPos => 3, .Rotation => 2, _ => 1 } }
+fn Kind.width(k: Kind) -> u64 { match k { .Point | .BlockPos => 3, .Rotation | .Column => 2, _ => 1 } }
 
 pub struct BadCommand { pub why: str, pub at: u64 }
 
@@ -244,6 +245,9 @@ pub struct Completion { pub from: u64, pub options: Vec<Suggestion> }
 
 /// Answers `Event.Suggest`. What doesn't fit what was typed is left out later.
 pub fn Server.suggest(mut s: Server, options: [str]) { for o in options { s.suggested.push(Suggestion { text: o.clone() }) } }
+
+/// The same with what Java shows while pointing at each.
+pub fn Server.suggest_with_tips(mut s: Server, options: Vec<Suggestion>) { for o in options { s.suggested.push(o.clone()) } }
 
 priv fn Server.ask<G: Game>(mut s: Server, mut g: G, id: EntityId, field: str, line: str) -> Vec<Suggestion> {
     s.suggested.clear()

@@ -108,14 +108,21 @@ pub fn Server.remove_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, n
     s.edit_attribute(id, kind) { a => a.modifiers.retain { x => x.name != name } }
 }
 
-/// Lets what something holds and wears change its attributes, by the modifiers in `Extra`. Those that vanilla's
-/// items have by themselves aren't known here.
+/// Lets what something holds and wears change its attributes, by the modifiers in `Extra` or else those that the item has
+/// by itself.
 fn Server.geared(mut s: Server, id: EntityId) {
     let g = s.gear(id)
     let new: Vec<(mc.Attribute, Modifier)> = []
+    let place = 0u8
     for (stack, at) in [(g.main, WornAt.MainHand), (g.off, .OffHand), (g.feet, .Feet), (g.legs, .Legs), (g.chest, .Chest), (g.head, .Head)] {
+        place += 1
         if stack.is_empty() { continue }
-        for m in stack.more().modifiers { if m.worn is .Anywhere || m.worn == at { new.push((m.attribute, Modifier { name: m.id.clone(), amount: m.amount, how: m.how })) } }
+        let replaced = stack.more().modifiers
+        if replaced.is_empty() { for i in mc.data.OWN[stack.item.id]..mc.data.OWN[stack.item.id + 1] {
+            let (kind, on, amount, total, name) = mc.data.MODIFIERS[i].clone()
+            if on == 0 || on == place { new.push((mc.Attribute { id: kind }, Modifier { name, amount, how: if total { .MultiplyTotal } else { .Add } })) }
+        } }
+        for m in replaced { if m.worn is .Anywhere || m.worn == at { new.push((m.attribute, Modifier { name: m.id.clone(), amount: m.amount, how: m.how })) } }
     }
     let old: Vec<(mc.Attribute, Modifier)> = []
     if s.entities.get_view(id) is .Some(e) { old = e.life.geared.clone() }
@@ -275,7 +282,8 @@ pub fn Server.die(mut s: Server, id: EntityId, message: mc.Text) {
 
 /// What to say about a death, in each player's own language.
 pub fn Server.obituary(s: Server, id: EntityId, d: Damage) -> mc.Text {
-    let key = "death.attack.${mc.data.DEATHS[d.kind.id]}"
+    let (kind, own) = (d.kind.id.to_u64(), mc.data.DEATHS.len())
+    let key = "death.attack.${if kind < own { mc.data.DEATHS[kind] } else if kind - own < s.added.damage_types.len() { s.added.damage_types[kind - own].words } else { "generic" }}"
     if d.by is .Some(by) && by != id && s.entities.contains(by) { return mc.Text.translated(if d.kind == mc.damage_type.GENERIC { "death.attack.mob" } else if key.ends_with("arrow") || key.ends_with("mob") || key.ends_with("player") || key.ends_with("trident") || key.ends_with("thrown") { key } else { "$key.player" }, [s.name(id), s.name(by)]) }
     mc.Text.translated(key, [s.name(id)])
 }

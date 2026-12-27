@@ -6,9 +6,34 @@ fn added(s: bloodyhell.Server, registry: str) -> Vec<java.wire.RegistryEntry> {
     match registry {
         "dimension_type" => [java.wire.RegistryEntry { id: named(d.name), data: .Some(dimension_nbt(d)) } for d in s.dimensions],
         "worldgen/biome" => [java.wire.RegistryEntry { id: named(b.name), data: .Some(biome_nbt(b)) } for b in s.biomes],
+        "enchantment" => [entry(e.name, [
+            ("description", e.label.to_nbt()), ("supported_items", .Str(e.items.clone())), ("weight", .Int(1)), ("max_level", .Int(e.max_level.to_i32())),
+            ("min_cost", cost()), ("max_cost", cost()), ("anvil_cost", .Int(1)), ("slots", .List([.Str("any")])), ("effects", e.effects.clone()),
+        ]) for e in s.added.enchantments],
+        "trim_pattern" => [entry(p.name, [("asset_id", .Str(p.texture.clone())), ("description", p.label.to_nbt()), ("decal", flag(p.decal))]) for p in s.added.trim_patterns],
+        "trim_material" => [entry(m.name, [("palette_id", .Str(m.palette.clone())), ("description", m.label.to_nbt())]) for m in s.added.trim_materials],
+        "banner_pattern" => [entry(p.name, [("asset_id", .Str(p.texture.clone())), ("translation_key", .Str(p.key.clone()))]) for p in s.added.banner_patterns],
+        "instrument" => [entry(i.name, [
+            ("description", i.label.to_nbt()), ("sound_event", sound_nbt(i.sound)), ("use_duration", .Float(i.seconds)), ("range", .Float(i.range)),
+        ]) for i in s.added.instruments],
+        "jukebox_song" => [entry(x.name, [
+            ("description", x.label.to_nbt()), ("sound_event", sound_nbt(x.sound)), ("length_in_seconds", .Float(x.seconds)), ("comparator_output", .Int(1)),
+        ]) for x in s.added.songs],
+        "damage_type" => [entry(x.name, [
+            ("message_id", .Str(x.words.clone())), ("exhaustion", .Float(0.0)), ("scaling", .Str("never")),
+            ("effects", .Str(match x.sound { .Usual => "hurt", .Burning => "burning", .Drowning => "drowning", .Freezing => "freezing", .Poking => "poking", .Thorns => "thorns" })),
+        ]) for x in s.added.damage_types],
+        "timeline" => [java.wire.RegistryEntry { id: named(t.0), data: .Some(t.1.clone()) } for t in s.added.timelines],
         _ => [],
     }
 }
+
+priv fn entry(name: str, move parts: Vec<(str, mc.Nbt)>) -> java.wire.RegistryEntry { java.wire.RegistryEntry { id: named(name), data: .Some(.Compound(parts)) } }
+
+priv fn cost() -> mc.Nbt { .Compound([("base", .Int(1)), ("per_level_above_first", .Int(1))]) }
+
+/// Written out, so that it can be one of a resource pack.
+priv fn sound_nbt(name: str) -> mc.Nbt { .Compound([("sound_id", .Str(named(name)))]) }
 
 priv fn named(name: str) -> str { if name.contains(":") { name.clone() } else { "minecraft:$name" } }
 
@@ -28,6 +53,10 @@ priv fn dimension_nbt(d: bloodyhell.DimensionType) -> mc.Nbt {
         .Nether => entries.append_move([("skybox", .Str("none")), ("cardinal_light", .Str("nether")), ("has_fixed_time", flag(true)), ("timelines", .Str("#minecraft:in_nether"))]),
         .End => entries.append_move([("skybox", .Str("end")), ("has_fixed_time", flag(true)), ("default_clock", .Str("minecraft:the_end")), ("timelines", .Str("#minecraft:in_end"))]),
         _ => entries.append_move([("default_clock", .Str("minecraft:overworld")), ("timelines", .Str("#minecraft:in_overworld"))]),
+    }
+    if !d.timelines.is_empty() {
+        entries.retain { e => e.0 != "timelines" }
+        entries.push(("timelines", .List([.Str(named(t)) for t in d.timelines])))
     }
     .Compound(entries)
 }

@@ -157,7 +157,7 @@ test "a stack survives being saved" {
     let s = plain.clone().with { x =>
         x.name = .Some(mc.Text.of("Rock").colored(0xff0000))
         x.lore = [mc.Text.of("Old"), mc.Text.of("Heavy").bolded()]
-        x.enchantments = [(mc.enchantment.SHARPNESS, 5)]
+        x.enchantments = [bloodyhell.Enchanted { kind: mc.enchantment.SHARPNESS, level: 5 }]
         x.damage = 7
         x.unbreakable = true
         x.glint = .Some(false)

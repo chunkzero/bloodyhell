@@ -19,6 +19,8 @@ pub struct DimensionType {
     pub sky: Dimension = .Overworld
     /// Java's environment attributes, such as `minecraft:visual/fog_color`. Bedrock has no such thing.
     pub attributes: mc.Nbt = .Compound([])
+    /// Timelines, Java's or the game's own, instead of those of `sky`. They change attributes as the world's time goes on.
+    pub timelines: Vec<str> = []
 }
 
 /// Colors are `0xrrggbb`. Bedrock takes the weather and the color of the water.

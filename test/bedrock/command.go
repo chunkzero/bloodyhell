@@ -149,6 +149,7 @@ func (b *bot) command(verb, rest string) error {
 		rid, loaded := b.terrain.block(p.X(), p.Y(), p.Z(), 0)
 		if answer["loaded"] = loaded; loaded {
 			answer["name"], answer["states"], _ = world.DefaultBlockRegistry.RuntimeIDToState(rid)
+			answer["biome"] = b.terrain.biome(p.X(), p.Y(), p.Z())
 			if extra, _ := b.terrain.block(p.X(), p.Y(), p.Z(), 1); extra != world.DefaultBlockRegistry.AirRuntimeID() {
 				answer["extraName"], answer["extraStates"], _ = world.DefaultBlockRegistry.RuntimeIDToState(extra)
 			}
@@ -203,6 +204,35 @@ func (b *bot) command(verb, rest string) error {
 			return err
 		}
 		b.throw(uint16(n[0]))
+	case "sign": // sign X Y Z TEXT, on the front
+		words := strings.SplitN(rest, " ", 4)
+		if len(words) < 4 {
+			return errors.New("expected a position and text")
+		}
+		n, err := numbers(strings.Join(words[:3], " "), 3, 3)
+		if err != nil {
+			return err
+		}
+		b.send(&packet.BlockActorData{Position: blockPos(n), NBTData: map[string]any{"id": "Sign", "FrontText": map[string]any{"Text": strings.ReplaceAll(words[3], "|", "\n")}}})
+	case "book": // book SLOT TEXT [TITLE], which signs it
+		words := strings.Fields(rest)
+		if len(words) < 2 {
+			return errors.New("expected a slot and text")
+		}
+		slot, err := strconv.Atoi(words[0])
+		if err != nil {
+			return err
+		}
+		b.send(&packet.BookEdit{InventorySlot: int32(slot), ActionType: packet.BookActionReplacePage, Text: words[1]})
+		if len(words) > 2 {
+			b.send(&packet.BookEdit{InventorySlot: int32(slot), ActionType: packet.BookActionSign, Title: words[2], Author: b.name})
+		}
+	case "map":
+		id, err := strconv.ParseInt(rest, 10, 64)
+		if err != nil {
+			return err
+		}
+		b.send(&packet.MapInfoRequest{MapID: id})
 	case "offhand":
 		b.send(&packet.PlayerAction{EntityRuntimeID: b.self, ActionType: protocol.PlayerActionSwapOffhand})
 	default:

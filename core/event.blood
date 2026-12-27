@@ -84,12 +84,22 @@ pub enum Event {
     Click { player: EntityId, click: Click, at: Slot }
     /// After it did. The place to work out what a crafting grid gives.
     Clicked { player: EntityId, click: Click, at: Slot }
+    /// They are about to take what one of the server's `recipes` gives.
+    Craft { player: EntityId, recipe: u32, times: u8 }
     /// They threw something out, which is gone unless you put it into the world. `Deny` lets them keep it.
     Drop { player: EntityId, stack: Stack }
     /// They closed it. Not raised when the server did.
     Close { player: EntityId, inventory: InventoryId }
     /// They used what an inventory's window has besides slots.
     Input { player: EntityId, inventory: InventoryId, input: WindowInput }
+    /// They wrote on a sign that `edit_sign` opened. `Deny` keeps the old text.
+    Sign { player: EntityId, at: mc.BlockPos, front: bool, lines: Vec<str> }
+    /// They wrote in a book they hold in `slot`, or signed it. `Deny` keeps the old one.
+    Write { player: EntityId, slot: u32, book: Book, signed: bool }
+    /// A Bedrock player sees a map their client doesn't know. Answer with `draw_map`.
+    NeedMap { player: EntityId, map: u32 }
+    /// A Java player opened the statistics. Answer with `show_stats`.
+    WantStats { player: EntityId }
     /// Something shot is about to hit a block or something living. It gets stuck in a block unless denied, and
     /// goes on through an entity. Remove it, move it or change its velocity here for anything else.
     Hit { shot: EntityId, hit: Hit }

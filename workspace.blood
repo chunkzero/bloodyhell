@@ -9,6 +9,7 @@ Workspace {
         "examples/gate",
         "examples/terrain",
         "examples/show",
+        "examples/extras",
         "examples/keep",
         "test/bedrock-net",
         "test/save",

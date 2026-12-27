@@ -13,6 +13,7 @@ fn bedrock_blocks(states: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.Io
     }
     let maps = list(read_nbt("geyser_blocks.nbt", .Big)?, "bedrock_mappings")
     let out: Vec<str> = []
+    let kinds: Vec<str> = []
     for i in 0..maps.len() {
         let name = if maps[i].get_view("bedrock_identifier") is .Some(n) { plain(n.as_str() ?? "") } else { states[i].clone() }
         let found: Vec<u64> = []
@@ -21,8 +22,9 @@ fn bedrock_blocks(states: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.Io
         }
         if found.len() != 1 { fail Bad { what: "${states[i]} state $i matches ${found.len()} Bedrock states of $name" } }
         out.push("${found[0]}")
+        if i == 0 || states[i] != states[i - 1] { kinds.push("\"minecraft:$name\"") }
     }
-    save("bedrock/generated", "blocks", "namespace bedrock.data\n\npub const BLOCKS: [u16; ${out.len()}] = ${array(out)}\n")?
+    save("bedrock/generated", "blocks", "namespace bedrock.data\n\npub const BLOCKS: [u16; ${out.len()}] = ${array(out)}\n\n/// By Java's kinds of blocks.\npub const BLOCK_NAMES: [str; ${kinds.len()}] = ${array(kinds)}\n")?
 }
 
 priv fn same_state(p: std.json.Value, m: mc.Nbt) -> bool {
@@ -70,6 +72,9 @@ fn bedrock_items(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, s
     save("bedrock/generated", "items", o)?
 }
 
+/// The same for potions, whose places are an item's damage value.
+const POTIONS: str = "water mundane long_mundane thick awkward night_vision long_night_vision invisibility long_invisibility leaping long_leaping strong_leaping fire_resistance long_fire_resistance swiftness long_swiftness strong_swiftness slowness long_slowness water_breathing long_water_breathing healing strong_healing harming strong_harming poison long_poison strong_poison regeneration long_regeneration strong_regeneration strength long_strength strong_strength weakness long_weakness wither turtle_master long_turtle_master strong_turtle_master slow_falling long_slow_falling strong_slowness wind_charged weaving oozing infested"
+
 /// Bedrock's enchantments in the order of their ids, by Java's names.
 const ENCHANTMENTS: str = "protection fire_protection feather_falling blast_protection projectile_protection thorns respiration depth_strider aqua_affinity sharpness smite bane_of_arthropods knockback fire_aspect looting efficiency silk_touch unbreaking fortune power punch flame infinity luck_of_the_sea lure frost_walker mending binding_curse vanishing_curse impaling riptide loyalty channeling multishot piercing quick_charge soul_speed swift_sneak wind_burst density breach lunge"
 
@@ -86,6 +91,7 @@ fn bedrock_creative(registries: std.json.Value, enchantments: Vec<str>) needs { 
     }
     let file = read_nbt("bedrock_creative.nbt", .Var)?
     let bedrock = ENCHANTMENTS.split(" ")
+    let potions = POTIONS.split(" ")
     let groups = ["(${whole_at(g, "category")}, \"${text_at(g, "name")}\", ${icon(java, g)})" for g in list(file, "groups")]
     let items: Vec<str> = []
     for x in list(file, "items") {
@@ -106,7 +112,13 @@ fn bedrock_creative(registries: std.json.Value, enchantments: Vec<str>) needs { 
         for i in 0..bedrock.len() { if bedrock[i] == e { id = i } }
         ids.push("$id")
     }
-    let o = "namespace bedrock.data\n\n/// Bedrock's id for each `mc.Enchantment`, or 255 when it has none.\npub const ENCHANTMENT: [u8; ${ids.len()}] = ${array(ids)}\n\n"
+    let brews: Vec<str> = []
+    for p in by_id(registries.get("minecraft:potion") catch { _ => fail Bad { what: "no potions" } })? {
+        let id = 0u64
+        for i in 0..potions.len() { if potions[i] == plain(p) { id = i } }
+        brews.push("$id")
+    }
+    let o = "namespace bedrock.data\n\n/// Bedrock's id for each `mc.Potion`, or 0 for water when it has none.\npub const POTION: [u8; ${brews.len()}] = ${array(brews)}\n\n/// Bedrock's id for each `mc.Enchantment`, or 255 when it has none.\npub const ENCHANTMENT: [u8; ${ids.len()}] = ${array(ids)}\n\n"
     o.push("/// The groups of the creative inventory: tab, name, and the Java item shown for it.\n")
     o.push("pub const CREATIVE_GROUPS: [(u8, str, u16); ${groups.len()}] = ${array(groups)}\n\n")
     o.push("/// The creative inventory: group, Java item, and the enchantment of a book with its level, or 0.\n")

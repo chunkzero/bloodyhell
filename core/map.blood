@@ -1,0 +1,30 @@
+/// Maps drawn by the game. An item shows one with `Extra.map`.
+namespace bloodyhell
+
+pub const MAP_SIZE: u32 = 128
+
+/// Part of a map, 128 by 128 pixels in all. Pixels are `0xrrggbb`, row by row, or `CLEAR`.
+@derive(Eq)
+pub struct MapPart { pub x: u32 = 0, pub y: u32 = 0, pub width: u32 = MAP_SIZE, pub pixels: Vec<u32> = [] }
+
+pub const CLEAR: u32 = 0xff000000
+
+/// A mark on a map. `x` and `y` count pixels, `turn` sixteenths of a turn.
+@derive(Eq)
+pub struct MapMark { pub kind: MapMarkKind = .Player, pub x: u32, pub y: u32, pub turn: u8 = 0, pub name: str = "" }
+
+@derive(Copy, Eq)
+pub enum MapMarkKind { Player, Frame, RedMarker, BlueMarker, TargetX, TargetPoint, RedX }
+
+/// Draws on the map with this number, and replaces its marks. Java has fewer colors and takes the closest. Clients forget
+/// maps when they leave; Bedrock asks for one it doesn't know with `Event.NeedMap`, while Java players have to be sent it.
+pub fn Server.draw_map(mut s: Server, to: [EntityId], map: u32, part: MapPart = MapPart {}, marks: Vec<MapMark> = []) {
+    let part = part.clone()
+    part.width = std.num.min(part.width, MAP_SIZE.saturating_sub(part.x))
+    if part.width == 0 || part.y >= MAP_SIZE { part.pixels = [] } else {
+        // Whole rows that are on the map.
+        let rows = std.num.min(part.pixels.len() / part.width.to_u64(), (MAP_SIZE - part.y).to_u64())
+        part.pixels.truncate(rows * part.width.to_u64())
+    }
+    s.display(to, .Map { map, part, marks: marks.filter { m => m.x < MAP_SIZE && m.y < MAP_SIZE } })
+}

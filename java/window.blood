@@ -188,6 +188,7 @@ priv fn Link.compare(mut l: Link, at: bloodyhell.Slot, now: bloodyhell.Stack, cl
 /// Creative clients say what they want in a slot of their own window. Slot -1 throws it out.
 fn Link.create<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, c: java.wire.client.SetCreativeModeSlot) {
     let stack = stack(c.item)
+    if !s.knows(stack) { stack = bloodyhell.Stack {} }
     if c.slot < 0 {
         if s.click(mut g, id, .Create { at: HAND, stack }) && !s.click(mut g, id, .Drop { at: HAND, count: 255 }) { s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack {}) }
         return

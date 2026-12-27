@@ -1,0 +1,47 @@
+/// Smaller things on the screen: waypoints, rules the client goes by, effects over the picture, statistics.
+namespace bloodyhell
+
+/// A mark on the bar above the hotbar that points somewhere. A `None` color leaves it to the client.
+@derive(Copy, Eq)
+pub struct Waypoint { pub at: mc.Vec3, pub color: Option<u32> = .None }
+
+/// Shows a waypoint, or moves the one with this name.
+pub fn Server.show_waypoint(mut s: Server, to: [EntityId], name: str, way: Waypoint) { s.display(to, .Waypoint { name: name.clone(), way: .Some(way) }) }
+
+pub fn Server.hide_waypoint(mut s: Server, to: [EntityId], name: str) { s.display(to, .Waypoint { name: name.clone(), way: .None }) }
+
+/// Rules that change what a client does. All others are the game's own business.
+@derive(Copy, Eq)
+pub struct ClientRules {
+    /// Whether they see where they are: Java's F3, Bedrock's line in the corner.
+    pub coordinates: bool = true
+    /// Back in the game without a screen after dying.
+    pub instant_respawn: bool = false
+    /// Only recipes they know can be crafted. Java only.
+    pub limited_crafting: bool = false
+}
+
+/// A client that logs in has the defaults, without coordinates on Bedrock.
+pub fn Server.set_client_rules(mut s: Server, to: [EntityId], rules: ClientRules) { s.display(to, .Rules(rules)) }
+
+/// Puts effects over the whole picture, such as `minecraft:creeper` or a resource pack's own, instead of those before.
+/// Java only.
+pub fn Server.set_post_effects(mut s: Server, to: [EntityId], effects: [str]) { s.display(to, .PostEffects { effects: effects.to_vec() }) }
+
+/// What a statistic counts.
+@derive(Copy, Eq)
+pub enum Counted {
+    /// One of `mc.stat`.
+    Own(mc.Stat)
+    Mined(mc.Block)
+    Crafted(mc.Item)
+    Used(mc.Item)
+    Broken(mc.Item)
+    PickedUp(mc.Item)
+    Dropped(mc.Item)
+    Killed(mc.EntityKind)
+    KilledBy(mc.EntityKind)
+}
+
+/// Fills the statistics screen, which asks for them with `Event.WantStats`. Java only.
+pub fn Server.show_stats(mut s: Server, to: [EntityId], stats: Vec<(Counted, i32)>) { s.display(to, .Stats { stats: stats.clone() }) }

@@ -26,7 +26,11 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .MoveVehicle(m) => s.steer(mut g, id, mc.Pos.new(m.x, m.y, m.z, m.yaw, m.pitch)),
         .Attack(a) => s.attack(mut g, id, entity(a.entity)),
         .Interact(i) => s.interact(mut g, id, entity(i.entity), hand(i.hand), .Some(mc.Vec3.new(i.at.x, i.at.y, i.at.z))),
-        .ClientCommand(c) => if c.command is .Respawn { s.respawn(mut g, id) },
+        .ClientCommand(c) => match c.command {
+            .Respawn => s.respawn(mut g, id),
+            .RequestStats => { let _ = g.on(mut s, .WantStats { player: id }) }
+            _ => (),
+        },
         .KeepAlive(k) => if l.asked != 0 && k.id == (l.age - l.age % KEEP_ALIVE).to_i64() {
             s.measured(id, ((std.perf.now_ns() - l.asked) / 1_000_000).to_u32())
             l.asked = 0
@@ -34,7 +38,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .ClientInformation(c) => {
             l.view = c.info.view_distance.to_i32()
             l.resized = true
-            s.prefer(mut g, id, settings(c.info))
+            s.prefer(mut g, id, settings(c.info, l.settings.brand))
         }
         .ConfigurationAcknowledged(_) => if s.players.get_view(id) is .Some(p) && p.suspended { l.configure() },
         .CustomPayload(c) => { let _ = g.on(mut s, .Message { player: id, channel: c.channel.clone(), data: c.data.clone() }) }
@@ -70,6 +74,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .UseItem(u) => {
             s.use_item(mut g, id, hand(u.hand))
             l.done = std.num.max(l.done, u.sequence)
+            if u.hand is .Main && s.players.get_view(id) is .Some(p) && p.holding().item == mc.item.WRITTEN_BOOK { l.send(java.wire.server.OpenBook {}) }
         }
         .SetCreativeModeSlot(c) => l.create(mut s, mut g, id, c),
         .ContainerClick(c) => l.click(mut s, mut g, id, c),
@@ -93,6 +98,12 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
             .FailedDownload | .InvalidUrl | .FailedReload => .Failed,
         }),
+        // What they lack is shown in red.
+        .PlaceRecipe(r) => if r.recipe >= 0 && r.recipe.to_u64() < s.recipes.len() && !s.lay_out(id, r.recipe.to_u32(), r.all) {
+            l.send(java.wire.server.PlaceGhostRecipe { container: r.container, recipe: recipe(s.recipes[r.recipe.to_u64()]) })
+        },
+        .SignUpdate(u) => s.signed(mut g, id, block_pos(u.pos), [u.lines[i].clone() for i in 0..4u64]),
+        .EditBook(b) => if b.slot >= 0 { s.wrote(mut g, id, b.slot.to_u32(), b.pages, b.title) },
         .CookieResponse(c) => s.cookie_answered(mut g, id, c.key, c.value),
         _ => (),
     }
@@ -110,11 +121,11 @@ priv fn entity(id: i32) -> bloodyhell.EntityId { bloodyhell.EntityId { raw: std.
 
 priv fn hand(h: java.wire.Hand) -> bloodyhell.Hand { if h is .Main { .Main } else { .Off } }
 
-fn settings(i: java.wire.ClientInfo) -> bloodyhell.Settings {
+fn settings(i: java.wire.ClientInfo, brand: str) -> bloodyhell.Settings {
     let k = i.skin
     let parts: u8 = 0
     for (on, bit) in [(k.cape, 1u8), (k.jacket, 2), (k.left_sleeve, 4), (k.right_sleeve, 8), (k.left_pants, 16), (k.right_pants, 32), (k.hat, 64)] { if on { parts |= bit } }
-    bloodyhell.Settings { language: if i.locale.len() <= 16 { i.locale.clone() } else { "en_us" }, left_handed: i.main_hand is .Left, skin_parts: parts }
+    bloodyhell.Settings { language: if i.locale.len() <= 16 { i.locale.clone() } else { "en_us" }, left_handed: i.main_hand is .Left, skin_parts: parts, brand: brand.clone() }
 }
 
 priv fn face(f: java.wire.Face) -> mc.Face {

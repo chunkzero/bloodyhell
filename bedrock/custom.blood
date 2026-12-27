@@ -61,7 +61,7 @@ priv fn chunk_packet(d: bloodyhell.Dimension, min_y: i32, at: mc.ChunkPos, c: bl
     }
     // No border blocks.
     data.push_byte(0)
-    for (p, block, nbt) in c.block_entities() {
+    for (p, block, nbt) in c.find({ b => b.entity().is_some() || b.is("beds") || b.is("flower_pots") }) {
         if p.y >= count.to_i32() * 16 { break }
         if actor_of(mc.BlockPos.new(at.x * 16 + p.x, min_y + p.y, at.z * 16 + p.z), block, nbt) is .Some(nbt) { nbt.put_named(mut data, .Var) }
     }

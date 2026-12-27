@@ -70,6 +70,9 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             l.origin = .Some(c.origin.clone())
             let _ = s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command })
         }
+        .BlockActorData(a) => signed(mut s, mut g, id, a),
+        .BookEdit(e) => wrote(mut s, mut g, id, e),
+        .MapInfoRequest(m) => { let _ = g.on(mut s, .NeedMap { player: id, map: m.map.to_u32() }) }
         .ModalFormResponse(r) => answer_form(mut s, mut g, id, r),
         .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) } else if l.pinged != 0 {
             s.measured(id, ((std.perf.now_ns() - l.pinged) / 1_000_000).to_u32())

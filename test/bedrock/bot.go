@@ -71,6 +71,7 @@ type bot struct {
 	request  int32
 	items    map[int32]string
 	entities map[uint64]*entity
+	defined  map[string][]any // The properties of each kind of entity.
 	listed   map[uuid.UUID]bool
 	screen   protocol.Optional[uint32]
 	changing bool
@@ -104,7 +105,7 @@ func runBot(network, address, name string, radius int32, record, issuer, bad str
 	world.DefaultBlockRegistry.Finalize()
 	b := &bot{
 		name: name, radius: radius, pool: packet.NewServerPool(), exit: make(chan int, 1), terrain: newTerrain(),
-		items: map[int32]string{}, entities: map[uint64]*entity{}, listed: map[uuid.UUID]bool{}, request: 1,
+		items: map[int32]string{}, entities: map[uint64]*entity{}, defined: map[string][]any{}, listed: map[uuid.UUID]bool{}, request: 1,
 		win: windows{items: map[place]protocol.ItemInstance{}, undo: map[int32]map[place]protocol.ItemInstance{}},
 	}
 	if record != "" {
@@ -321,6 +322,18 @@ func (b *bot) handle(pk packet.Packet) error {
 		name, _ := pk.EntityMetadata[protocol.EntityDataKeyName].(string)
 		b.add(pk.EntityRuntimeID, entity{pk.EntityUniqueID, pk.EntityType, name, false,
 			pk.Position[0], pk.Position[1], pk.Position[2], pk.Yaw, pk.Pitch, pk.HeadYaw})
+		b.properties(pk.EntityRuntimeID, pk.EntityProperties)
+	case *packet.SyncActorProperty:
+		kind, _ := pk.PropertyData["type"].(string)
+		b.defined[kind], _ = pk.PropertyData["properties"].([]any)
+	case *packet.BiomeDefinitionList:
+		for _, d := range pk.BiomeDefinitions {
+			if d.NameIndex < 0 || int(d.NameIndex) >= len(pk.StringList) {
+				warn("biome %d has no name", d.BiomeID)
+			} else if d.BiomeID >= 0 { // Vanilla's have none, since the client knows them.
+				b.terrain.names[uint32(d.BiomeID)] = pk.StringList[d.NameIndex]
+			}
+		}
 	case *packet.AddItemActor:
 		b.add(pk.EntityRuntimeID, entity{unique: pk.EntityUniqueID, kind: "minecraft:item", name: b.items[pk.Item.Stack.NetworkID],
 			x: pk.Position[0], y: pk.Position[1], z: pk.Position[2]})
@@ -364,6 +377,7 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.SetActorData:
 		if b.known(pk.EntityRuntimeID, "metadata") {
 			emit("entity_data", fields{"id": pk.EntityRuntimeID, "data": metadata(pk.EntityMetadata)})
+			b.properties(pk.EntityRuntimeID, pk.EntityProperties)
 		}
 	case *packet.UpdateAttributes:
 		values := fields{}
@@ -453,7 +467,8 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.Transfer:
 		b.endLocked(exitKick, "transfer", fields{"address": pk.Address, "port": pk.Port})
 	case *packet.SetTitle, *packet.PlaySound, *packet.StopSound, *packet.LevelEvent, *packet.LevelSoundEvent, *packet.BossEvent,
-		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged:
+		*packet.SetDisplayObjective, *packet.RemoveObjective, *packet.SetScore, *packet.SetTime, *packet.GameRulesChanged,
+		*packet.OpenSign, *packet.ToastRequest, *packet.ClientBoundMapItemData, *packet.LocatorBar:
 		emit("shown", fields{"type": nameOf(pk), "data": nameOf(pk) + fmt.Sprintf("%+v", reflect.ValueOf(pk).Elem())})
 	default:
 		if b.window(pk) {
@@ -549,6 +564,29 @@ func (e *entity) eye() float32 {
 
 func (e *entity) fields(id uint64) fields {
 	return fields{"id": id, "type": e.kind, "name": e.name, "x": e.x, "y": e.y, "z": e.z, "yaw": e.yaw, "pitch": e.pitch, "headYaw": e.hed}
+}
+
+// properties reports those of an entity by their names. One the server never defined crashes the real client.
+func (b *bot) properties(id uint64, p protocol.EntityProperties) {
+	if len(p.IntegerProperties) == 0 {
+		return
+	}
+	values := fields{}
+	for _, v := range p.IntegerProperties {
+		defined := b.defined[b.entities[id].kind]
+		if int(v.Index) >= len(defined) {
+			warn("entity %d has property %d, which its kind doesn't", id, v.Index)
+			continue
+		}
+		property, _ := defined[v.Index].(map[string]any)
+		words, _ := property["enum"].([]any)
+		if v.Value < 0 || int(v.Value) >= len(words) {
+			warn("property %v of entity %d can't be %d", property["name"], id, v.Value)
+			continue
+		}
+		values[fmt.Sprint(property["name"])] = words[v.Value]
+	}
+	emit("entity_properties", fields{"id": id, "values": values})
 }
 
 func (b *bot) add(id uint64, e entity) {
