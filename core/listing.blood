@@ -88,7 +88,12 @@ pub fn Server.show_skin(mut s: Server, id: EntityId) {
     s.display(s.everyone().filter { p => !near.contains(p) }, .Skin { player: id, near: .None })
     // A Java client only looks at its own skin when it enters a world.
     if s.players.get_view(id) is .Some(p) && p.edition is .Java {
+        let camera = p.camera
+        s.put_away(id)
         s.post([id], .Enter { world, at })
         s.show_sky(id, world)
+        if camera is .Some(entity) { s.post([id], .Camera { entity }) }
+        near.push(id)
     }
+    s.tie(near, id)
 }

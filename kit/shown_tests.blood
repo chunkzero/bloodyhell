@@ -179,6 +179,21 @@ test "a teleport takes a rider off, and tells who steers what is teleported" {
     assert e.vehicle.is_none() && e.pos.at.x == 4.5 && k.server.entities.get(one)?.passengers.is_empty()
 }
 
+test "a new skin keeps a player on their horse and puts away what they had open" {
+    let (k, a, b) = hall()
+    let one = pig(mut k, 2.0)
+    assert k.server.mount(a, one)
+    let chest = k.server.add_inventory(mc.menu.GENERIC_9X3, mc.Text.of("Chest"))
+    k.server.open(a, chest)
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.set_skin(a, bloodyhell.Skin { textures: "x" })
+    for id in [a, b] {
+        let seen = k.got(id)
+        assert seen[seen.len() - 1] is .Ride { vehicle } && vehicle == one
+    }
+    assert k.server.players.get(a)?.open.is_none() && k.server.inventories.get(chest)?.viewers.is_empty()
+}
+
 test "who changes worlds or comes back has nothing open or in hidden slots" {
     let (k, a, _) = hall()
     let chest = k.server.add_inventory(mc.menu.GENERIC_9X3, mc.Text.of("Chest"))
