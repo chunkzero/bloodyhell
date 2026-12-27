@@ -53,6 +53,7 @@ Events on stdout, one JSON object per line with an `event` field:
 | `chat` | `kind` (system, overlay, disguised, player) `text sender message` |
 | `player_listed`, `player_unlisted` | `uuid name`, and `gameMode listed` when listed |
 | `entity_added`, `entity_moved`, `entity_removed` | `id type x y z yaw pitch`, `name` for players |
+| `entity_velocity` | `id x y z`, in blocks per tick |
 | `entity_data` | `id data` |
 | `chunk`, `chunk_unloaded` | `x z` |
 | `block_change` | `x y z state` |

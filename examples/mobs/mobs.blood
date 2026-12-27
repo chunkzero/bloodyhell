@@ -1,0 +1,106 @@
+/// A zombie that strolls, comes after who it sees and strikes, and a wall to shoot arrows at.
+namespace mobs
+
+/// What a mob is at. This is all there is to its mind: a game adds what its mobs need.
+pub enum Goal {
+    Rest { until: u64 }
+    Stroll { path: bloodyhell.Path }
+    Chase { prey: bloodyhell.EntityId, path: bloodyhell.Path, ready: u64 }
+}
+
+pub struct Game { world: bloodyhell.WorldId, minds: Map<bloodyhell.EntityId, Goal> = Map.new() }
+
+impl java.Tap for Game {}
+
+impl bedrock.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { g.happened(mut s, e) }
+}
+
+fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    match e {
+        .Join { player } => {
+            s.set_mode(player, .Creative)
+            s.spawn(player, g.world, mc.Pos.new(0.5, -60.0, 0.5))
+        }
+        .NeedChunk { world, at } => {
+            let c = bloodyhell.Chunk.blank()
+            for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
+            if at == (mc.ChunkPos { x: 0, z: 0 }) { for x in 0..4i32 { for y in 4..8i32 { c.set(x, y, 8, mc.block.TARGET) } } }
+            s.set_chunk(world, at, c)
+        }
+        .Tick => for id in g.minds.keys() { g.think(mut s, id) },
+        .Command { player, line } => {
+            let .Some(e) = s.entities.get_view(player) else { return .Deny }
+            let (at, eyes) = (e.pos.at, e.eyes())
+            if line == "zombie" {
+                let id = s.add_entity(mc.entity.ZOMBIE, g.world, mc.Pos { at: at.add(mc.Vec3.new(10.0, 0.0, 0.0)) })
+                let _ = s.entities.modify(id) { z => z.motion = .Some(bloodyhell.Motion.of(z.kind)) }
+                g.minds.insert(id, .Rest { until: s.ticks + 20 })
+            } else if line == "shoot" {
+                // At the nearest mob, or else at the wall.
+                let mob = s.nearest(player, 32.0) { e => g.minds.contains(e.id) }
+                let to = if mob is .Some(id) && s.entities.get_view(id) is .Some(z) { z.pos.at.add(mc.Vec3.new(0.0, 1.0, 0.0)) } else { mc.Vec3.new(1.5, -58.0, 8.0) }
+                let arrow = s.add_entity(mc.entity.ARROW, g.world, mc.Pos { at: eyes })
+                s.shoot(arrow, to, 1.6)
+            } else { return .Allow }
+            return .Deny
+        }
+        // An arrow pushes who it hits, and is gone. In a block it stays.
+        .Hit { shot, hit } => if hit.on is .Entity(id) {
+            let .Some(e) = s.entities.get_view(shot) else { return .Allow }
+            let push = e.velocity.scale(0.4)
+            let _ = s.entities.modify(id) { e => e.velocity = mc.Vec3 { y: 0.4, ..push } }
+            s.remove_entity(shot)
+        },
+        _ => (),
+    }
+    .Allow
+}
+
+/// One tick of a mob. Whoever it sees comes before everything else.
+fn Game.think(mut g: Game, mut s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    let .Some(goal) = g.minds.remove(id) else { return }
+    let speed = bloodyhell.walking_speed(mc.entity.ZOMBIE)
+    if !(goal is .Chase { .. }) {
+        let seen = s.nearest(id, 12.0) { e => s.players.contains(e.id) && s.sees(id, e.id) }
+        if seen is .Some(prey) && s.entities.get_view(prey) is .Some(e) { goal = .Chase { prey, path: bloodyhell.Path { goal: e.pos.at }, ready: 0 } }
+    }
+    let next: Goal = match move goal {
+        .Rest { until } => if s.ticks < until { .Rest { until } } else { .Stroll { path: bloodyhell.Path { goal: s.somewhere(id, 8.0) } } },
+        .Stroll { path } => if s.follow(id, mut path, speed) is .Arrived | .Stuck { .Rest { until: s.ticks + 50 } } else { .Stroll { path } },
+        .Chase { prey, path, ready } => if s.entities.get_view(prey) is .Some(e) {
+            path.aim(e.pos.at)
+            let eyes = e.eyes()
+            if s.is_near(id, prey, 0.8) {
+                s.look_at(id, eyes)
+                if s.ticks >= ready {
+                    s.swing(id)
+                    s.say([prey], mc.Text.of("The zombie strikes you"))
+                    ready = s.ticks + 20
+                }
+            } else { let _ = s.follow(id, mut path, speed) }
+            .Chase { prey, path, ready }
+        } else { .Rest { until: s.ticks + 20 } },
+    }
+    g.minds.insert(id, next)
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25620) })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25621), identity: [1; 48] })?
+        let server = bloodyhell.Server.new()
+        let game = Game { world: server.add_world(bloodyhell.World {}) }
+        while true {
+            java.receive(mut server, mut game)
+            bedrock.receive(mut server, mut game)
+            server.tick(mut game)
+            java.flush(mut server, mut game)
+            bedrock.flush(mut server, mut game)
+            server.clear()
+            std.sys.Clock.sleep(server.rest())
+        }
+    }
+}
