@@ -8,7 +8,7 @@ The bar is to manage at least what Minestom's core manages, with abstractions th
 2. **Stage 1, 2 and 3** of the checklist.
 3. **A world format of its own**, in stage 2, as an optional module. It is `save/`, described in [world-format.md](world-format.md); the name is still open.
 
-The first and the third are done, and the second for the most part.
+All three are done, as far as bots can tell. Next: real clients.
 
 ## Bedrock transport
 
