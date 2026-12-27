@@ -1,6 +1,7 @@
 /// Ticks of a crowded world: `blood bench -k crowd`. One step is one tick, with a player who sees everything.
 namespace bloodyhell.bench
 
+@derive(Copy)
 struct Crowd { world: bloodyhell.WorldId, top: f64, walks: bool }
 
 impl bloodyhell.Game for Crowd {

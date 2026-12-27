@@ -419,14 +419,16 @@ priv fn heading(at: mc.Vec3, v: mc.Vec3) -> mc.Pos {
     mc.Pos { at, yaw: (std.f64.atan2(v.x, v.z) * DEGREES).to_f32(), pitch: (std.f64.atan2(v.y, flat(v)) * DEGREES).to_f32() }
 }
 
-/// Shoots an entity from where it is. It is aimed a bit above `to`, as vanilla's mobs do, so that it arrives
-/// there. `speed` is in blocks per tick; `spread` 1 is a skeleton's best and 14 its worst.
+/// Shoots an entity from where it is, so that it comes down at `to` if that isn't too far. `speed` is in
+/// blocks per tick. `spread` is as in vanilla: 1 for a player's bow, 14 for a skeleton on easy.
 pub fn Server.shoot(mut s: Server, id: EntityId, to: mc.Vec3, speed: f64 = 1.6, spread: f64 = 0.0) {
     let r = s.dice(id)
     let _ = s.entities.modify(id) { e =>
         let m = e.motion ?? Motion.of(e.kind)
         let d = to.sub(e.pos.at)
-        if m.gravity > 0.0 { d.y += flat(d) * 0.2 }
+        // The lower of the two arcs that lead there, or the longest there is.
+        let (g, x, v2) = (m.gravity, flat(d), speed * speed)
+        if g > 0.0 && x > 0.0 { d.y = (v2 - std.f64.sqrt(std.f64.max(v2 * v2 - g * (g * x * x + 2.0 * d.y * v2), 0.0))) / g }
         let far = d.length()
         if far > 0.0 {
             let off = spread * 0.0075

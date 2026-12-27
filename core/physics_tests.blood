@@ -230,7 +230,9 @@ test "an arrow flies its arc, sticks, and falls when its block goes" {
     s.shoot(id, v(9.0, 90.0, 0.5), 3.0)
     let x: f64 = 0.0
     let y: f64 = 90.0
-    let (vx, vy) = (3.0 / std.f64.hypot(1.0, 0.2), 0.6 / std.f64.hypot(1.0, 0.2))
+    let start = s.entities.get(id)?.velocity
+    assert std.f64.abs(start.length() - 3.0) < 1.0e-9 && start.y > 0.0
+    let (vx, vy) = (start.x, start.y)
     for _ in 0..30u64 {
         s.tick(mut g)
         x += vx
@@ -264,6 +266,18 @@ test "an arrow hits who is in its way, however near, and the game decides what t
     s.shoot(id, v(4.0, 40.5, 0.5), 2.0)
     for _ in 0..3u64 { s.tick(mut g) }
     assert g.hits.len() > 0 && at(s, id).x > 4.0
+}
+
+test "a shot comes down where it is aimed, near, far, up and down" {
+    for (to, speed) in [(v(8.0, 44.0, 0.5), 1.6f64), (v(10.0, 41.0, 0.5), 1.6), (v(20.0, 41.0, 0.5), 1.6), (v(20.0, 48.0, 0.5), 3.0), (v(15.0, 41.0, 0.5), 1.0)] {
+        let (s, w) = flat([])
+        let g = Range {}
+        for y in -1..2i32 { let _ = s.set_block(w, mc.BlockPos { y: to.y.to_i32() + y, ..to.block() }, mc.block.STONE) }
+        let id = s.add_entity(mc.entity.ARROW, w, mc.Pos.new(0.0, 43.0, 0.5))
+        s.shoot(id, to, speed)
+        for _ in 0..60u64 { s.tick(mut g) }
+        assert g.hits.len() == 1 && std.f64.abs(g.hits[0].at.y - to.y) < 1.0 && g.hits[0].at.x == to.x
+    }
 }
 
 test "an arrow shot up comes back to who shot it" {
