@@ -23,8 +23,7 @@ fn added(s: bloodyhell.Server, registry: str) -> Vec<java.wire.RegistryEntry> {
             ("message_id", .Str(x.words.clone())), ("exhaustion", .Float(0.0)), ("scaling", .Str("never")),
             ("effects", .Str(match x.sound { .Usual => "hurt", .Burning => "burning", .Drowning => "drowning", .Freezing => "freezing", .Poking => "poking", .Thorns => "thorns" })),
         ]) for x in s.added.damage_types],
-        "timeline" => [java.wire.RegistryEntry { id: named(t.0), data: .Some(t.1.clone()) } for t in s.added.timelines],
-        _ => [],
+        _ => [java.wire.RegistryEntry { id: named(e.1), data: .Some(e.2.clone()) } for e in s.added.others if e.0 == registry],
     }
 }
 

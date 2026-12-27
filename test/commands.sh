@@ -40,6 +40,19 @@ act java 'command set ~ ~-1 ~2 oak_log[axis=x]'; expect java '"block_change".*"y
 expect bedrock '"minecraft:oak_log"'
 act java 'command pick stone dirt glass';       expect java 'Picked (stone|dirt|glass) of 3'
 
+# Every other kind of value, in both editions.
+try() { act java "check try $1"; expect java '"NO_ISSUES"'; for who in java bedrock; do act $who "command try $1"; expect $who "Read: (§r)?$2"; done; }
+try 'uuid 069a79f4-44e9-4726-a5be-fca90e38aaf5'  '069a79f4-44e9-4726-a5be-fca90e38aaf5'
+try 'color ff8800'                               '.*16746496'
+try 'nbt {a:[1,2,3]}'                            'a list of 3'
+try 'text {text:"hi",color:red}'                 '.*hi'
+try 'range 1.5..4 3..'                           'true false 3 0'
+try 'look 90 -45'                                '90(.0)? -45'
+try 'numbers -7 2.5 0.5'                         '-7 2.5 0.5'
+try 'kinds flame minecraft:entity.pig.ambient pig speed max_health swiftness' 'flame entity.pig.ambient pig speed max_health swiftness'
+try 'stack diamond_sword[custom_name="Slicer"]'  'diamond_sword true'
+try 'near @e[distance=..50]'                     '2'
+
 # Suggestions: Java asks, Bedrock was told.
 act bedrock 'command warp add shop 3.5 -60 3.5'; expect bedrock '"commands".*"warp \(go: go\) \(name: spawn\|shop\)"'; expect bedrock 'Added shop'
 act java 'suggest warp go s';                   expect java '"suggestions","start":9,"length":1,"texts":\["spawn","shop"\]'

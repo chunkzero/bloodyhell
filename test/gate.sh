@@ -52,6 +52,8 @@ offline() {
     test/java/run.sh legacy 127.0.0.1:25660 > "$work/legacy.log"
     expect legacy '§1\|127\|26.4.1\|bloodyhell\|6\|5000","ended":true'
     expect legacy '"bloodyhell§6§5000","ended":true'
+    # Others see which hand someone uses and what of their skin.
+    act alice 'settings de_de 5 left 2';        expect plain '"entity_data".*"15":"LEFT","16":"2"'
     # Channels, on both editions.
     act alice 'brand hello';                    expect alice '"brand","text":"hello"'
     act bob 'message gate:echo hello';          expect bob '"channel":"gate:echo","data":"hello"'

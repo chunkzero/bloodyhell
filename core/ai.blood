@@ -18,13 +18,16 @@ pub fn Server.nearest(s: Server, id: EntityId, range: f64, wanted: (Entity) -> b
     found
 }
 
-/// Turns an entity's eyes to a point.
+/// Turns the eyes of an entity or a player to a point.
 pub fn Server.look_at(mut s: Server, id: EntityId, to: mc.Vec3) {
     let _ = s.entities.modify(id) { e =>
         let d = to.sub(e.eyes())
         e.pos.yaw = yaw_to(d)
         e.pos.pitch = (std.f64.atan2(-d.y, flat(d)) * DEGREES).to_f32()
     }
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let pos = e.pos
+    if s.players.contains(id) { s.put_back(id, pos) }
 }
 
 /// Some place up to `radius` blocks away to stroll to. It may turn out to be out of reach.

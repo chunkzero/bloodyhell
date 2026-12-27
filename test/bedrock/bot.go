@@ -408,6 +408,15 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.SetActorLink:
 		l := pk.EntityLink
 		emit("link", fields{"vehicle": l.RiddenEntityUniqueID, "rider": l.RiderEntityUniqueID, "type": l.Type})
+	case *packet.MobEquipment:
+		if b.known(pk.EntityRuntimeID, "equipment") {
+			if pk.EntityRuntimeID == b.self {
+				b.held = int(pk.HotBarSlot)
+			}
+			emit("equipment", fields{"id": pk.EntityRuntimeID, "self": pk.EntityRuntimeID == b.self, "slot": pk.HotBarSlot, "window": pk.WindowID, "item": b.items[pk.NewItem.Stack.NetworkID]})
+		}
+	case *packet.ChunkRadiusUpdated:
+		emit("radius", fields{"radius": pk.ChunkRadius})
 	case *packet.MobArmourEquipment:
 		if b.known(pk.EntityRuntimeID, "armor") {
 			emit("armor", fields{"id": pk.EntityRuntimeID, "helmet": b.items[pk.Helmet.Stack.NetworkID], "chestplate": b.items[pk.Chestplate.Stack.NetworkID]})

@@ -139,7 +139,7 @@ priv fn wire_team(t: bloodyhell.Team) -> java.wire.Team {
 }
 
 /// A particle with the data that its kind needs.
-priv fn particle(p: bloodyhell.Particles) -> java.wire.Particle {
+fn particle(p: bloodyhell.Particles) -> java.wire.Particle {
     let (color, block, scale) = (p.color.to_i32(), p.block.id.to_i32(), p.scale)
     // Of the effects and leaves, alpha counts too.
     let opaque = (p.color | 0xff00_0000).to_i32()

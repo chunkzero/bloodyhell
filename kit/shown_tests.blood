@@ -17,6 +17,7 @@ impl bloodyhell.Game for Hall {
                 g.send_to = .None
                 if g.frozen { return .Deny }
             }
+            .Hold { .. } => if g.frozen { return .Deny },
             .Place { player, .. } => if !g.puts.is_empty() { s.set_slot(player, 0, g.puts) },
             _ => (),
         }
@@ -136,6 +137,22 @@ test "everyone hears of a new mode, and only spectators look through others" {
     assert k.got(b).any { u => u is .Mode { .. } }
 }
 
+test "clicks on blocks, looks through others and leaving a bed are the game's to know" {
+    let (k, a, b) = hall()
+    k.game.events.clear()
+    let at = mc.BlockPos.new(2, 0, 2)
+    k.server.use_block(mut k.game, a, at, .Up)
+    k.server.sleep(a, at)
+    k.server.leave_bed(mut k.game, a)
+    k.server.set_mode(a, .Spectator)
+    k.server.attack(mut k.game, a, b)
+    k.server.pressed(mut k.game, a, bloodyhell.Keys { sneak: true })
+    let looked: Vec<bool> = []
+    for e in k.game.events { if e is .Spectate { target, .. } { looked.push(target == .Some(b)) } }
+    assert looked == [true, false] && k.server.players.get(a)?.camera.is_none()
+    assert k.game.events.any { e => e is .Use { at: p, .. } && p == at } && k.game.events.any { e => e is .Wake { .. } }
+}
+
 test "a placed block is used up in adventure mode, but not what the game put in its place" {
     let (k, a, b) = hall()
     let stone = bloodyhell.Stack { item: mc.item.STONE, count: 5 }
@@ -165,6 +182,45 @@ test "what a grid gives is taken whole or not at all" {
     assert k.server.click(mut k.game, a, .Right { at: out }) && k.server.players.get(a)?.slots[bloodyhell.CURSOR] == planks
     assert k.server.click(mut k.game, a, .Drop { at: out, count: 1 })
     assert k.game.events.any { e => e is .Drop { stack, .. } && stack == planks }
+}
+
+test "a shift click crafts until something runs out or nothing more fits" {
+    let (k, a, _) = hall()
+    let _ = k.server.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG]], bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 4 }))
+    let logs = bloodyhell.Stack { item: mc.item.OAK_LOG, count: 64 }
+    let out: bloodyhell.Slot = .Own(bloodyhell.CRAFTED)
+    for (room, left) in [(36u32, 0u8), (1, 48)] {
+        for i in 0..36u32 { k.server.set_slot(a, i, if i < room { bloodyhell.Stack {} } else { bloodyhell.Stack { item: mc.item.STONE, count: 64 } }) }
+        k.server.set_slot(a, bloodyhell.CURSOR, logs)
+        assert k.server.click(mut k.game, a, .Left { at: .Own(bloodyhell.CRAFTING) })
+        k.game.events.clear()
+        assert k.server.click(mut k.game, a, .Shift { at: out })
+        let made = [s.count.to_u32() for s in k.server.players.get(a)?.slots if s.item == mc.item.OAK_PLANKS]
+        let sum = 0u32
+        for n in made { sum += n }
+        // What it gives next still lies there.
+        assert sum == (64 - left.to_u32()) * 4 + (if left > 0 { 4 } else { 0 })
+        assert k.server.players.get(a)?.slots[bloodyhell.CRAFTING].count == left && k.game.events.count { e => e is .Clicked { .. } } == 1
+        k.server.set_slot(a, bloodyhell.CRAFTING, bloodyhell.Stack {})
+    }
+}
+
+test "a swing counts once a tick, and a slot can be refused or chosen for them" {
+    let (k, a, b) = hall()
+    for _ in 0..2 { k.server.swung(mut k.game, a) }
+    assert k.got(b).count { u => u is .Swing { .. } } == 1 && k.game.events.count { e => e is .Swing { .. } } == 1
+    k.server.wants_slot(mut k.game, a, 3)
+    assert k.server.players.get(a)?.held == 3 && !k.got(a).any { u => u is .Held }
+    k.game.game.frozen = true
+    k.server.wants_slot(mut k.game, a, 5)
+    k.server.wants_slot(mut k.game, a, 99)
+    assert k.server.players.get(a)?.held == 3 && k.got(a).any { u => u is .Held }
+    k.server.hold(a, 7)
+    assert k.server.players.get(a)?.held == 7 && k.got(a).any { u => u is .Held }
+    let at = mc.BlockPos.new(1, 0, 1)
+    assert !k.server.touch(mut k.game, a, at, .Up)
+    for _ in 0..2 { k.server.gave_up(mut k.game, a) }
+    assert k.game.events.count { e => e is .GiveUp { .. } } == 1
 }
 
 test "a teleport takes a rider off, and tells who steers what is teleported" {

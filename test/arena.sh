@@ -85,6 +85,19 @@ act java 'command sleep';              expect java '"entity_data".*SLEEPING'; ex
 act java 'command wake';               expect java 'STANDING'; expect java '"teleported"'
 act java 'command watch';              expect java '"camera"'
 act java 'command unwatch'
+act bedrock 'move 6.5 1 0.5 0 0';      expect java '"entity_moved".*"x":6.5'
+act bedrock 'command watch';           expect bedrock '"(teleported|corrected)".*"x":0.5'
+act bedrock 'command unwatch'
+for who in java bedrock; do
+    act $who 'command up';             expect $who '"teleported".*"pitch":-90'
+    act $who 'swing';                  expect $who 'whoosh'
+    act $who 'touch 1 0 1';            expect $who 'left .* alone'
+    act $who 'hold 8';                 expect $who '"(held|equipment)".*"slot":[^8]'
+    act $who 'command first';          expect $who '"(held|equipment)".*"slot":0'
+done
+act java 'settings de_de 3 left 2';    expect java 'You speak de_de, see [0-9]+ and use the left'; expect bedrock '"entity_data"'
+act bedrock 'view 4';                  expect bedrock '"radius":4'
+act java 'settings en_us 12 right 127'; act bedrock 'view 8'; expect bedrock '"radius":8'
 
 echo "- riding"
 act java 'command add pig';            expect java '"minecraft:pig"'; expect bedrock '"minecraft:pig"'

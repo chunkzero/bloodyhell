@@ -12,8 +12,8 @@ pub struct Added {
     pub instruments: Vec<InstrumentType> = []
     pub songs: Vec<SongType> = []
     pub damage_types: Vec<DamageSource> = []
-    /// In the form of Java's data packs.
-    pub timelines: Vec<(str, mc.Nbt)> = []
+    /// By registry and name, in the form of Java's data packs.
+    pub others: Vec<(str, str, mc.Nbt)> = []
 }
 
 pub struct EnchantmentType {
@@ -79,9 +79,16 @@ pub fn Server.add_damage_type(mut s: Server, move x: DamageSource) -> mc.DamageT
     mc.DamageType { id: place(mc.damage_type.NAMES.len(), s.added.damage_types.len()) }
 }
 
-/// Adds a timeline for `DimensionType.timelines`, in the form of a data pack's. Its clock is `minecraft:overworld`, or
-/// `minecraft:the_end` under such a sky.
-pub fn Server.add_timeline(mut s: Server, name: str, data: mc.Nbt) { s.added.timelines.push((name.clone(), data.clone())) }
+/// Adds to any other registry that Java clients are sent, such as `painting_variant`, `wolf_variant`, `chat_type` or
+/// `timeline`, in the form of a data pack's. Returns how many the game had added there before, which is its number after
+/// vanilla's: `mc.PaintingVariant { id: mc.painting_variant.NAMES.len().to_u16() + n }`.
+///
+/// The clock of a timeline for `DimensionType.timelines` is `minecraft:overworld`, or `minecraft:the_end` under such a sky.
+pub fn Server.add_entry(mut s: Server, registry: str, name: str, data: mc.Nbt) -> u16 {
+    let before = s.added.others.count { e => e.0 == registry }
+    s.added.others.push((registry.clone(), name.clone(), data.clone()))
+    before.to_u16()
+}
 
 priv fn place(own: u64, added: u64) -> u16 { (own + added - 1).to_u16() }
 

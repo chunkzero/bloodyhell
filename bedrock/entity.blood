@@ -15,7 +15,7 @@ fn put_entity(mut o: Vec<Vec<u8>>, s: bloodyhell.Server, id: bloodyhell.EntityId
     } else if e.kind == mc.entity.PAINTING {
         let (title, direction) = ("Kebab", 0i32)
         for d in e.details {
-            if d is .Painting(p) { title = camel(p.name()) }
+            if d is .Painting(p) && p.id.to_u64() < mc.painting_variant.NAMES.len() { title = camel(p.name()) }
             if d is .Facing(f) { direction = match f { .West => 1, .North => 2, .East => 3, _ => 0 } }
         }
         return add(mut o, bedrock.wire.packet.AddPainting { unique_id, runtime_id, pos: at.at, direction, title })
@@ -264,7 +264,7 @@ priv fn Looks.detail(mut l: Looks, d: bloodyhell.Detail, kind: mc.EntityKind) {
             l.put(.MarkVariant, .Int(VILLAGES[v.kind.id]))
             l.put(.TradeTier, .Int(v.level.saturating_sub(1)))
         }
-        .Cat(v) => l.put(.Variant, .Int(CATS[v.id])),
+        .Cat(v) => l.put(.Variant, .Int(if v.id < 11 { CATS[v.id] } else { 0 })),
         // By name, but pale is first.
         .Wolf(v) => l.put(.Variant, .Int(if v == mc.wolf_variant.PALE { 0 } else if v.id < mc.wolf_variant.PALE.id { v.id.to_i32() + 1 } else { v.id.to_i32() })),
         .Frog(v) => l.put(.Variant, .Int(if v == mc.frog_variant.TEMPERATE { 0 } else if v == mc.frog_variant.COLD { 1 } else { 2 })),
@@ -279,7 +279,7 @@ priv fn Looks.detail(mut l: Looks, d: bloodyhell.Detail, kind: mc.EntityKind) {
         .Width(v) => l.put(.Width, .Float(v)),
         .Height(v) => l.put(.Height, .Float(v)),
         .Radius(v) => l.put(.CloudRadius, .Float(v)),
-        .CloudColor(v) => l.put(.EffectColor, .Int(v)),
+        .Cloud(v) => l.put(.EffectColor, .Int(v.color.to_i32())),
         .Air(v) => l.put(.AirSupply, .Short(std.num.clamp(v, -32768, 32767).to_i16())),
         .Fuse(v) => {
             l.put(.FuseTime, .Int(v))

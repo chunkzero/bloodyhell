@@ -109,6 +109,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send(java.wire.server.GameEvent { event: .ChangeGameMode, value: mode_id(m) })
             l.send(abilities(s, id))
         }
+        .Held => if s.players.get_view(id) is .Some(p) { l.send(java.wire.server.SetHeldSlot { slot: p.held.to_i32() }) },
         .Abilities => l.send(abilities(s, id)),
         .Permission => l.send(permission(s, id)),
         .Experience => l.send(experience(s, id)),
@@ -154,7 +155,12 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .ListAdd { player } => put_listed(mut o, s, player),
         .Mode { player, .. } => if s.players.get_view(player) is .Some(p) { put_info(mut o, java.wire.PlayerParts { game_mode: true }, p.uuid, p.name, p.mode, p.skin, p.listing) },
         .ListRemove { uuid, .. } => put(mut o, java.wire.server.PlayerInfoRemove { players: [uuid] }),
-        .Show { entity, at } => put_entity(mut o, s, entity, at),
+        // Clients handle what is between two of these in one frame, so that nothing appears without its armor.
+        .Show { entity, at } => {
+            put(mut o, java.wire.server.BundleDelimiter {})
+            put_entity(mut o, s, entity, at)
+            put(mut o, java.wire.server.BundleDelimiter {})
+        }
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
         .Move { entity, from, to, on_ground } => put_move(mut o, s, entity, from, to, on_ground),
         .Look { entity } => put_look(mut o, s, entity),
@@ -198,7 +204,7 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, .None) },
         .Message { channel, data } => put(mut o, java.wire.server.CustomPayload { channel: channel.clone(), data: data.clone() }),
         .Enter { .. } | .Teleport { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } | .Correct { .. }
-            | .Abilities | .Permission | .Experience => (),
+            | .Abilities | .Permission | .Experience | .Held => (),
     }
 }
 

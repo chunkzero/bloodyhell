@@ -74,6 +74,15 @@ pub fn Server.stop_digging(mut s: Server, id: EntityId) {
     if d.ticks > 0 && s.entities.get_view(id) is .Some(e) { s.post(s.onlookers(e.world, d.at.chunk()), .Crack { entity: id, at: d.at, stage: -1, ticks: 0 }) }
 }
 
+/// The player let go of the block they dug.
+pub fn Server.gave_up<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let .Some(d) = p.digging else { return }
+    let at = d.at
+    s.stop_digging(id)
+    let _ = g.on(mut s, .GiveUp { player: id, at })
+}
+
 /// The player finished breaking a block. If it stays, or they can't be done yet, they are shown so.
 pub fn Server.dig<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos) {
     let .Some(w) = s.reach(id, at) else {

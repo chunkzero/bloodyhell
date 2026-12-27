@@ -25,8 +25,24 @@ enum Cmd {
     Menu
     /// Closes everyone's form.
     Close
+    /// Says how a value was read.
+    Try(Try)
     /// Runs a command as the server.
     Sudo { @bloodyhell.Arg(rest: true) line: str }
+}
+
+@derive(bloodyhell.Arg)
+enum Try {
+    Uuid { id: std.Uuid }
+    Color { color: bloodyhell.Color }
+    Nbt { nbt: mc.Nbt }
+    Text { text: mc.Text }
+    Range { near: bloodyhell.Range, level: bloodyhell.IntRange }
+    Look { to: bloodyhell.Rotation }
+    Numbers { whole: i32, real: f64, small: f32 }
+    Kinds { particle: mc.Particle, sound: mc.Sound, entity: mc.EntityKind, effect: mc.Effect, attribute: mc.Attribute, potion: mc.Potion }
+    Stack { stack: bloodyhell.Stack }
+    Near { who: bloodyhell.Entities }
 }
 
 @derive(bloodyhell.Arg)
@@ -92,6 +108,7 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
             s.answer(who, mc.Text.of("Set ${block.name()} at ${at.x} ${at.y} ${at.z}"))
         }
         .Warp(w) => g.warp(mut s, who, w),
+        .Try(t) => s.answer(who, tried(t)),
         .Mode { mode, who: other } => s.set_mode(if other is .Some(p) { p.id } else { who }, mode),
         .Trust { who: p, on } => if on { s.allow(p.id, "builder") } else { s.disallow(p.id, "builder") },
         .Countdown { from } => g.count(mut s, who, from.count.to_u64() / 20),
@@ -106,6 +123,22 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
             s.answer(who, mc.Text.of(if out.ok { "The server did it: ${out.answers.len()}" } else { "The server failed: ${out.answers.len()}" }))
         }
     }
+}
+
+fn tried(t: Try) -> mc.Text {
+    let read = match t {
+        .Uuid { id } => mc.Text.of("$id"),
+        .Color { color } => mc.Text.of("${color.rgb}").colored(color.rgb),
+        .Nbt { nbt } => mc.Text.of(if nbt.get_view("a") is .Some(.List(l)) { "a list of ${l.len()}" } else { "something else" }),
+        .Text { text } => text.clone(),
+        .Range { near, level } => mc.Text.of("${near.contains(3.5)} ${near.contains(9.0)} ${level.min ?? 0} ${level.max ?? 0}"),
+        .Look { to } => mc.Text.of("${to.yaw} ${to.pitch}"),
+        .Numbers { whole, real, small } => mc.Text.of("$whole $real $small"),
+        .Kinds { particle, sound, entity, effect, attribute, potion } => mc.Text.of("${particle.name()} ${sound.name()} ${entity.name()} ${effect.name()} ${attribute.name()} ${potion.name()}"),
+        .Stack { stack } => mc.Text.of("${stack.item.name()} ${stack.more().name.is_some()}"),
+        .Near { who } => mc.Text.of("${who.ids.len()}"),
+    }
+    mc.Text.of("Read: ").then(move read)
 }
 
 fn Game.warp(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, w: Warp) {

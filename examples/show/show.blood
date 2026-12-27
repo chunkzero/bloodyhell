@@ -160,7 +160,8 @@ fn Game.show(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId,
             .then(mc.Text.of("[more]").colored(0xffaa00).clicked(.Run("more 7")).hovered(.Text(mc.Text.of("click me"))))
             .then(mc.Text.of("[sword]").hovered(.Item { id: "minecraft:diamond_sword" }))
             .then(mc.Text { keybind: "key.jump" }).then(mc.Text { translate: "game.missing", fallback: "fallback" })
-            .then(mc.Text { picture: .Some(.Sprite { name: "minecraft:item/apple", atlas: "minecraft:items" }) })),
+            .then(mc.Text { picture: .Some(.Sprite { name: "minecraft:item/apple", atlas: "minecraft:items" }) })
+            .then(mc.Text { text: "runes", font: "minecraft:alt" }).then(mc.Text { translate: "gameMode.creative" })),
         .More { number } => tell(mut s, player, "clicked $number"),
         .Night => s.set_time(g.spawn, 18000, 0.0),
         .Day => s.set_time(g.spawn, 1000),
@@ -187,7 +188,9 @@ fn start() -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs
     let pack = read(".cache/show/pack.mcpack")
     let packs: Vec<bedrock.Pack> = []
     if !pack.is_empty() { packs.push(bedrock.Pack { id: mc.name_uuid("bedrock pack"), data: pack }) }
-    let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25640), motd: mc.Text.parse("<gold>Show</gold>"), icon: read(".cache/show/icon.png"), sample: ["Come in", "It is fun"] })?
+    let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25640), motd: mc.Text.parse("<gold>Show</gold>"), icon: read(".cache/show/icon.png"), sample: ["Come in", "It is fun"],
+        announce: .Some(std.sys.SocketAddr.localhost(25644)),
+    })?
     let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25641), identity: [1; 48], packs })?
     let server = bloodyhell.Server.new()
     let spawn = server.add_world(bloodyhell.World {})

@@ -72,7 +72,11 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             return .Deny
         }
         .Keys { player, keys } => if keys.jump { s.say([player], mc.Text.of("boing")) },
-        .Settings { player } => if s.players.get_view(player) is .Some(p) { s.say([player], mc.Text.of("You speak ${p.settings.language}")) },
+        .Settings { player } => if s.players.get_view(player) is .Some(p) { s.say([player], mc.Text.of("You speak ${p.settings.language}, see ${p.view} and use the ${if p.settings.left_handed { "left" } else { "right" }}")) },
+        .Swing { player } => s.say([player], mc.Text.of("whoosh")),
+        .GiveUp { player, at } => s.say([player], mc.Text.of("left ${at.x} ${at.y} ${at.z} alone")),
+        // The last slot is out of bounds.
+        .Hold { slot, .. } => if slot == 8 { return .Deny },
         _ => (),
     }
     .Allow
@@ -114,6 +118,8 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, me: bloodyhell.EntityId, 
         "totem" => s.act(me, .Totem),
         "drop" => { let _ = s.drop_item(world, here.at, bloodyhell.Stack { item: mc.item.DIAMOND, count: 3 }) }
         "orb" => { let _ = s.drop_experience(world, here.at, 7) }
+        "first" => s.hold(me, 0),
+        "up" => s.look_at(me, here.at.add(mc.Vec3.new(0.0, 9.0, 0.0))),
         "watch" => for id in s.everyone() { if id != me { s.spectate(me, .Some(id)) } },
         "unwatch" => s.spectate(me, .None),
         "ping" => if s.players.get_view(me) is .Some(p) { s.say([me], mc.Text.of("ping ${p.listing.latency}")) },

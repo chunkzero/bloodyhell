@@ -1,4 +1,4 @@
-/// A zombie that strolls, comes after who it sees and strikes, and a wall to shoot arrows at.
+/// Mobs that stroll, chase and strike, shoot, fly, swim and follow, and a wall to shoot arrows at.
 namespace mobs
 
 /// What a mob is at. This is all there is to its mind: a game adds what its mobs need.
@@ -6,7 +6,10 @@ pub enum Goal {
     Rest { until: u64 }
     Stroll { path: bloodyhell.Path }
     Chase { prey: bloodyhell.EntityId, path: bloodyhell.Path, ready: u64 }
+    Follow { owner: bloodyhell.EntityId, path: bloodyhell.Path }
 }
+
+const POOL: mc.Vec3 = mc.Vec3 { x: -8.0, y: -62.5, z: -8.0 }
 
 pub struct Game { world: bloodyhell.WorldId, minds: Map<bloodyhell.EntityId, Goal> = Map.new() }
 
@@ -28,16 +31,21 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             let c = bloodyhell.Chunk.blank()
             for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
             if at == (mc.ChunkPos { x: 0, z: 0 }) { for x in 0..4i32 { for y in 4..8i32 { c.set(x, y, 8, mc.block.TARGET) } } }
+            if at == (mc.ChunkPos { x: -1, z: -1 }) { for x in 3..13i32 { for y in 1..4i32 { for z in 3..13i32 { c.set(x, y, z, mc.block.WATER) } } } }
             s.set_chunk(world, at, c)
         }
         .Tick => for id in g.minds.keys() { g.think(mut s, id) },
         .Command { player, line } => {
             let .Some(e) = s.entities.get_view(player) else { return .Deny }
             let (at, eyes) = (e.pos.at, e.eyes())
-            if line == "zombie" {
-                let id = s.add_entity(mc.entity.ZOMBIE, g.world, mc.Pos { at: at.add(mc.Vec3.new(10.0, 0.0, 0.0)) })
-                let _ = s.entities.modify(id) { z => z.motion = .Some(bloodyhell.Motion.of(z.kind)) }
-                g.minds.insert(id, .Rest { until: s.ticks + 20 })
+            if line == "zombie" { g.add(mut s, mc.entity.ZOMBIE, at.add(mc.Vec3.new(10.0, 0.0, 0.0))) } else if line == "skeleton" {
+                g.add(mut s, mc.entity.SKELETON, at.add(mc.Vec3.new(10.0, 0.0, 0.0)))
+            } else if line == "bat" { g.add(mut s, mc.entity.BAT, at.add(mc.Vec3.new(0.0, 6.0, 0.0))) } else if line == "cod" { g.add(mut s, mc.entity.COD, POOL) } else if line == "wolf" {
+                let id = g.add(mut s, mc.entity.WOLF, at.add(mc.Vec3.new(8.0, 0.0, 0.0)))
+                g.minds.insert(id, .Follow { owner: player, path: bloodyhell.Path { goal: at, near: 2.0 } })
+            } else if line == "clear" {
+                for id in g.minds.keys() { s.remove_entity(id) }
+                g.minds.clear()
             } else if line == "shoot" {
                 // At the nearest mob, or else at the wall.
                 let mob = s.nearest(player, 32.0) { e => g.minds.contains(e.id) }
@@ -51,6 +59,7 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
         .Hit { shot, hit } => if hit.on is .Entity(id) {
             let .Some(e) = s.entities.get_view(shot) else { return .Allow }
             let push = e.velocity.scale(0.4)
+            if e.owner is .Some(by) && g.minds.contains(by) { s.say([id], mc.Text.of("The skeleton hits you")) }
             let _ = s.entities.modify(id) { e => e.velocity = mc.Vec3 { y: 0.4, ..push } }
             s.remove_entity(shot)
         },
@@ -59,23 +68,56 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
     .Allow
 }
 
-/// One tick of a mob. Whoever it sees comes before everything else.
+fn Game.add(mut g: Game, mut s: bloodyhell.Server, kind: mc.EntityKind, at: mc.Vec3) -> bloodyhell.EntityId {
+    let id = s.add_entity(kind, g.world, mc.Pos { at })
+    let motion = bloodyhell.Motion.of(kind)
+    if !(way(kind) is .Walk) { motion.gravity = 0.0 }
+    let _ = s.entities.modify(id) { e => e.motion = .Some(motion) }
+    if kind == mc.entity.SKELETON { s.set_gear(id, bloodyhell.Gear { main: bloodyhell.Stack.of(mc.item.BOW), head: bloodyhell.Stack.of(mc.item.IRON_HELMET) }) }
+    g.minds.insert(id, .Rest { until: s.ticks + 20 })
+    id
+}
+
+fn way(kind: mc.EntityKind) -> bloodyhell.Way { if kind == mc.entity.BAT { .Fly } else if kind == mc.entity.COD { .Swim } else { .Walk } }
+
+/// One tick of a mob. Whoever a hostile one sees comes before everything else.
 fn Game.think(mut g: Game, mut s: bloodyhell.Server, id: bloodyhell.EntityId) {
     let .Some(goal) = g.minds.remove(id) else { return }
-    let speed = bloodyhell.walking_speed(mc.entity.ZOMBIE)
-    if !(goal is .Chase { .. }) {
+    let .Some(me) = s.entities.get_view(id) else { return }
+    let (kind, eyes) = (me.kind, me.eyes())
+    let archer = kind == mc.entity.SKELETON
+    let speed = if way(kind) is .Walk { bloodyhell.walking_speed(kind) } else { 0.15 }
+    if !(goal is .Chase { .. }) && (archer || kind == mc.entity.ZOMBIE) {
         let seen = s.nearest(id, 12.0) { e => s.players.contains(e.id) && s.sees(id, e.id) }
         if seen is .Some(prey) && s.entities.get_view(prey) is .Some(e) { goal = .Chase { prey, path: bloodyhell.Path { goal: e.pos.at }, ready: 0 } }
     }
     let next: Goal = match move goal {
-        .Rest { until } => if s.ticks < until { .Rest { until } } else { .Stroll { path: bloodyhell.Path { goal: s.somewhere(id, 8.0) } } },
+        .Rest { until } => if s.ticks < until {
+            // Idle mobs look at who is near.
+            let near = s.nearest(id, 6.0) { e => s.players.contains(e.id) }
+            if near is .Some(near) && s.entities.get_view(near) is .Some(e) {
+                let to = e.eyes()
+                s.look_at(id, to)
+            }
+            .Rest { until }
+        } else { .Stroll { path: bloodyhell.Path { goal: s.somewhere(id, 8.0), way: way(kind) } } },
         .Stroll { path } => if s.follow(id, mut path, speed) is .Arrived | .Stuck { .Rest { until: s.ticks + 50 } } else { .Stroll { path } },
+        .Follow { owner, path } => if s.entities.get_view(owner) is .Some(e) {
+            path.aim(e.pos.at)
+            let _ = s.follow(id, mut path, speed)
+            .Follow { owner, path }
+        } else { .Rest { until: s.ticks + 20 } },
         .Chase { prey, path, ready } => if s.entities.get_view(prey) is .Some(e) {
             path.aim(e.pos.at)
-            let eyes = e.eyes()
-            if s.is_near(id, prey, 0.8) {
-                s.look_at(id, eyes)
-                if s.ticks >= ready {
+            let (to, near) = (e.eyes(), if archer { s.is_near(id, prey, 10.0) && s.sees(id, prey) } else { s.is_near(id, prey, 0.8) })
+            if near {
+                s.look_at(id, to)
+                if s.ticks >= ready && archer {
+                    let arrow = s.add_entity(mc.entity.ARROW, g.world, mc.Pos { at: eyes })
+                    let _ = s.entities.modify(arrow) { a => a.owner = .Some(id) }
+                    s.shoot(arrow, to, 1.6, 2.0)
+                    ready = s.ticks + 40
+                } else if s.ticks >= ready {
                     s.swing(id)
                     s.say([prey], mc.Text.of("The zombie strikes you"))
                     ready = s.ticks + 20
