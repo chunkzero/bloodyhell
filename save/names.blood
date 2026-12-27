@@ -1,0 +1,74 @@
+/// Blocks and biomes by name. A file lists each name once and its chunks only count into that list, so a new version
+/// of Minecraft changes the list and none of the chunks.
+namespace save
+
+@derive(Copy, Eq)
+pub enum Kind { Block, Biome }
+
+/// A block state or a biome as a file names it.
+@derive(Eq)
+pub struct Name {
+    pub kind: Kind
+    /// Without `minecraft:`.
+    pub name: str
+    /// Such as `facing` and `north`. Those left out are the block's default.
+    pub properties: Vec<(str, str)> = []
+}
+
+struct Names {
+    /// Our id of each name in the file.
+    ids: Vec<u16> = []
+    /// For each id one more than its place in the file, or 0.
+    places: Vec<u32> = []
+}
+
+fn Names.add(mut n: Names, id: u16) {
+    while n.places.len() <= id { n.places.push(0) }
+    n.ids.push(id)
+    n.places[id] = n.ids.len().to_u32()
+}
+
+fn Names.place(mut n: Names, id: u16) -> i32 {
+    if id >= n.places.len() || n.places[id] == 0 { n.add(id) }
+    (n.places[id] - 1).to_i32()
+}
+
+/// Drops all names from `from` on.
+fn Names.forget(mut n: Names, from: u64) {
+    for i in from..n.ids.len() { n.places[n.ids[i]] = 0 }
+    n.ids.truncate(from)
+}
+
+/// `oak_stairs[facing=north,half=top]`
+fn block_name(b: mc.Block) -> str {
+    let kind = b.kind()
+    let at = (b.id - kind.first).to_u64()
+    let props: Vec<str> = []
+    kind.each_property { name, values, step => props.push("$name=${values[at / step % values.len()]}") }
+    if props.is_empty() { kind.name.clone() } else { "${kind.name}[${std.text.join(props, ",")}]" }
+}
+
+fn Name.parse(kind: Kind, text: str) -> Name {
+    let text = if text.starts_with("minecraft:") { text[10..].clone() } else { text.clone() }
+    let from = text.find("[") ?? text.len()
+    let properties: Vec<(str, str)> = []
+    if from < text.len() && text.ends_with("]") {
+        for p in text[from + 1..text.len() - 1].clone().split(",") {
+            let eq = p.find("=") ?? 0
+            if eq > 0 { properties.push((p[..eq].clone(), p[eq + 1..].clone())) }
+        }
+    }
+    Name { kind, name: text[..from].clone(), properties }
+}
+
+/// Our id for it. `None` if there is no such thing.
+fn Name.id(n: Name, biomes: [str]) -> Option<u16> {
+    if n.kind is .Biome {
+        if mc.Biome.find(n.name) is .Some(b) { return .Some(b.id) }
+        for i in 0..biomes.len() { if biomes[i] == n.name { return .Some((mc.biome.NAMES.len() + i).to_u16()) } }
+        return .None
+    }
+    let b = mc.Block.find(n.name)?
+    for (property, value) in n.properties { b = b.with(property, value)? }
+    .Some(b.id)
+}

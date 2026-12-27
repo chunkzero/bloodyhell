@@ -1,0 +1,5 @@
+Package {
+    name: "savebench",
+    entry: "savebench.main",
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "save" }, Dep { name: "terrain", caps: [.Net, .Clock, .Random, .Fs] }],
+}

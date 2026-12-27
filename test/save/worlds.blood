@@ -1,0 +1,161 @@
+/// Three worlds to measure with: a lobby and vanilla terrain from dumps of Polar's test files, a town and hills made here.
+namespace savebench
+
+pub struct Sample { pub chunks: Vec<(mc.ChunkPos, bloodyhell.Chunk)> }
+
+const TOWN: i32 = 24
+
+/// Hills with trees and a second biome, as in `examples/terrain`.
+fn hills(size: i32) -> Sample {
+    let s = bloodyhell.Server.new()
+    let w = s.add_world(bloodyhell.World {})
+    for x in -size / 2..size / 2 { for z in -size / 2..size / 2 {
+        let l = terrain.make(mc.ChunkPos { x, z }, mc.biome.DESERT)
+        s.set_chunk(w, l.at, l.chunk.clone())
+        let _ = s.set_blocks(w, l.trees, true)
+    } }
+    taken(s, w)
+}
+
+fn taken(s: bloodyhell.Server, w: bloodyhell.WorldId) -> Sample {
+    let out: Vec<(mc.ChunkPos, bloodyhell.Chunk)> = []
+    let .Some(world) = s.worlds.get_view(w) else { return Sample { chunks: [] } }
+    for at in world.loaded() { if world.chunk(at) is .Some(c) { let own: bloodyhell.Chunk = c.to_owned()
+        out.push((at, own)) } }
+    Sample { chunks: out }
+}
+
+/// Streets with houses, no two alike: walls of mixed blocks, windows, stairs for roofs, furniture, signs and chests.
+fn town() -> Sample {
+    let r = std.rand.seeded(26)
+    let s = bloodyhell.Server.new()
+    let w = s.add_world(bloodyhell.World { joins: true })
+    for x in 0..TOWN { for z in 0..TOWN {
+        let c = bloodyhell.Chunk.blank()
+        c.fill(0, 1, mc.block.BEDROCK)
+        c.fill(1, 60, mc.block.STONE)
+        c.fill(60, 63, mc.block.DIRT)
+        c.fill(63, 64, mc.block.GRASS_BLOCK)
+        s.set_chunk(w, mc.ChunkPos { x, z }, c)
+    } }
+    for lx in 0..TOWN / 2 { for lz in 0..TOWN / 2 {
+        let out: Vec<bloodyhell.BlockChange> = []
+        for i in 0..32i32 { for j in 0..32i32 { if i < 4 || j < 4 {
+            out.push(change(lx * 32 + i, -1, lz * 32 + j, block(["gravel", "stone", "andesite", "cobblestone", "stone_bricks"][r.below(5)])))
+        } } }
+        house(mut r, lx * 32 + 6, lz * 32 + 6, mut out)
+        let _ = s.set_blocks(w, out)
+    } }
+    taken(s, w)
+}
+
+priv fn block(name: str) -> mc.Block { mc.Block.find(name) ?? mc.block.STONE }
+
+priv fn change(x: i32, y: i32, z: i32, block: mc.Block, move nbt: mc.Nbt = .End) -> bloodyhell.BlockChange {
+    bloodyhell.BlockChange { at: mc.BlockPos.new(x, y, z), block, nbt }
+}
+
+priv fn house(mut r: std.rand.Rng, x0: i32, z0: i32, mut out: Vec<bloodyhell.BlockChange>) {
+    let woods = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "bamboo", "crimson", "warped"]
+    let stones = ["stone_bricks", "bricks", "deepslate_tiles", "polished_andesite", "sandstone", "mud_bricks", "quartz_block", "white_concrete", "cyan_terracotta"]
+    let worn = ["cracked_stone_bricks", "mossy_stone_bricks", "cobblestone", "tuff", "polished_diorite", "calcite"]
+    let things = ["crafting_table", "furnace", "bookshelf", "barrel", "lantern", "flower_pot", "red_carpet", "white_bed", "loom", "lectern", "anvil", "potted_fern", "candle", "oak_fence"]
+    let wood = woods[r.below(woods.len())].clone()
+    let wall = block(stones[r.below(stones.len())])
+    let floor = block("${wood}_planks")
+    let stairs = block("${wood}_stairs")
+    let (w, d) = (12 + r.below(12).to_i32(), 12 + r.below(12).to_i32())
+    let floors = 2 + r.below(7).to_i32()
+    for f in 0..floors { for x in 0..w { for z in 0..d {
+        let edge = x == 0 || z == 0 || x == w - 1 || z == d - 1
+        out.push(change(x0 + x, f * 5, z0 + z, if edge { block("stripped_${wood}_log") } else { floor }))
+        for y in 1..5i32 {
+            let at = (x0 + x, f * 5 + y, z0 + z)
+            if edge {
+                let b = if y > 1 && y < 4 && (x + z) % 4 > 1 { mc.block.GLASS_PANE } else if r.below(6) == 0 { block(worn[r.below(worn.len())]) } else { wall }
+                out.push(change(at.0, at.1, at.2, b))
+            } else if x == w / 2 && z % 7 != 3 { out.push(change(at.0, at.1, at.2, floor)) }
+            else if y == 1 && r.below(5) == 0 {
+                let chest = r.below(8) == 0
+                let facing = ["north", "south", "east", "west"][r.below(4)].clone()
+                let b = if chest { mc.block.CHEST } else { block(things[r.below(things.len())]) }
+                let nbt: mc.Nbt = if chest { .Compound([("Items", .List([
+                    .Compound([("Slot", .Byte(r.below(27).to_i8())), ("id", .Str("minecraft:${woods[r.below(woods.len())]}_log")), ("count", .Int(1 + r.below(64).to_i32()))]),
+                ]))]) } else { .End }
+                out.push(change(at.0, at.1, at.2, b.with("facing", facing) ?? b, nbt))
+            }
+        }
+    } } }
+    let n: i32 = 0
+    while n * 2 < std.num.min(w, d) {
+        for x in n..w - n { for z in n..d - n {
+            let side = if z == n { "south" } else if z == d - n - 1 { "north" } else if x == n { "east" } else if x == w - n - 1 { "west" } else { continue }
+            out.push(change(x0 + x, floors * 5 + n, z0 + z, stairs.with("facing", side) ?? stairs))
+        } }
+        n += 1
+    }
+    let lines: mc.Nbt = .List([.Str("House"), .Str("${x0} ${z0}"), .Str(wood), .Str("")])
+    out.push(change(x0 + 2, 2, z0 - 1, mc.block.OAK_WALL_SIGN, .Compound([("front_text", .Compound([("messages", lines)]))])))
+}
+
+priv fn int(mut r: std.bytes.Reader) -> i32 { r.i32_be() ?? 0 }
+
+/// What `test/polar` writes and reads. A dump is our own, so anything odd in it may trap.
+fn undump(raw: [u8]) -> Sample {
+    let r = std.bytes.Reader.new(raw)
+    let (sections, _) = (int(mut r), int(mut r))
+    let biomes: Vec<mc.Biome> = []
+    for _ in 0..int(mut r) {
+        let n = r.u16_be() ?? 0
+        let name = (try std.text.from_utf8_slice(r.take(n.to_u64()) ?? [])).ok() ?? ""
+        biomes.push(mc.Biome { id: mc.data.find(mc.biome.NAMES, mc.biome.SORTED, name) ?? mc.biome.PLAINS.id })
+    }
+    let out: Vec<(mc.ChunkPos, bloodyhell.Chunk)> = []
+    for _ in 0..int(mut r) {
+        let at = mc.ChunkPos { x: int(mut r), z: int(mut r) }
+        let c = bloodyhell.Chunk {}
+        for _ in 0..sections {
+            let ids: Vec<u16> = []
+            for _ in 0..4096u64 { ids.push(r.u16_be() ?? 0) }
+            let s = bloodyhell.Section.of(ids)
+            for k in 0..64i32 { s.set_biome((k & 3) * 4, (k >> 4) * 4, (k >> 2 & 3) * 4, biomes[(r.u16_be() ?? 0).to_u64()]) }
+            c.sections.push(s)
+        }
+        for _ in 0..int(mut r) {
+            let place = int(mut r).to_u32()
+            let b = std.bytes.Reader.new(r.take(int(mut r).to_u64()) ?? [])
+            c.nbt.insert(place, mc.get_nbt(mut b) ?? .End)
+        }
+        out.push((at, c))
+    }
+    Sample { chunks: out }
+}
+
+fn dump(m: Sample) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    o.push_u32_be(24)
+    o.push_u32_be((-4i32).to_u32())
+    o.push_u32_be(mc.biome.NAMES.len().to_u32())
+    for n in mc.biome.NAMES {
+        o.push_u16_be((n.len() + 10).to_u16())
+        o.push_str("minecraft:$n")
+    }
+    o.push_u32_be(m.chunks.len().to_u32())
+    for (at, c) in m.chunks {
+        o.push_u32_be(at.x.to_u32())
+        o.push_u32_be(at.z.to_u32())
+        for s in c.sections {
+            for id in s.ids() { o.push_u16_be(id) }
+            for k in 0..64i32 { o.push_u16_be(s.biome_at((k & 3) * 4, (k >> 4) * 4, (k >> 2 & 3) * 4).id) }
+        }
+        o.push_u32_be(c.nbt.len().to_u32())
+        c.nbt.for_each { place, n =>
+            let b = std.bytes.Bytes.new()
+            mc.put_nbt(mut b, n)
+            o.push_u32_be(place)
+            o.push_u32_be(b.len().to_u32())
+            o.push_bytes(b)
+        }
+    }
+    o
+}

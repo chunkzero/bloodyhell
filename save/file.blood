@@ -1,0 +1,598 @@
+/// Worlds in one file each, as docs/world-format.md specifies: small, with chunks that load and save by themselves, and
+/// safe from crashes. Nothing here runs by itself. `put` and `want` note what to do and `work` and `load` do a little
+/// of it, so a game calls the first two from its events and the others once a turn.
+namespace save
+
+/// What every file starts with. Renaming the format means changing this.
+const MAGIC: [u8; 8] = b"BHWORLD\n"
+const FORMAT: u32 = 1
+/// Two headers, each in a sector of its own, that are written in turns.
+const SLOT: u64 = 512
+const TOP: u64 = 1024
+const SLOT_BYTES: u64 = 44
+/// Chunks are compressed together with their neighbors, 4 by 4.
+const SIDE: i32 = 2
+/// The most a chunk may take, a group, and the list of groups. A small file can't make us use more than this at once.
+const MAX_CHUNK: u64 = 4_000_000
+const MAX_BLOCK: u64 = 67_108_864
+
+@derive(Show)
+pub enum Error {
+    Io(std.sys.IoError)
+    /// This is another kind of file.
+    NotAWorld
+    /// Written in a later format than this code knows.
+    Newer { format: u32 }
+    Damaged { what: str }
+    /// It claims, or was given, more than fits.
+    TooBig
+    /// A block or biome this version doesn't have, and the upgrade didn't replace.
+    Unknown { name: str }
+    /// Its lowest block isn't that of the world.
+    OtherHeight { min_y: i32 }
+    /// Someone else wrote to the file while it was open here.
+    Changed
+    /// The game's NBT is nested deeper than 64 or has a list of different kinds.
+    BadNbt
+}
+
+/// Where 4 by 4 chunks are in the file. `at` is in groups.
+@derive(Copy)
+struct Group { at: mc.ChunkPos, mask: u16, place: u64, len: u32, raw: u32, crc: u32 }
+
+struct Change { bytes: Vec<u8>, stamp: u64 }
+
+@derive(Copy, Eq)
+enum Stage { Idle, Writing, Written, Safe }
+
+/// A save under way. Until its header is written, the file still holds the world of the last one.
+struct Commit {
+    stage: Stage = .Idle
+    /// Groups still to write, last first.
+    todo: Vec<mc.ChunkPos> = []
+    /// Space the last save doesn't use: place and length, then everything from `end`.
+    holes: Vec<(u64, u64)> = []
+    end: u64 = TOP
+    groups: Vec<Group> = []
+    list: Slot = Slot {}
+    /// What is written, to be forgotten once it's safe.
+    done: Vec<(mc.ChunkPos, u64)> = []
+    changes: u64 = 0
+}
+
+/// One of the two headers.
+@derive(Copy)
+struct Slot { turn: u64 = 0, place: u64 = TOP, len: u64 = 0, raw: u64 = 0, crc: u32 = 0 }
+
+pub struct File {
+    /// Empty for a world in memory.
+    path: str = ""
+    bytes: Vec<u8> = []
+    min_y: i32
+    data: mc.Nbt = .End
+    /// Biomes the server added.
+    added: Vec<str>
+    blocks: Names = Names {}
+    biomes: Names = Names {}
+    /// By `at.z`, then `at.x`.
+    groups: Vec<Group> = []
+    /// The header of the last save.
+    slot: Slot = Slot {}
+    /// The headers as we last saw them.
+    top: Vec<u8> = []
+    changed: Map<mc.ChunkPos, Change> = Map.new()
+    changes: u64 = 0
+    /// The last change to `data`, and up to where changes are saved.
+    data_stamp: u64 = 0
+    saved: u64 = 0
+    wanted: Vec<mc.ChunkPos> = []
+    commit: Commit = Commit {}
+}
+
+/// A chunk that was asked for. `None` if the file doesn't have it.
+pub struct Loaded { pub at: mc.ChunkPos, pub found: Result<Option<Stored>, Error> }
+
+/// Leaves names as they are.
+pub fn keep(version: u32, name: Name) -> Name { name.clone() }
+
+/// Opens the file of a world, or makes it. If the file is from another version of Minecraft's data, `upgrade` gets that
+/// version and every name in it, and returns what the thing is called now. Add your biomes to the server first.
+pub fn open(path: str, s: bloodyhell.Server, world: bloodyhell.WorldId, upgrade: (u32, Name) -> Name) -> File needs { std.sys.Fs } fails { Error } {
+    let f = blank(s, world)
+    f.path = path.clone()
+    if !(std.sys.Fs.exists(path) catch { e => fail Error.Io(e) }) {
+        // In one step, so that there is never half a file.
+        let new = f.pack()?
+        std.sys.Fs.write(path, new) catch { e => fail Error.Io(e) }
+    }
+    f.read_top(upgrade)?
+    f
+}
+
+/// Opens a world that is only in memory. Get it back with `pack`.
+pub fn of_bytes(move bytes: Vec<u8>, s: bloodyhell.Server, world: bloodyhell.WorldId, upgrade: (u32, Name) -> Name) -> File needs { std.sys.Fs } fails { Error } {
+    let f = blank(s, world)
+    f.bytes = bytes
+    f.read_top(upgrade)?
+    f
+}
+
+/// A new world in memory.
+pub fn blank(s: bloodyhell.Server, world: bloodyhell.WorldId) -> File {
+    let min_y = if s.worlds.get_view(world) is .Some(w) { s.dimension(w.dimension).min_y } else { -64 }
+    File { min_y, added: [if b.name.starts_with("minecraft:") { b.name[10..].clone() } else { b.name.clone() } for b in s.biomes] }
+}
+
+// Reading.
+
+priv fn File.read_at(f: File, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if f.path.is_empty() {
+        let end = std.num.min(at.saturating_add(len), f.bytes.len())
+        return if at >= end { [] } else { std.slice.to_vec(f.bytes.view_of()[at..end]) }
+    }
+    try {
+        let fd = std.sys.Fs.open(f.path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let out = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, at, len, mut out)?
+        out.into_vec()
+    } catch { e => fail Error.Io(e) }
+}
+
+priv fn File.size(f: File) -> u64 needs { std.sys.Fs } fails { Error } {
+    if f.path.is_empty() { return f.bytes.len() }
+    try { std.sys.Fs.stat(f.path)?.len } catch { e => fail Error.Io(e) }
+}
+
+priv fn inflate(packed: [u8], raw: u64, crc: u32) -> Option<Vec<u8>> {
+    if raw > MAX_BLOCK || std.hash.crc32c(packed) != crc { return .None }
+    let out = std.compress.zstd.decompress(packed, raw) catch { _ => return .None }
+    if out.len() == raw { .Some(out) } else { .None }
+}
+
+priv fn deflate(raw: [u8]) -> Vec<u8> {
+    let e = std.compress.zstd.Encoder.with_options(std.compress.zstd.EncodeOptions { checksum: false, content_size: .Some(raw.len()) })
+    let out: Vec<u8> = []
+    e.push(raw, mut out)
+    e.finish(mut out) catch { _ => () }
+    out
+}
+
+priv fn slot_at(top: [u8], at: u64) -> Option<Slot> fails { Error } {
+    if top.len() < at + SLOT_BYTES || !std.slice.eq(top[at..at + 8], MAGIC) { return .None }
+    let r = std.bytes.Reader.new(top[at + 8..at + SLOT_BYTES])
+    let (format, len) = (r.u32_le()?, r.u32_le()?)
+    let (turn, place) = (r.u64_le()?, r.u64_le()?)
+    let (raw, crc, sum) = (r.u32_le()?, r.u32_le()?, r.u32_le()?)
+    // Nobody saves so often that the turns run out.
+    if sum != std.hash.crc32c(top[at..at + SLOT_BYTES - 4]) || turn >= 1 << 62 { return .None }
+    if format > FORMAT { fail Error.Newer { format } }
+    .Some(Slot { turn, place, len: len.to_u64(), raw: raw.to_u64(), crc })
+}
+
+priv fn File.read_top(mut f: File, upgrade: (u32, Name) -> Name) needs { std.sys.Fs } fails { Error } {
+    f.top = f.read_at(0, TOP)?
+    let slots: Vec<Option<Slot>> = [slot_at(f.top, 0)?, slot_at(f.top, SLOT)?]
+    if slots[0] is .Some(a) && slots[1] is .Some(b) && b.turn > a.turn { slots.reverse() }
+    let size = f.size()?
+    for i in 0..2u64 {
+        let .Some(s) = slots[i] else { continue }
+        if s.place < TOP || s.place > size || s.len > size - s.place { continue }
+        let packed = f.read_at(s.place, s.len)?
+        let .Some(raw) = inflate(packed, s.raw, s.crc) else { continue }
+        // From here on it is what someone wrote, so the older one wouldn't be any better.
+        f.slot = s
+        if f.read_list(raw, size, upgrade)?.is_none() { fail Error.Damaged { what: "the list of chunks" } }
+        return
+    }
+    let ours = false
+    for at in [0u64, SLOT] { if f.top.len() >= at + 8 && std.slice.eq(f.top.view_of()[at..at + 8], MAGIC) { ours = true } }
+    if ours { fail Error.Damaged { what: "both headers" } } else { fail Error.NotAWorld }
+}
+
+priv fn File.read_list(mut f: File, raw: [u8], size: u64, upgrade: (u32, Name) -> Name) -> Option<()> fails { Error } {
+    let r = std.bytes.Reader.new(raw)
+    let version = mc.get_varint(mut r)?.to_u32()
+    let min_y = mc.get_zigzag32(mut r)?
+    if min_y != f.min_y { fail Error.OtherHeight { min_y } }
+    f.data = get_nbt(mut r)?
+    for kind in [Kind.Block, .Biome] {
+        let n = mc.get_varint(mut r)?
+        for _ in 0..mc.get_count(r, n.to_i64())? {
+            let text = mc.get_string(mut r)?
+            let name = Name.parse(kind, text)
+            if version != mc.data.VERSION { name = upgrade(version, name) }
+            let .Some(id) = name.id(f.added) else { fail Error.Unknown { name: text } }
+            if kind is .Block { f.blocks.add(id) } else { f.biomes.add(id) }
+        }
+    }
+    let n = mc.get_varint(mut r)?
+    let (x, z, end): (i32, i32, i64) = (0, 0, TOP.to_i64())
+    for _ in 0..mc.get_count(r, n.to_i64())? {
+        x = x.wrapping_add(mc.get_zigzag32(mut r)?)
+        z = z.wrapping_add(mc.get_zigzag32(mut r)?)
+        let mask = r.u16_le()?
+        let place = end.wrapping_add(mc.get_zigzag64(mut r)?)
+        let (len, raw) = (mc.get_varint(mut r)?, mc.get_varint(mut r)?)
+        let g = Group { at: mc.ChunkPos { x, z }, mask, place: place.to_u64(), len: len.to_u32(), raw: raw.to_u32(), crc: r.u32_le()? }
+        if place < TOP.to_i64() || len < 0 || raw < 0 || g.place > size || g.len.to_u64() > size - g.place || g.raw.to_u64() > MAX_BLOCK { return .None }
+        if x << SIDE >> SIDE != x || z << SIDE >> SIDE != z || mask == 0 { return .None }
+        if !f.groups.is_empty() && !before(f.groups[f.groups.len() - 1].at, g.at) { return .None }
+        f.groups.push(g)
+        end = place + len.to_i64()
+    }
+    if r.is_empty() { .Some(()) } else { .None }
+}
+
+priv fn before(a: mc.ChunkPos, b: mc.ChunkPos) -> bool { a.z < b.z || a.z == b.z && a.x < b.x }
+
+priv fn group_of(at: mc.ChunkPos) -> mc.ChunkPos { mc.ChunkPos { x: at.x >> SIDE, z: at.z >> SIDE } }
+
+/// The place of a chunk among the 16 of its group.
+priv fn bit_of(at: mc.ChunkPos) -> u16 { ((at.z & 3) << 2 | (at.x & 3)).to_u16() }
+
+priv fn member(g: mc.ChunkPos, bit: u16) -> mc.ChunkPos { mc.ChunkPos { x: g.x << SIDE | (bit & 3).to_i32(), z: g.z << SIDE | (bit >> 2).to_i32() } }
+
+/// Where a group is in the list, or would be.
+priv fn find(groups: [Group], at: mc.ChunkPos) -> (u64, bool) {
+    let (lo, hi): (u64, u64) = (0, groups.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if before(groups[mid].at, at) { lo = mid + 1 } else { hi = mid }
+    }
+    (lo, lo < groups.len() && groups[lo].at == at)
+}
+
+/// Where each chunk of a group is in its bytes, by `bit_of`.
+priv fn spans(raw: [u8], mask: u16) -> Option<Vec<(u64, u64)>> {
+    let r = std.bytes.Reader.new(raw)
+    let out: Vec<(u64, u64)> = Vec.filled(16, (0, 0))
+    for bit in 0..16u16 {
+        if mask >> bit & 1 == 0 { continue }
+        let n = mc.get_varint(mut r)?
+        let n = mc.get_count(r, n.to_i64())?
+        out[bit] = (r.pos(), n)
+        r.skip(n)?
+    }
+    if r.is_empty() { .Some(out) } else { .None }
+}
+
+priv fn broken(g: mc.ChunkPos) -> Error { .Damaged { what: "the chunks from ${g.x << SIDE} ${g.z << SIDE}" } }
+
+/// Whether the file has a chunk. Costs nothing.
+pub fn File.has(f: File, at: mc.ChunkPos) -> bool {
+    let (i, found) = find(f.groups, group_of(at))
+    f.changed.contains(at) || found && f.groups[i].mask >> bit_of(at) & 1 != 0
+}
+
+/// The world's own data, `World.data` when it was saved.
+pub fn File.data(f: File) -> mc.Nbt { f.data.clone() }
+
+/// Reads one chunk now.
+pub fn File.read(f: File, at: mc.ChunkPos) -> Option<Stored> needs { std.sys.Fs } fails { Error } {
+    let all = f.read_some([at])
+    let .Some(one) = (try all.pop()).ok() else { return .None }
+    match move one.found { .Ok(s) => s, .Err(e) => fail e }
+}
+
+/// Reads chunks of one group.
+priv fn File.read_some(f: File, all: [mc.ChunkPos]) -> Vec<Loaded> needs { std.sys.Fs } {
+    let (i, found) = find(f.groups, group_of(all[0]))
+    let out: Vec<Loaded> = []
+    let stored: u16 = 0
+    for at in all {
+        if f.changed.get_view(at) is .Some(c) { out.push(Loaded { at, found: try f.decode(at, c.bytes) }) }
+        else if found && f.groups[i].mask >> bit_of(at) & 1 != 0 { stored |= 1 << bit_of(at) }
+        else { out.push(Loaded { at, found: .Ok(.None) }) }
+    }
+    if stored != 0 {
+        let g = f.groups[i]
+        match try f.read_at(g.place, g.len.to_u64()) {
+            .Ok(packed) => out.append_move(f.unpack(g, packed, stored)),
+            .Err(e) => for bit in 0..16u16 { if stored >> bit & 1 != 0 { out.push(Loaded { at: member(g.at, bit), found: .Err(e.clone()) }) } },
+        }
+    }
+    out
+}
+
+/// Makes the chunks of a group that `wanted` has bits for.
+priv fn File.unpack(f: File, g: Group, packed: [u8], wanted: u16) -> Vec<Loaded> {
+    let raw = inflate(packed, g.raw.to_u64(), g.crc) ?? []
+    let where = spans(raw, g.mask)
+    let out: Vec<Loaded> = []
+    for bit in 0..16u16 {
+        if wanted >> bit & 1 == 0 { continue }
+        let at = member(g.at, bit)
+        out.push(Loaded { at, found: if where is .Some(w) { try f.decode(at, raw.view_of()[w[bit].0..w[bit].0 + w[bit].1]) } else { .Err(broken(g.at)) } })
+    }
+    out
+}
+
+priv fn File.decode(f: File, at: mc.ChunkPos, raw: [u8]) -> Option<Stored> fails { Error } {
+    let .Some(s) = get_chunk(raw, f.blocks.ids, f.biomes.ids) else { fail broken(group_of(at)) }
+    .Some(s)
+}
+
+/// Notes that a chunk is needed. `load` brings it.
+pub fn File.want(mut f: File, at: mc.ChunkPos) { f.wanted.push(at) }
+
+/// Reads some of the chunks that are wanted: those from up to `groups` groups of 4 by 4, which take under a
+/// millisecond each.
+pub fn File.load(mut f: File, groups: u32 = 8) -> Vec<Loaded> needs { std.sys.Fs } {
+    let out: Vec<Loaded> = []
+    for _ in 0..groups {
+        if f.wanted.is_empty() { break }
+        let g = group_of(f.wanted[0])
+        let now = f.wanted.filter { at => group_of(at) == g }
+        f.wanted.retain { at => group_of(at) != g }
+        out.append_move(f.read_some(now))
+    }
+    out
+}
+
+/// Reads every chunk at once, on as many cores as `Tasks` has. If they take more than `most` bytes unpacked, it's
+/// `TooBig`: a small file can hold a lot of nothing.
+pub fn File.all(f: File, most: u64 = 4_294_967_296) -> Vec<(mc.ChunkPos, Stored)> needs { std.sys.Fs, std.tasks.Tasks } fails { Error } {
+    let sum: u64 = 0
+    for g in f.groups { sum += g.raw.to_u64() }
+    if sum > most { fail Error.TooBig }
+    let whole = f.read_at(0, f.size()?)?
+    let parts = std.tasks.par_map(f.groups, { g =>
+        let wanted = g.mask
+        for bit in 0..16u16 { if f.changed.contains(member(g.at, bit)) { wanted &= ~(1 << bit) } }
+        let end = g.place + g.len.to_u64()
+        let end = std.num.min(end, whole.len())
+        f.unpack(g, whole.view_of()[std.num.min(g.place, end)..end], wanted)
+    })
+    for at in f.changed.keys_view() { parts.push(f.read_some([at])) }
+    let out: Vec<(mc.ChunkPos, Stored)> = []
+    for part in move parts { for one in move part {
+        match move one.found { .Ok(s) => if move s is .Some(s) { out.push((one.at, s)) }, .Err(e) => fail e }
+    } }
+    out
+}
+
+// Writing.
+
+/// Notes a chunk to save, as it is now. `work` or `save` writes it, and until then it's read from memory.
+pub fn File.put(mut f: File, at: mc.ChunkPos, s: Stored) fails { Error } {
+    let known = f.biomes.ids.len()
+    let bytes = put_chunk(s, mut f.blocks, mut f.biomes)?
+    for i in known..f.biomes.ids.len() {
+        let id = f.biomes.ids[i]
+        if id >= mc.biome.NAMES.len() + f.added.len() {
+            f.biomes.forget(known)
+            fail Error.Unknown { name: "biome $id" }
+        }
+    }
+    f.changes += 1
+    f.changed.insert(at, Change { bytes, stamp: f.changes })
+}
+
+/// Notes the world's own data to save.
+pub fn File.set_data(mut f: File, data: mc.Nbt) fails { Error } {
+    let o = std.bytes.Bytes.new()
+    put_nbt(mut o, data)?
+    f.data = data.clone()
+    f.changes += 1
+    f.data_stamp = f.changes
+}
+
+/// Does the next step of saving what was noted, and says whether there is more to do. A step writes up to `groups`
+/// groups of 4 by 4 chunks or waits for the disk once. The changes become the file's world all at once, in the last
+/// step. After an error nothing is lost: the next call tries again.
+pub fn File.work(mut f: File, groups: u32 = 2) -> bool needs { std.sys.Fs } fails { Error } {
+    match f.commit.stage {
+        .Idle => {
+            if f.changed.is_empty() && f.data_stamp <= f.saved { return false }
+            f.begin()?
+        }
+        .Writing => {
+            for _ in 0..groups {
+                let .Some(at) = (try f.commit.todo.pop()).ok() else { break }
+                f.write_group(at) catch { e => {
+                    f.commit.stage = .Idle
+                    fail e
+                } }
+            }
+            if f.commit.todo.is_empty() {
+                f.write_list() catch { e => {
+                    f.commit.stage = .Idle
+                    fail e
+                } }
+                f.commit.stage = .Written
+            }
+        }
+        // The header must not get to the disk before what it points to.
+        .Written => {
+            f.sync() catch { e => {
+                f.commit.stage = .Idle
+                fail e
+            } }
+            f.commit.stage = .Safe
+        }
+        // If this fails, the disk may have either header, so only the same one can follow.
+        .Safe => {
+            let s = f.commit.list
+            let top = f.top.clone()
+            while top.len() < TOP { top.push(0) }
+            put_slot(mut top, s)
+            let at = s.turn % 2 * SLOT
+            f.write_at(at, top.view_of()[at..at + SLOT_BYTES])?
+            f.sync()?
+            f.top = top
+            f.slot = s
+            f.groups = std.mem.take(mut f.commit.groups)
+            f.saved = f.commit.changes
+            for (at, stamp) in std.mem.take(mut f.commit.done) { if f.changed.get_view(at) is .Some(c) && c.stamp == stamp { let _ = f.changed.remove(at) } }
+            f.commit.stage = .Idle
+            f.cut_end()?
+            return !f.changed.is_empty() || f.data_stamp > f.saved
+        }
+    }
+    true
+}
+
+/// Saves everything that was noted, now.
+pub fn File.save(mut f: File) needs { std.sys.Fs } fails { Error } { while f.work(1024)? {} }
+
+/// Saves, then returns the file with no gaps in it, to keep or ship somewhere else.
+pub fn File.pack(mut f: File) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    f.save()?
+    let out = Vec.filled(TOP, 0u8)
+    let groups = f.groups.clone()
+    for g in mut groups {
+        let packed = f.read_at(g.place, g.len.to_u64())?
+        if std.hash.crc32c(packed) != g.crc { fail broken(g.at) }
+        g.place = out.len()
+        out.append_copy(packed)
+    }
+    let raw = put_list(f, groups)
+    let packed = deflate(raw)
+    put_slot(mut out, Slot { turn: 2, place: out.len(), len: packed.len(), raw: raw.len(), crc: std.hash.crc32c(packed) })
+    out.append_copy(packed)
+    out
+}
+
+priv fn File.begin(mut f: File) needs { std.sys.Fs } fails { Error } {
+    if !f.path.is_empty() && f.read_at(0, TOP)? != f.top { fail Error.Changed }
+    let todo: Set<mc.ChunkPos> = Set.new()
+    for at in f.changed.keys_view() { let _ = todo.insert(group_of(at)) }
+    let todo = todo.items()
+    todo.sort_by { a, b => if before(a, b) { .Greater } else { .Less } }
+    let used = [(g.place, g.len.to_u64()) for g in f.groups]
+    used.push((f.slot.place, f.slot.len))
+    used.sort_by { a, b => a.0.cmp(b.0) }
+    let holes: Vec<(u64, u64)> = []
+    let end = TOP
+    for (place, len) in used {
+        if place > end { holes.push((end, place - end)) }
+        end = std.num.max(end, place + len)
+    }
+    f.commit = Commit { stage: .Writing, todo, holes, end, groups: f.groups.clone(), changes: f.changes }
+}
+
+/// Finds room the last save doesn't use, and writes there.
+priv fn File.write_somewhere(mut f: File, bytes: [u8]) -> u64 needs { std.sys.Fs } fails { Error } {
+    let place = f.commit.end
+    for h in mut f.commit.holes {
+        if h.1 < bytes.len() { continue }
+        place = h.0
+        h = (h.0 + bytes.len(), h.1 - bytes.len())
+        break
+    }
+    if place == f.commit.end { f.commit.end += bytes.len() }
+    f.write_at(place, bytes)?
+    place
+}
+
+priv fn File.write_group(mut f: File, at: mc.ChunkPos) needs { std.sys.Fs } fails { Error } {
+    let (i, found) = find(f.commit.groups, at)
+    let was = if found { f.commit.groups[i].mask } else { 0 }
+    let mask: u16 = 0
+    for bit in 0..16u16 { if f.changed.contains(member(at, bit)) { mask |= 1 << bit } }
+    // The others of the group move along, as they are.
+    let (old, where): (Vec<u8>, Vec<(u64, u64)>) = ([], [])
+    if was & ~mask != 0 {
+        let g = f.commit.groups[i]
+        old = inflate(f.read_at(g.place, g.len.to_u64())?, g.raw.to_u64(), g.crc) ?? []
+        let .Some(w) = spans(old, was) else { fail broken(at) }
+        where = w
+    }
+    let raw = std.bytes.Bytes.new()
+    for bit in 0..16u16 {
+        if f.changed.get_view(member(at, bit)) is .Some(c) {
+            mc.put_bytes(mut raw, c.bytes)
+            f.commit.done.push((member(at, bit), c.stamp))
+        } else if was >> bit & 1 != 0 { mc.put_bytes(mut raw, old.view_of()[where[bit].0..where[bit].0 + where[bit].1]) }
+    }
+    if raw.len() > MAX_BLOCK { fail Error.TooBig }
+    let packed = deflate(raw)
+    let place = f.write_somewhere(packed)?
+    let g = Group { at, mask: mask | was, place, len: packed.len().to_u32(), raw: raw.len().to_u32(), crc: std.hash.crc32c(packed) }
+    if found { f.commit.groups[i] = g } else { f.commit.groups.insert(i, g) catch { _ => () } }
+}
+
+priv fn File.write_list(mut f: File) needs { std.sys.Fs } fails { Error } {
+    let raw = put_list(f, f.commit.groups)
+    if raw.len() > MAX_BLOCK { fail Error.TooBig }
+    let packed = deflate(raw)
+    let place = f.write_somewhere(packed)?
+    f.commit.list = Slot { turn: f.slot.turn + 1, place, len: packed.len(), raw: raw.len(), crc: std.hash.crc32c(packed) }
+}
+
+priv fn put_list(f: File, groups: [Group]) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    mc.put_varint(mut o, mc.data.VERSION.to_i32())
+    mc.put_zigzag32(mut o, f.min_y)
+    o.push_byte(f.data.tag())
+    f.data.put_body(mut o, .Var)
+    mc.put_varint(mut o, f.blocks.ids.len().to_i32())
+    for id in f.blocks.ids { mc.put_string(mut o, block_name(mc.Block { id })) }
+    mc.put_varint(mut o, f.biomes.ids.len().to_i32())
+    let own = mc.biome.NAMES.len()
+    for id in f.biomes.ids { mc.put_string(mut o, if id < own { mc.biome.NAMES[id] } else { f.added[id.to_u64() - own].clone() }) }
+    mc.put_varint(mut o, groups.len().to_i32())
+    let (x, z, end): (i32, i32, u64) = (0, 0, TOP)
+    for g in groups {
+        mc.put_zigzag32(mut o, g.at.x - x)
+        mc.put_zigzag32(mut o, g.at.z - z)
+        o.push_u16_le(g.mask)
+        mc.put_zigzag64(mut o, g.place.to_i64() - end.to_i64())
+        mc.put_varint(mut o, g.len.to_i32())
+        mc.put_varint(mut o, g.raw.to_i32())
+        o.push_u32_le(g.crc)
+        x = g.at.x
+        z = g.at.z
+        end = g.place + g.len.to_u64()
+    }
+    o
+}
+
+priv fn put_slot(mut top: Vec<u8>, s: Slot) {
+    let o = std.bytes.Bytes.new()
+    o.push_bytes(MAGIC)
+    o.push_u32_le(FORMAT)
+    o.push_u32_le(s.len.to_u32())
+    o.push_u64_le(s.turn)
+    o.push_u64_le(s.place)
+    o.push_u32_le(s.raw.to_u32())
+    o.push_u32_le(s.crc)
+    o.push_u32_le(std.hash.crc32c(o))
+    for i in 0..o.len() { top[s.turn % 2 * SLOT + i] = o.byte(i) }
+}
+
+priv fn File.write_at(mut f: File, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
+    if f.path.is_empty() {
+        while f.bytes.len() < at { f.bytes.push(0) }
+        for i in 0..bytes.len() { if at + i < f.bytes.len() { f.bytes[at + i] = bytes[i] } else { f.bytes.push(bytes[i]) } }
+        return
+    }
+    try {
+        let fd = std.sys.Fs.open(f.path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.write_at(fd, at, bytes)?
+    } catch { e => fail Error.Io(e) }
+}
+
+priv fn File.sync(f: File) needs { std.sys.Fs } fails { Error } {
+    if f.path.is_empty() { return }
+    try {
+        let fd = std.sys.Fs.open(f.path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch { e => fail Error.Io(e) }
+}
+
+/// Gives back what is unused at the end.
+priv fn File.cut_end(mut f: File) needs { std.sys.Fs } fails { Error } {
+    let end = f.slot.place + f.slot.len
+    for g in f.groups { end = std.num.max(end, g.place + g.len.to_u64()) }
+    if f.path.is_empty() { f.bytes.truncate(end) } else if f.size()? > end {
+        try {
+            let fd = std.sys.Fs.open(f.path, .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.truncate(fd, end)?
+        } catch { e => fail Error.Io(e) }
+    }
+}
