@@ -1,0 +1,77 @@
+namespace java
+
+/// A chunk's sections as Java reads them. `biome` fills all of them.
+fn put_sections(mut o: std.bytes.Bytes, c: bloodyhell.Chunk, biome: i32, mut known: Vec<u16>) {
+    for s in c.sections {
+        let p = s.palette(mut known)
+        let (blocks, fluids) = count(p)
+        o.push_u16_be(blocks)
+        o.push_u16_be(fluids)
+        put_palette(mut o, p)
+        o.push_byte(0)
+        mc.put_varint(mut o, biome)
+    }
+}
+
+/// Blocks that aren't air, and blocks that hold a fluid. The client skips sections without them.
+priv fn count(p: bloodyhell.Palette) -> (u16, u16) {
+    let blocks: u16 = 0
+    let fluids: u16 = 0
+    if p.places.is_empty() {
+        let b = mc.Block { id: p.blocks[0] }
+        return (if b.is_air() { 0 } else { 4096 }, if b.has_fluid() { 4096 } else { 0 })
+    }
+    let kinds: Vec<(u16, u16)> = []
+    for id in p.blocks {
+        let b = mc.Block { id }
+        kinds.push((if b.is_air() { 0 } else { 1 }, if b.has_fluid() { 1 } else { 0 }))
+    }
+    for i in p.places {
+        blocks += kinds[i].0
+        fluids += kinds[i].1
+    }
+    (blocks, fluids)
+}
+
+/// Up to 256 different blocks are named once and pointed at. With more, each place holds its state id.
+priv fn put_palette(mut o: std.bytes.Bytes, p: bloodyhell.Palette) {
+    let bits: u64 = 0
+    if !p.places.is_empty() {
+        bits = 4
+        while bits < 9 && (1u64 << bits) < p.blocks.len() { bits += 1 }
+        if bits == 9 { bits = 16 }
+    }
+    o.push_byte(bits.to_u8())
+    if bits == 0 {
+        mc.put_varint(mut o, p.blocks[0].to_i32())
+        return
+    }
+    if bits < 16 {
+        mc.put_varint(mut o, p.blocks.len().to_i32())
+        for id in p.blocks { mc.put_varint(mut o, id.to_i32()) }
+    }
+    let word: u64 = 0
+    let at: u64 = 0
+    for i in p.places {
+        word |= (if bits < 16 { i } else { p.blocks[i] }).to_u64() << at
+        at += bits
+        if at + bits > 64 {
+            o.push_u64_be(word)
+            word = 0
+            at = 0
+        }
+    }
+    if at > 0 { o.push_u64_be(word) }
+}
+
+test "a section packs its places into longs" {
+    let c = bloodyhell.Chunk { sections: [bloodyhell.Section.filled(mc.block.AIR), bloodyhell.Section.filled(mc.block.AIR)] }
+    c.set(1, 0, 0, mc.block.STONE)
+    let o = std.bytes.Bytes.new()
+    let known: Vec<u16> = []
+    put_sections(mut o, c, 3, mut known)
+    // Counts, 4 bits, a palette of air and stone, 256 longs, then a biome; and a section of air.
+    assert o.view_range(0, 8) == b"\x00\x01\x00\x00\x04\x02\x00\x01"
+    assert o.view_range(8, 16) == b"\x00\x00\x00\x00\x00\x00\x00\x10"
+    assert o.view_range(8 + 2048, o.len()) == b"\x00\x03\x00\x00\x00\x00\x00\x00\x00\x03"
+}

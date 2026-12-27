@@ -54,8 +54,24 @@ pub fn Section.set(mut s: Section, x: i32, y: i32, z: i32, block: mc.Block) {
 /// The one block a section is made of, if it is.
 pub fn Section.uniform(s: Section) -> Option<mc.Block> { if s.blocks.is_empty() { .Some(s.fill) } else { .None } }
 
-/// State ids by y, then z, then x. Empty when the section is `uniform`.
-pub fn Section.ids(s: Section) -> view Vec<u16> from { s } { s.blocks }
+/// A section as the wire formats want it: the different blocks in it, and for each place one of those.
+pub struct Palette { pub blocks: Vec<u16>, pub places: Vec<u16> }
+
+/// `known` is scratch space that calls can share. It starts empty.
+pub fn Section.palette(s: Section, mut known: Vec<u16>) -> Palette {
+    if s.blocks.is_empty() { return Palette { blocks: [s.fill.id], places: [] } }
+    if known.is_empty() { known = Vec.filled(mc.data.KIND.len(), std.u16.MAX) }
+    let p = Palette { blocks: [], places: Vec.with_capacity(4096) }
+    for id in s.blocks {
+        if known[id] == std.u16.MAX {
+            known[id] = p.blocks.len().to_u16()
+            p.blocks.push(id)
+        }
+        p.places.push(known[id])
+    }
+    for id in p.blocks { known[id] = std.u16.MAX }
+    p
+}
 
 /// An empty chunk that fits a world.
 pub fn World.blank(w: World) -> Chunk { Chunk { sections: Vec.from_fn(w.sections.to_u64()) { _ => Section.filled(mc.block.AIR) } } }

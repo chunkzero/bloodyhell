@@ -1,1 +1,5 @@
-Package { name: "bedrock", caps: [] }
+Package {
+    name: "bedrock",
+    caps: [.Net, .Random],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "bedrock.wire" }],
+}
