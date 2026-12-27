@@ -1,0 +1,54 @@
+/// The room that `test/bench/minestom` also is, and how long each turn of it takes. See `run.py`.
+namespace crowd
+
+pub struct Game { world: bloodyhell.WorldId }
+
+impl java.Tap for Game {}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => {
+                s.set_mode(player, .Creative)
+                let name = if s.players.get_view(player) is .Some(p) { p.name.replace("bot", "") } else { "" }
+                let n = std.num.parse_i64(name) ?? 0
+                s.spawn(player, g.world, mc.Pos.new((n * 37 % 120).to_f64() - 59.5, -60.0, (n * 61 % 120).to_f64() - 59.5))
+            }
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                for x in 0..16i32 { for z in 0..16i32 {
+                    c.set(x, 0, z, mc.block.BEDROCK)
+                    c.set(x, 1, z, mc.block.DIRT)
+                    c.set(x, 2, z, mc.block.DIRT)
+                    c.set(x, 3, z, mc.block.GRASS_BLOCK)
+                } }
+                s.set_chunk(world, at, c)
+            }
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let front = java.open(java.Options { at: std.sys.SocketAddr.localhost(25590), max_players: 5000 })?
+        let server = bloodyhell.Server.new()
+        let game = Game { world: server.add_world(bloodyhell.World {}) }
+        let line = "TICKS"
+        loop {
+            let from = std.perf.now_ns()
+            front.receive(mut server, mut game)
+            server.tick(mut game)
+            front.flush(server, mut game)
+            server.clear()
+            line.push(" ${(std.perf.now_ns() - from) / 1000}")
+            if server.ticks % 20 == 0 {
+                line.push(" at ${std.perf.now_ns()}\n")
+                std.sys.Stdio.write_out(std.bytes.of_str(line))?
+                line = "TICKS"
+            }
+            std.sys.Clock.sleep(server.rest())
+        }
+    }
+}

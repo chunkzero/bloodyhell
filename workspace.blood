@@ -1,7 +1,7 @@
 /// `pkg/` holds what games use, `apps/` the programs, `examples/` a game for each part of the library.
 /// `tools/gen` is a workspace of its own, because this one doesn't check until its output exists.
 Workspace {
-    members: ["pkg/**", "apps/*", "examples/*", "test/bedrock-net", "test/anvil", "test/aghast"]
+    members: ["pkg/**", "apps/*", "examples/*", "test/bedrock-net", "test/anvil", "test/aghast", "test/bench"]
     toolchain: "0.0.25"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

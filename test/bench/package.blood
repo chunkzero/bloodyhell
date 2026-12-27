@@ -1,0 +1,6 @@
+Package {
+    name: "crowd",
+    entry: "crowd.main",
+    caps: [.Net, .Clock, .Random, .Env, .Stdio, .Fs],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "java", caps: [.Net, .Random] }],
+}
