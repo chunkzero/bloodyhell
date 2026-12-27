@@ -112,7 +112,7 @@ pub fn main() fails { std.sys.IoError, save.Error } {
             java.flush(server, mut game)
             bedrock.flush(server, mut game)
             server.clear()
-            std.sys.Clock.sleep(server.rest())
+            bedrock.rest(server.rest())
         }
         for at in server.take_edited(world) { game.keep(server, at) }
         game.file.save()?

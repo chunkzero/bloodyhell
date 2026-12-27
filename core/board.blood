@@ -272,6 +272,34 @@ fn Server.forget_boards(mut s: Server, id: EntityId) {
     }
 }
 
+/// For a player whose client has forgotten them.
+fn Server.show_boards_again(mut s: Server, id: EntityId) {
+    for b in s.bars.keys() {
+        let seen = false
+        let _ = s.bars.modify(b) { x =>
+            seen = x.viewers.contains(id)
+            x.viewers.retain { p => p != id }
+        }
+        if seen { s.show_bar(b, [id]) }
+    }
+    for b in s.boards.keys() {
+        let places: Vec<BoardPlace> = []
+        let _ = s.boards.modify(b) { x =>
+            places = [p.1 for p in x.shown if p.0 == id]
+            x.shown.retain { p => p.0 != id }
+        }
+        for place in places { s.show_board(b, [id], place) }
+    }
+    for t in s.teams.keys() {
+        let seen = false
+        let _ = s.teams.modify(t) { x =>
+            seen = x.viewers.contains(id)
+            x.viewers.retain { p => p != id }
+        }
+        if seen { s.show_team(t, [id]) }
+    }
+}
+
 /// Whether a player is in a world. Those who aren't yet get nothing, so they don't count as someone who sees it.
 priv fn Server.is_in(s: Server, id: EntityId) -> bool { if s.players.get_view(id) is .Some(p) { p.entered } else { false } }
 

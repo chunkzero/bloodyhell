@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,8 @@ type bot struct {
 	name   string
 	radius int32
 	record *os.File
+	// account is nil for a player who signs its own login.
+	account *account
 	conn   *minecraft.Conn
 	pool   packet.Pool
 	shield int32
@@ -87,10 +90,17 @@ func (t tap) ConvertFromLatest(pk packet.Packet, conn *minecraft.Conn) []packet.
 	if r, ok := pk.(*packet.RequestChunkRadius); ok {
 		r.ChunkRadius, r.MaxChunkRadius = t.b.radius, uint8(t.b.radius)
 	}
+	if l, ok := pk.(*packet.Login); ok && t.b.account != nil {
+		request, err := t.b.account.signIn(l.ConnectionRequest)
+		if err != nil {
+			panic(err)
+		}
+		l.ConnectionRequest = request
+	}
 	return []packet.Packet{pk}
 }
 
-func runBot(network, address, name string, radius int32, record string) int {
+func runBot(network, address, name string, radius int32, record, issuer, bad string) int {
 	world.DefaultBlockRegistry.Finalize()
 	b := &bot{
 		name: name, radius: radius, pool: packet.NewServerPool(), exit: make(chan int, 1), terrain: newTerrain(),
@@ -124,7 +134,7 @@ func runBot(network, address, name string, radius int32, record string) int {
 		DisablePortFollowing:       true,
 	}
 	go func() {
-		conn, err := dialer.Dial(network, address)
+		conn, err := b.dial(dialer, network, address, issuer, bad)
 		if err != nil {
 			b.end(exitError, "error", fields{"message": err.Error()})
 			return
@@ -154,6 +164,16 @@ func runBot(network, address, name string, radius int32, record string) int {
 		_ = b.conn.Close()
 	}
 	return code
+}
+
+func (b *bot) dial(dialer minecraft.Dialer, network, address, issuer, bad string) (*minecraft.Conn, error) {
+	if issuer == "" {
+		return dialer.Dial(network, address)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b.account = &account{issuer: issuer, name: b.name, bad: bad}
+	return dialer.DialContextNetwork(ctx, b.account, address)
 }
 
 // end reports why the session is over. Only the first reason counts.
@@ -412,6 +432,8 @@ func (b *bot) handle(pk packet.Packet) error {
 			messages = append(messages, fields{"success": m.Success, "message": m.Message, "parameters": m.Parameters})
 		}
 		emit("command_output", fields{"successCount": pk.SuccessCount, "messages": messages})
+	case *packet.ScriptMessage:
+		emit("message", fields{"channel": pk.Identifier, "data": string(pk.Data)})
 	case *packet.ClientBoundCloseForm:
 		emit("form_closed", nil)
 	case *packet.ModalFormRequest:

@@ -6,13 +6,7 @@ const EYES: f64 = 1.62
 
 fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, p: bedrock.wire.packet.Any) {
     match p {
-        .RequestChunkRadius(r) => {
-            s.set_view(id, r.radius)
-            let .Some(p) = s.players.get_view(id) else { return }
-            l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
-            if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
-            l.spawned = true
-        }
+        .RequestChunkRadius(r) => l.radius = .Some(r.radius),
         .PlayerAuthInput(i) => {
             l.moved(mut s, id, i)
             let on = i.inputs.clone()
@@ -28,6 +22,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             for a in i.block_actions ?? [] { l.dug(mut s, mut g, id, a) }
             if i.request is .Some(r) { l.request(mut s, mut g, id, r) }
         }
+        .ScriptMessage(m) => { let _ = g.on(mut s, .Message { player: id, channel: m.id.clone(), data: m.data.clone() }) }
         .Animate(a) => if a.action is .Swing { s.swing(id) },
         .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
         .InventoryTransaction(t) => match t.transaction {
@@ -82,6 +77,17 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         },
         _ => (),
     }
+}
+
+/// Answers the last of this turn's requests, because each costs a new look at all chunks around.
+fn Link.resize(mut l: Link, mut s: bloodyhell.Server) {
+    let .Some(id) = l.player else { return }
+    let .Some(radius) = std.mem.take(mut l.radius) else { return }
+    s.set_view(id, radius)
+    let .Some(p) = s.players.get_view(id) else { return }
+    l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
+    if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
+    l.spawned = true
 }
 
 priv fn Link.dug<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.BlockAction) {

@@ -1,0 +1,213 @@
+/// The key exchange that turns on encryption, and the cipher after it. `std.crypto` has the hard parts, but
+/// no AES in CFB8 mode. The one here looks things up in tables, so it isn't safe from someone who can
+/// measure this machine's cache.
+namespace java
+
+const SBOX: [u8; 256] = sbox()
+
+/// A byte's part in one column of a round. The other three rows are this one, turned.
+const ROUND: [u32; 256] = round_table()
+
+/// Steps through the field by powers of 3 and of its inverse at once.
+priv fn sbox() -> [u8; 256] {
+    let o: [u8; 256] = [0x63; 256]
+    let p: u8 = 1
+    let q: u8 = 1
+    for _ in 0..255u32 {
+        p = p ^ twice(p)
+        q = q ^ q << 1
+        q = q ^ q << 2
+        q = q ^ q << 4
+        if q >= 0x80 { q = q ^ 9 }
+        o[p] = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4) ^ 0x63
+    }
+    o
+}
+
+priv fn twice(b: u8) -> u8 { b << 1 ^ (if b >= 0x80 { 0x1b } else { 0 }) }
+
+priv fn round_table() -> [u32; 256] {
+    let o: [u32; 256] = [0; 256]
+    for i in 0..256u64 {
+        let s = SBOX[i]
+        let d = twice(s)
+        o[i] = d.to_u32() << 24 | s.to_u32() << 16 | s.to_u32() << 8 | (d ^ s).to_u32()
+    }
+    o
+}
+
+priv fn rotate(x: u32, by: u32) -> u32 { x >> by | x << (32 - by) }
+
+/// One direction of a connection.
+struct Cipher { keys: [u32; 44], last: [u32; 4] }
+
+fn Cipher.new(key: [u8], iv: [u8]) -> Cipher {
+    let c = Cipher { keys: [0; 44], last: [0; 4] }
+    for i in 0..4u64 {
+        c.keys[i] = std.bytes.load_u32_be(key, i * 4)
+        c.last[i] = std.bytes.load_u32_be(iv, i * 4)
+    }
+    let extra: u8 = 1
+    for i in 4..44u64 {
+        let x = c.keys[i - 1]
+        if i % 4 == 0 {
+            x = SBOX[x >> 16 & 255].to_u32() << 24 | SBOX[x >> 8 & 255].to_u32() << 16 | SBOX[x & 255].to_u32() << 8 | SBOX[x >> 24].to_u32()
+            x = x ^ extra.to_u32() << 24
+            extra = twice(extra)
+        }
+        c.keys[i] = c.keys[i - 4] ^ x
+    }
+    c
+}
+
+/// The first byte of the last 16 encrypted bytes, encrypted once more.
+@inline
+priv fn Cipher.next(c: Cipher) -> u8 {
+    let a = c.last[0] ^ c.keys[0]
+    let b = c.last[1] ^ c.keys[1]
+    let d = c.last[2] ^ c.keys[2]
+    let e = c.last[3] ^ c.keys[3]
+    for r in 1..10u64 {
+        let w = ROUND[a >> 24] ^ rotate(ROUND[b >> 16 & 255], 8) ^ rotate(ROUND[d >> 8 & 255], 16) ^ rotate(ROUND[e & 255], 24) ^ c.keys[r * 4]
+        let x = ROUND[b >> 24] ^ rotate(ROUND[d >> 16 & 255], 8) ^ rotate(ROUND[e >> 8 & 255], 16) ^ rotate(ROUND[a & 255], 24) ^ c.keys[r * 4 + 1]
+        let y = ROUND[d >> 24] ^ rotate(ROUND[e >> 16 & 255], 8) ^ rotate(ROUND[a >> 8 & 255], 16) ^ rotate(ROUND[b & 255], 24) ^ c.keys[r * 4 + 2]
+        let z = ROUND[e >> 24] ^ rotate(ROUND[a >> 16 & 255], 8) ^ rotate(ROUND[b >> 8 & 255], 16) ^ rotate(ROUND[d & 255], 24) ^ c.keys[r * 4 + 3]
+        a = w
+        b = x
+        d = y
+        e = z
+    }
+    SBOX[a >> 24] ^ (c.keys[40] >> 24).to_u8()
+}
+
+priv fn Cipher.took(mut c: Cipher, sent: u8) {
+    c.last[0] = c.last[0] << 8 | c.last[1] >> 24
+    c.last[1] = c.last[1] << 8 | c.last[2] >> 24
+    c.last[2] = c.last[2] << 8 | c.last[3] >> 24
+    c.last[3] = c.last[3] << 8 | sent.to_u32()
+}
+
+fn Cipher.encrypt(mut c: Cipher, plain: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = Vec.with_capacity(plain.len())
+    for b in plain {
+        let sent = b ^ c.next()
+        c.took(sent)
+        o.push(sent)
+    }
+    o
+}
+
+fn Cipher.decrypt(mut c: Cipher, sent: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = Vec.with_capacity(sent.len())
+    for b in sent {
+        o.push(b ^ c.next())
+        c.took(b)
+    }
+    o
+}
+
+/// What comes before an X25519 key in its X.509 form.
+const KEY_HEAD: [u8; 12] = b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x6e\x03\x21\x00"
+
+fn public_key(secret: [u8; 32]) -> Vec<u8> {
+    let o = std.slice.to_vec(KEY_HEAD)
+    o.push_bytes(std.crypto.x25519_public(secret))
+    o
+}
+
+struct Keys {
+    input: Cipher
+    output: Cipher
+    /// What both sides tell Mojang to prove that they mean the same connection.
+    session: str
+}
+
+/// What follows from the client's answer to our key. None if its signature is wrong.
+fn agree(secret: [u8; 32], salt: i64, name: str, client: [u8], signature: [u8]) -> Option<Keys> {
+    if client.len() != 44 || signature.len() != 32 || !client.starts_with(KEY_HEAD) { return .None }
+    let theirs: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut theirs, client[12..])
+    let shared = (try std.crypto.x25519_shared(secret, theirs)).ok()?
+    let salts = std.bytes.Bytes.new()
+    for part in [salt, 3195254534265565831, 8302438179253405948, 6794457759077931664] { salts.push_u64_be(part.to_u64()) }
+    let root = std.crypto.hkdf_sha256_extract(salts, shared)
+    let peers = "a=;b=$name"
+    let to_client = expand(root, "a_to_b;$peers;protocol=$PROTOCOL", 16)?
+    let to_server = expand(root, "b_to_a;$peers;protocol=$PROTOCOL", 16)?
+
+    let ours = public_key(secret)
+    let said = std.bytes.Bytes.new()
+    said.push_u32_be(PROTOCOL.to_u32())
+    said.push_byte('+')
+    said.push_u64_be(salt.to_u64())
+    said.push_bytes(b"+\x01++")
+    said.push_bytes(ours)
+    said.push_bytes(std.bytes.of_str("+$name+"))
+    said.push_bytes(client)
+    if !std.crypto.ct_eq(std.crypto.hmac_sha256(expand(root, "verify;$peers", 32)?, said), signature) { return .None }
+
+    let both = ours.clone()
+    both.push('+')
+    both.push_bytes(client)
+    let digest = std.crypto.hmac_sha256(expand(root, "authenticate;$peers", 32)?, both)
+    // The starting blocks come from Java's own random numbers, seeded with the signature's `hashCode`.
+    let hash: i32 = 1
+    for b in signature { hash = hash.wrapping_mul(31).wrapping_add(b.to_i8().to_i32()) }
+    let state = (hash.to_i64().to_u64() ^ 0x5deece66d) & 0xffff_ffff_ffff
+    let blocks = std.bytes.Bytes.new()
+    for _ in 0..8u32 {
+        state = state.wrapping_mul(0x5deece66d).wrapping_add(11) & 0xffff_ffff_ffff
+        blocks.push_u32_le((state >> 16).to_u32())
+    }
+    .Some(Keys {
+        output: Cipher.new(to_client, blocks.view_range(0, 16)), input: Cipher.new(to_server, blocks.view_range(16, 32)),
+        session: base32(digest[0..25]),
+    })
+}
+
+priv fn expand(root: [u8; 32], what: str, size: u64) -> Option<Vec<u8>> {
+    (try std.crypto.hkdf_sha256_expand(root, std.bytes.of_str(what), size)).ok()
+}
+
+/// In the alphabet of RFC 4648's base32hex. `raw` has to fill it without padding.
+priv fn base32(raw: [u8]) -> str {
+    let o = std.bytes.Bytes.new()
+    let (bits, held) = (0u32, 0u32)
+    for b in raw {
+        held = held << 8 | b.to_u32()
+        bits += 8
+        while bits >= 5 {
+            bits -= 5
+            let v = (held >> bits & 31).to_u8()
+            o.push_byte(if v < 10 { '0' + v } else { 'A' + v - 10 })
+        }
+        held = held & 31
+    }
+    o.into_str_lossy()
+}
+
+priv fn hex(s: str) -> Vec<u8> { (try std.enc.hex_decode_vec(s)).ok() ?? [] }
+
+test "the cipher matches NIST's example (SP 800-38A, F.3.7)" {
+    let key = hex("2b7e151628aed2a6abf7158809cf4f3c")
+    let iv = hex("000102030405060708090a0b0c0d0e0f")
+    let plain = hex("6bc1bee22e409f96e93d7e117393172aae2d")
+    let sent = hex("3b79424c9c0dd436bace9e0ed4586a4f32b9")
+    let out = Cipher.new(key, iv)
+    assert out.encrypt(plain) == sent
+    let back = Cipher.new(key, iv)
+    assert back.decrypt(sent) == plain
+}
+
+// Made with the 26.4.1 server's own classes from the secrets 0101... and 0202...
+test "the key exchange matches vanilla" {
+    let client = hex("302a300506032b656e032100ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59")
+    let signature = hex("c3614ba6702bde2f96cb5fa79a507fc981e09b43452d32236bf5273a8720a10e")
+    assert public_key([1; 32]) == hex("302a300506032b656e032100a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209")
+    let .Some(k) = agree([1; 32], 1234567890123, "Alice", client, signature) else { assert false; return }
+    assert k.session == "J5A5UV75EH137N1IQB1BMAS595B4M36NE4BJIK8S"
+    assert k.output.encrypt(b"hello, world") == hex("3ee62dde1beff11ff7dd6c3d")
+    assert k.input.keys[0] == 0xed16b25a && k.input.last == [0xeefacbd0u32, 0xa555d2dd, 0xe26fdf7b, 0x46819ee2]
+    signature[0] = 0
+    assert agree([1; 32], 1234567890123, "Alice", client, signature) is .None
+}

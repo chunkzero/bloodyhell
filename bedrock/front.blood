@@ -23,14 +23,41 @@ pub struct Options {
     /// Shown in the server list.
     pub motd: mc.Text = mc.Text { text: "bloodyhell" }
     pub max_players: u32 = 100
+    pub login: LoginMode = .Offline
+    pub limits: Limits = Limits {}
     /// Offered to everyone who logs in. The first has the last word.
     pub packs: Vec<Pack> = []
     /// Who doesn't take the packs can't join.
     pub require_packs: bool = false
 }
 
+/// What one client, or many at once, may cost.
+pub struct Limits {
+    pub connections: u64 = 1024
+    pub per_address: u64 = 16
+    /// New connections each second.
+    pub offers: u64 = 100
+    /// How many bytes may wait to be sent before a client counts as too slow to keep.
+    pub waiting: u64 = 16_777_216
+    /// Milliseconds without a word from the client.
+    pub silence: u64 = 15000
+    /// Turns until a connection has to be in the game. Resource packs are loaded in this time.
+    pub login: u32 = 6000
+}
+
+/// How much of what a client sent is handled each turn, in bytes. Even an empty packet counts as `PACKET_COST`.
+const WORK_LIMIT: u64 = 2_097_152
+
+const PACKET_COST: u64 = 4096
+
+/// A client whose messages pile up beyond this is flooding us.
+const READ_LIMIT: u64 = 16_777_216
+
 pub struct Front {
     pub options: Options
+    pub timing: bloodyhell.Timing = bloodyhell.Timing {}
+    accounts: Accounts = Accounts {}
+    asks: Vec<(u64, str)> = []
     net: bedrock.net.Server
     links: Map<bedrock.net.SessionId, Link> = Map.new()
     /// What players look like, for whoever joins later.
@@ -39,7 +66,10 @@ pub struct Front {
 }
 
 pub fn open(options: Options) -> Front needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
-    let net = bedrock.net.Server.open(options.at, bedrock.net.Options { identity: options.identity, port: 0 }) catch {
+    let net = bedrock.net.Server.open(options.at, bedrock.net.Options {
+        identity: options.identity, port: 0, max_sessions: options.limits.connections, per_address: options.limits.per_address,
+        max_offers: options.limits.offers, max_queue: options.limits.waiting, patience: options.limits.silence,
+    }) catch {
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
         std.os.Errno { code } => fail std.sys.IoError { path: "random", kind: .Other { code } }
         _ => fail std.sys.IoError { path: "identity", kind: .Invalid }
@@ -53,6 +83,8 @@ pub fn Front.close(f: Front) needs { std.sys.Net } { f.net.close() }
 
 /// Takes in what clients did since the last turn.
 pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.Server, mut g: G) needs { std.sys.Net, std.sys.Clock } {
+    let from = std.perf.now_ns()
+    f.timing = bloodyhell.Timing {}
     f.net.host.status = bedrock.net.Status {
         name: f.options.motd.to_legacy(), protocol: PROTOCOL.to_u32(), version: VERSION, level: "bloodyhell",
         players: s.players.len().to_u32(), max_players: f.options.max_players,
@@ -66,17 +98,22 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
     let events = std.mem.take(mut f.net.host.events)
     for e in move events {
         match move e {
-            .Opened(id, _) => { let _ = f.links.insert(id, Link.new()) }
-            .Message(id, raw) => {
-                let .Some(l) = f.links.remove(id) else { continue }
-                if !handle(mut l, f.options, mut f.skins, mut s, mut g, raw) { l.closing = true }
+            .Opened(id, client) => {
+                let l = Link.new()
+                l.client = .Some(client)
                 f.links.insert(id, l)
+            }
+            .Message(id, raw) => {
+                f.timing.bytes_in += raw.len()
+                let _ = f.links.modify(id) { l =>
+                    l.waiting += raw.len()
+                    if !l.closing { l.inbox.push(std.mem.take(mut raw)) }
+                    if l.waiting > READ_LIMIT { l.closing = true }
+                }
             }
             .Closed(id, _) => {
                 let .Some(l) = f.links.remove(id) else { continue }
-                let .Some(player) = l.player else { continue }
-                s.leave(mut g, player)
-                let _ = f.skins.remove(player)
+                f.part(mut l, mut s, mut g)
             }
         }
     }
@@ -85,11 +122,48 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
         // A client whose last chunks are still on their way gets no more of them.
         if l.player is .Some(player) { s.set_pace(player, if f.net.host.queued(id) < MAX_BACKLOG { 16.0 } else { 0.0 }) }
     }
+    let unix = std.sys.Clock.wall().ns / 1_000_000_000
+    for id in f.links.keys() {
+        let .Some(l) = f.links.remove(id) else { continue }
+        l.work(f.options, f.accounts, unix, mut f.skins, mut s, mut g)
+        if l.closing { f.part(mut l, mut s, mut g) }
+        f.links.insert(id, l)
+    }
+    if f.options.login is .Online { issuer } { f.accounts.refresh(issuer, f.links.values_view().any { l => l.stage is .Account }, s.ticks, mut f.asks) }
+    f.timing.receive = std.perf.now_ns() - from
 }
+
+/// Waits for the next turn, `s.rest()`, and takes in datagrams meanwhile. The system keeps only a few hundred, which
+/// 100 players send within one turn, so a game that just sleeps loses some and all its players lag.
+pub fn Front.rest(mut f: Front, time: std.time.Duration) needs { std.sys.Net, std.sys.Clock } {
+    let now = std.perf.now_ns()
+    let until = now + std.num.max(time.ns, 0).to_u64()
+    while now < until {
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 1_000_000)))
+        f.net.receive()
+        now = std.perf.now_ns()
+    }
+}
+
+/// The player leaves as soon as it is clear that the connection ends, not when it has.
+priv fn Front.part<G: bloodyhell.Game>(mut f: Front, mut l: Link, mut s: bloodyhell.Server, mut g: G) {
+    if std.mem.take(mut l.login) is .Some(id) { let _ = s.logins.remove(id) }
+    if std.mem.take(mut l.player) is .Some(id) {
+        s.leave(mut g, id)
+        let _ = f.skins.remove(id)
+    }
+}
+
+/// Requests a `web.Web` should run: ids and URLs.
+pub fn Front.take_asks(mut f: Front) -> Vec<(u64, str)> { std.mem.take(mut f.asks) }
+
+/// What came of one of `take_asks`.
+pub fn Front.answer(mut f: Front, id: u64, body: Option<Vec<u8>>) { f.accounts.answer(id, body, mut f.asks) }
 
 /// Sends everyone their updates.
 pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server, mut g: G) needs { std.sys.Net, std.sys.Clock } {
-    let cache = Cache {}
+    let from = std.perf.now_ns()
+    let cache = Cache { packets: Vec.filled(s.updates.len(), .None) }
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
         if f.net.host.queued(id) < PIECE { l.send_pieces(f.options.packs) }
@@ -99,7 +173,9 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
             let at: u64 = 0
             while at < l.out.len() {
                 let end = std.num.min(at + MAX_PACKETS, l.out.len())
-                let _ = f.net.host.send(id, bedrock.wire.batch(l.out[at..end], threshold))
+                let batch = bedrock.wire.batch(l.out[at..end], threshold)
+                f.timing.bytes_out += batch.len()
+                let _ = f.net.host.send(id, batch)
                 at = end
             }
             l.out.clear()
@@ -110,4 +186,5 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
         f.links.insert(id, l)
     }
     f.net.flush()
+    f.timing.flush = std.perf.now_ns() - from
 }

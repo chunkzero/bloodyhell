@@ -197,7 +197,7 @@ fn Link.state(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     put_look(mut o, s, id)
     put_attributes(mut o, s, id, .None)
     if s.entities.get_view(id) is .Some(e) { for x in e.life.effects { put_effect(mut o, s, id, x.effect) } }
-    l.output.push_bytes(o)
+    reframe(mut l.output, o, l.packs_out)
 }
 
 fn health(s: bloodyhell.Server, id: bloodyhell.EntityId) -> java.wire.server.SetHealth {

@@ -17,6 +17,12 @@ pub struct Server {
     pub worlds: Map<WorldId, World>
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
+    /// Those who aren't in yet.
+    pub logins: Map<EntityId, Login> = Map.new()
+    /// What to tell those who had to leave this turn, for the front ends.
+    pub parted: Map<EntityId, mc.Text> = Map.new()
+    /// How long the last tick took, in nanoseconds. A turn has 50 ms, which the front ends' `timing` goes into too.
+    pub tick_time: u64 = 0
     pub inventories: Map<InventoryId, Inventory>
     pub bars: Map<BarId, BossBar> = Map.new()
     pub boards: Map<BoardId, Board> = Map.new()
@@ -41,6 +47,11 @@ pub struct Server {
 
 pub fn Server.new() -> Server {
     Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), inventories: Map.new(), next: 1 }
+}
+
+fn Server.next_id(mut s: Server) -> EntityId {
+    s.next += 1
+    EntityId { raw: s.next - 1 }
 }
 
 /// Something one or more players should see. Front ends turn it into packets of their edition.
@@ -119,6 +130,7 @@ pub enum Update {
     Kick { why: mc.Text }
     /// A packet of one edition, already encoded. The other edition skips it.
     Raw { edition: Edition, bytes: Vec<u8> }
+    Message { channel: str, data: Vec<u8> }
 }
 
 /// Sends one update to these players, in order with everything else they get.
@@ -126,7 +138,7 @@ pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
     if to.len() == 0 { return }
     let at = s.updates.len().to_u32()
     s.updates.push(u)
-    for id in to { let _ = s.players.modify(id) { p => if p.entered { p.mail.push(at) } } }
+    for id in to { let _ = s.players.modify(id) { p => if p.entered && !p.suspended { p.mail.push(at) } } }
 }
 
 /// Forgets what was sent. Call it once the front ends have.
@@ -137,12 +149,14 @@ pub fn Server.clear(mut s: Server) {
         p.mail.clear()
         p.sent = false
     }
+    s.parted.clear()
     s.outcome = Outcome { ok: true, answers: [] }
 }
 
 pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
 
 pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
+    let from = std.perf.now_ns()
     s.ticks += 1
     s.effort = EFFORT
     s.busy(mut g)
@@ -157,6 +171,7 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.stream(mut g)
     s.sweep(mut g)
     s.list_commands(mut g)
+    s.tick_time = std.perf.now_ns() - from
 }
 
 /// How long to sleep before the next turn. A server that fell behind by more than a second doesn't catch up.

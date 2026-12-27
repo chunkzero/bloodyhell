@@ -10,33 +10,33 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Server process | Everything hangs off one object: managers, registries, ticker, start and stop. Several can exist in one program | 1 | same |
-| Tick loop | 20 ticks a second (configurable), catch-up limit | 1 | same |
+| ✅ Server process | Everything hangs off one object: managers, registries, ticker, start and stop. Several can exist in one program | 1 | same |
+| ✅ Tick loop | 20 ticks a second (configurable), catch-up limit | 1 | same |
 | Threaded ticking | Chunks are partitions spread over tick threads by a pluggable `ThreadProvider` (per chunk, per instance, single) | 2 | same |
 | Acquirable | Safe access to an entity owned by another tick thread | 2 | same |
 | ✅ Schedulers | On the server, each instance, each entity. Delay, repeat, tick or time, next tick, end of tick, park, future | 1 | same |
 | Exception handler | One place for uncaught errors | 1 | same |
 | Snapshots | Immutable views of server, instance, chunk, entity and player for reading off-thread | 3 | same |
-| Monitoring | Tick time, acquisition time, JFR events | 2 | same |
-| Server flags | About 50 settings: view distance, packet limits, buffers, timeouts | 2 | same |
-| Test kit | `Env` with a fake server, fake connections, event and packet collectors | 1 | same |
+| ✅ Monitoring | Tick time, acquisition time, JFR events | 2 | same |
+| ✅ Server flags | About 50 settings: view distance, packet limits, buffers, timeouts | 2 | same |
+| ✅ Test kit | `Env` with a fake server, fake connections, event and packet collectors | 1 | same |
 
 ## 2. Network
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: NetherNet, WebRTC over UDP |
+| ✅ Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: NetherNet, WebRTC over UDP |
 | ✅ Connection states | Handshake, status, login, configuration, play | 1 | differs |
 | ✅ Packets | About 80 from the client and 157 from the server, each a typed record | 1 | differs: its own set |
 | ✅ Buffer and templates | Typed binary reader and writer; a packet is declared as a list of fields | 1 | same idea |
 | Packet sending | Grouped, cached, framed, bundled and per-viewer batched sending | 2 | differs |
-| Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same |
-| Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | differs: Xbox login |
+| ✅ Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same, through `Tap` |
+| ✅ Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | Microsoft's token; no proxies |
 | Player provider | Use your own player class | 1 | same |
 | Server list | MOTD, icon, player sample, legacy pings, open to LAN | 1 | differs: one-line MOTD |
-| Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | differs |
+| ✅ Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | none |
 | ✅ Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies always missing |
-| Plugin messages | Custom channels, login plugin requests | 2 | differs |
+| ✅ Plugin messages | Custom channels, login plugin requests | 2 | script messages, which only add-ons read |
 | ✅ Resource packs | Push, pop, several at once, status callbacks | 2 | differs: only offered at login |
 | Signed chat | Keys, sessions, signatures, last-seen checks | 3 | none |
 | Debug subscriptions | Send paths, goals, brains and the like to the client's debug renderers | 3 | none |

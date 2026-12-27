@@ -24,6 +24,15 @@ pub fn send<P: java.wire.server.Packet>(mut s: bloodyhell.Server, to: [Player], 
     s.post([t.id for t in to], .Raw { edition: .Java, bytes: o.into_vec() })
 }
 
+/// Puts a player back into the configuration phase, where the client learns again what exists, and then shows
+/// them their world from the beginning. For everyone else they stay where they are.
+pub fn reconfigure(mut s: bloodyhell.Server, to: Player) {
+    if s.players.get_view(to.id) is .Some(p) && !p.suspended {
+        send(mut s, [to], java.wire.server.StartConfiguration {})
+        s.suspend(to.id)
+    }
+}
+
 /// Lets a game see, change and stop single packets. `impl java.Tap for Game {}` does nothing.
 pub trait Tap {
     /// Before the server acts on it.
@@ -31,6 +40,9 @@ pub trait Tap {
 
     /// Just before it goes out, for players `watches` picks. Packets have to be read again for this, which costs time.
     fn outgoing(mut g: Self, s: bloodyhell.Server, to: Player, mut p: java.wire.server.Any) -> bloodyhell.Reply { .Allow }
+
+    /// What a client said to `ask`. None if it doesn't know the channel.
+    fn answered(mut g: Self, mut s: bloodyhell.Server, login: bloodyhell.EntityId, question: i32, data: Option<Vec<u8>>) {}
 
     fn watches(g: Self, to: Player) -> bool { false }
 }
