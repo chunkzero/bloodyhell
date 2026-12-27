@@ -20,8 +20,7 @@ pub struct Entity {
 
 /// Adds an entity to a world and shows it to whoever is near.
 pub fn Server.add_entity(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, uuid: std.Uuid = std.Uuid.nil()) -> EntityId {
-    let id = EntityId { raw: s.next }
-    s.next += 1
+    let id = s.next_id()
     s.insert_entity(Entity { id, kind, uuid, world, pos, seen: pos })
     id
 }

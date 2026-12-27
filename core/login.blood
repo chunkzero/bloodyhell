@@ -1,0 +1,78 @@
+/// Who gets in. A front end finds out who someone is as well as its options tell it to, and then the game
+/// decides: at once in `Event.Login`, or later.
+namespace bloodyhell
+
+pub struct Login {
+    /// The id they will have as a player.
+    pub id: EntityId = EntityId { raw: 0 }
+    pub edition: Edition
+    /// The game may change the name, the id and the skin until it lets them in.
+    pub name: str
+    pub uuid: std.Uuid
+    pub textures: Option<Textures> = .None
+    /// Where they connect from. Java connections only tell it behind a proxy.
+    pub address: Option<std.sys.IpAddr> = .None
+    pub answer: Answer = .Allowed
+    /// Packets of their edition to send before they are in.
+    pub raw: Vec<Vec<u8>> = []
+}
+
+pub enum Answer { Waiting, Allowed, Refused { why: mc.Text } }
+
+/// A skin and cape as Mojang signs them, which is the only kind Java clients show. Bedrock players look the
+/// way their own client says to other Bedrock players, and like this to Java players.
+pub struct Textures { pub value: str, pub signature: Option<str> = .None }
+
+/// Front ends call this when they know who someone is. `Login.answer` says how it goes on.
+pub fn Server.log_in<G: Game>(mut s: Server, mut g: G, move l: Login) -> EntityId {
+    let id = s.next_id()
+    l.id = id
+    s.logins.insert(id, l)
+    if g.on(mut s, .Login { login: id }) is .Deny {
+        let _ = s.logins.modify(id) { l => if !(l.answer is .Refused { .. }) { l.answer = .Refused { why: mc.Text.of("You can't join") } } }
+    }
+    id
+}
+
+/// Lets someone wait until `admit` or `refuse`. Java clients give up after 30 seconds, Bedrock ones later.
+pub fn Server.hold(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Waiting } }
+
+pub fn Server.admit(mut s: Server, login: EntityId) { let _ = s.logins.modify(login) { l => l.answer = .Allowed } }
+
+pub fn Server.refuse(mut s: Server, login: EntityId, why: mc.Text) {
+    let _ = s.logins.modify(login) { l => l.answer = .Refused { why: why.clone() } }
+}
+
+/// Whoever plays under this name or id. A second login can't join while they are here; a game that prefers
+/// the newcomer kicks them in `Event.Login`.
+pub fn Server.find(s: Server, name: str, uuid: std.Uuid) -> Option<EntityId> {
+    for p in s.players.values_view() { if p.name == name || p.uuid == uuid { return .Some(p.id) } }
+    .None
+}
+
+/// Front ends call this once an allowed login's client is ready to play.
+pub fn Server.enter<G: Game>(mut s: Server, mut g: G, login: EntityId) fails { Refused } {
+    let .Some(l) = s.logins.remove(login) else { fail Refused { why: mc.Text.of("Disconnected") } }
+    if s.find(l.name, l.uuid).is_some() { fail Refused { why: mc.Text.of("You are already playing here") } }
+    s.add_player(mut g, Player { id: login, edition: l.edition, name: l.name, uuid: l.uuid, textures: l.textures, slots: Vec.filled(SLOTS, Stack {}) })?
+}
+
+/// Stops sending to a player whose client can't take it for a while. Others still see them.
+pub fn Server.suspend(mut s: Server, id: EntityId) { let _ = s.players.modify(id) { p => p.suspended = true } }
+
+/// Shows a suspended player their world from the beginning.
+pub fn Server.resume(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let (world, at) = (e.world, e.pos)
+    s.forget_view(id)
+    let _ = s.players.modify(id) { p => p.suspended = false }
+    s.post([id], .Enter { world, at })
+    for other in s.everyone() { if s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
+    s.look_from(id, at.at.block().chunk())
+}
+
+/// Bytes for a mod or a proxy, on a channel both sides know by name, such as `mygame:menu`.
+/// Bedrock clients take them as script messages, which only their add-ons can read.
+pub fn Server.message(mut s: Server, to: [EntityId], channel: str, data: [u8]) {
+    s.post(to, .Message { channel: channel.clone(), data: std.slice.to_vec(data) })
+}

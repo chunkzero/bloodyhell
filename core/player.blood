@@ -8,6 +8,7 @@ pub struct Player {
     pub edition: Edition
     pub name: str
     pub uuid: std.Uuid
+    pub textures: Option<Textures> = .None
     /// What they get to see this turn, as places in `Server.updates`.
     pub mail: Vec<u32> = []
     pub mode: GameMode = .Survival
@@ -16,6 +17,7 @@ pub struct Player {
     pub held: u32 = 0
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
+    pub suspended: bool = false
     /// Why they can't join, if someone kicked them before they were in.
     refused: mc.Text = mc.Text { text: "Disconnected" }
     /// How far they see, in chunks.
@@ -37,17 +39,21 @@ pub fn Stack.is_empty(s: Stack) -> bool { s.count == 0 || s.item == mc.item.AIR 
 
 pub struct Refused { pub why: mc.Text }
 
-/// Front ends call this when someone has logged in.
+/// Lets someone in without `Event.Login`.
 pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> EntityId fails { Refused } {
-    let id = EntityId { raw: s.next }
-    s.next += 1
-    s.players.insert(id, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })
+    let id = s.next_id()
+    s.add_player(mut g, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })?
+    id
+}
+
+fn Server.add_player<G: Game>(mut s: Server, mut g: G, move p: Player) fails { Refused } {
+    let id = p.id
+    s.players.insert(id, p)
     if g.on(mut s, .Join { player: id }) is .Deny || !s.entities.contains(id) {
         let why = if s.players.get_view(id) is .Some(p) { p.refused.clone() } else { mc.Text {} }
         s.leave(mut g, id)
         fail Refused { why }
     }
-    id
 }
 
 /// Front ends call this when a connection is gone.

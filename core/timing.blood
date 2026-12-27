@@ -1,0 +1,16 @@
+namespace bloodyhell
+
+/// How long the parts of a turn took, in nanoseconds, and what went over the network, in bytes.
+/// `Server.last` has the last whole turn.
+pub struct Timing {
+    /// Reading and acting on what clients sent.
+    pub receive: u64 = 0
+    pub tick: u64 = 0
+    /// Making and sending packets.
+    pub flush: u64 = 0
+    pub bytes_in: u64 = 0
+    pub bytes_out: u64 = 0
+}
+
+/// A turn has 50 ms.
+pub fn Timing.total(t: Timing) -> u64 { t.receive + t.tick + t.flush }

@@ -12,6 +12,8 @@ pub enum Reply { Allow, Deny }
 pub enum Event {
     /// Twenty times a second.
     Tick
+    /// Someone wants to play. `Server.logins` has who. `Deny` or `refuse` turns them away, `hold` lets them wait.
+    Login { login: EntityId }
     /// Someone logged in. They have to be given a place with `spawn` before this returns; `Deny` refuses them.
     Join { player: EntityId }
     /// Someone left. They are still there while this runs.
@@ -26,6 +28,8 @@ pub enum Event {
     Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// A click on a block. `Deny` also keeps the held block from being placed.
     Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
+    /// A client's mod or a proxy sent something on a channel. See `Server.message`.
+    Message { player: EntityId, channel: str, data: Vec<u8> }
     /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
     NeedChunk { world: WorldId, at: mc.ChunkPos }
 }
