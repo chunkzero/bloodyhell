@@ -31,7 +31,9 @@ Things this project had to work around. Nothing here has been reported to Blood.
 | 0.0.25 | `Map.for_each` doesn't pass on a failure from its closure | Keep the first error in a variable |
 | 0.0.25 | `--symbols` crashes clang | `--export-rt`, which keeps the symbols |
 | 0.0.25 | A library can't provide layers, and `http` needs `.Process` and `.Scheduler` | The game grants them |
-| 0.0.25 | No public AES block or CFB8 | Our own, table-based and not constant-time |
+| 0.0.25 | No public AES block or CFB8. `std.crypto` uses the processor's AES instructions, but only inside GCM, whose counter blocks can't stand in for CFB8's. `@intrinsic` is refused outside `std`, so the only other way is C, which needs `std.Unsafe` | Our own with `std.simd`: 16 blocks at once from their bits, constant-time. Up to three connections alone, and every key schedule, use tables, which isn't. The instructions would be several times faster still |
+| 0.0.25 | `@target_feature` is refused outside `std`, so a program can't have an AVX-512 version of a function beside the normal one, although `std.cpu` can tell whether it would run | One version for the whole build, which `BLOOD_CPU` picks |
+| 0.0.25 | With `BLOOD_CPU=generic`, `std.simd.u8x32.swizzle` becomes a long loop over all lanes, even if the order is a constant | Encryption for many players is slower there than with tables. `x86-64-v2` is old enough for any processor of the last 15 years and doesn't have this |
 | 0.0.25 | `par_map` workers can't capture function values, and `fn` parameters can't have defaults | Data instead of a function, or one thread |
 | 0.0.25 | `blood test` stops with "trap 7" and no reason when a heavy test runs in the VM | `--engine native` |
 | 0.0.25 | `if a { name.clone() } else { f() }` is sometimes refused as not owned, although both sides are | A `match`, or an early `return` |

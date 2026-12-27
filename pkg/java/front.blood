@@ -270,11 +270,33 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
     let cache = Cache.new(s, f.options.compress_from)
     for i in 0..f.links.len() {
         if !f.links[i].closing { show(mut f.links[i], mut cache, mut f.chunks, s, mut g) }
-        f.timing.bytes_out += f.links[i].write()
-        if f.links[i].output.len() > f.options.limits.waiting { f.links[i].closing = true }
+        if f.links[i].seals is .None { f.send(i) }
     }
+    f.seal()
+    for i in 0..f.links.len() { if f.links[i].seals is .Some(_) { f.send(i) } }
     f.announce()
     f.timing.flush = std.perf.now_ns() - from
+}
+
+priv fn Front.send(mut f: Front, i: u64) needs { std.sys.Net } {
+    f.timing.bytes_out += f.links[i].write()
+    if f.links[i].output.len() > f.options.limits.waiting { f.links[i].closing = true }
+}
+
+/// Encrypts what everyone is about to get. Together that takes a fraction of the time.
+priv fn Front.seal(mut f: Front) {
+    let work: Vec<Sealing> = []
+    for i in 0..f.links.len() {
+        if f.links[i].gone || f.links[i].sealed == f.links[i].output.len() { continue }
+        let .Some(cipher) = std.mem.take(mut f.links[i].seals) else { continue }
+        work.push(Sealing { link: i, cipher, text: std.mem.take(mut f.links[i].output), at: f.links[i].sealed })
+    }
+    seal_all(mut work)
+    for w in move work {
+        f.links[w.link].sealed = w.at
+        f.links[w.link].output = w.text
+        f.links[w.link].seals = .Some(w.cipher)
+    }
 }
 
 priv fn Front.accept(mut f: Front) needs { std.sys.Net } {
@@ -337,9 +359,9 @@ priv fn Link.start_opening(mut l: Link, from: u64) {
 /// Decrypts what came after the packet that ended at `from`.
 priv fn Link.decrypt(mut l: Link, from: u64) {
     let .Some(c) = std.mem.take(mut l.opens) else { return }
-    let plain = c.decrypt(l.input.view_range(from, l.input.len()))
-    l.input.truncate(from)
-    l.input.push_bytes(plain)
+    let end = l.input.len()
+    let sent = l.input.slice_mut(from, end)
+    c.decrypt(mut sent)
     l.opens = .Some(c)
 }
 
@@ -347,10 +369,10 @@ priv fn Link.decrypt(mut l: Link, from: u64) {
 priv fn Link.write(mut l: Link) -> u64 needs { std.sys.Net } {
     if l.output.is_empty() || l.gone { return 0 }
     if std.mem.take(mut l.seals) is .Some(c) {
-        let secret = c.encrypt(l.output.view_range(l.sealed, l.output.len()))
-        l.output.truncate(l.sealed)
-        l.output.push_bytes(secret)
-        l.sealed = l.output.len()
+        let end = l.output.len()
+        let plain = l.output.slice_mut(l.sealed, end)
+        c.encrypt(mut plain)
+        l.sealed = end
         l.seals = .Some(c)
     }
     let fd = std.os.from_raw(l.fd)
