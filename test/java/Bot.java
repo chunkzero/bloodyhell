@@ -1,4 +1,5 @@
 import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.StringReader;
 import java.io.*;
 import java.lang.reflect.Proxy;
@@ -7,6 +8,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
+import net.minecraft.commands.CommandBox;
 import net.minecraft.commands.SuggestionBox;
 import net.minecraft.commands.arguments.ArgumentSignatures;
 import net.minecraft.commands.arguments.item.ItemParser;
@@ -129,7 +131,13 @@ final class Bot extends Link {
             case ClientboundPingPacket p -> send(new ServerboundPongPacket(p.getId()));
             case ClientboundCookieRequestPacket p -> send(new ServerboundCookieResponsePacket(p.key(), cookies.get(p.key())));
             case ClientboundStoreCookiePacket p -> cookies.put(p.key(), p.payload());
-            case ClientboundCommandsPacket p -> commands = SuggestionBox.fromPacket(p);
+            case ClientboundCommandsPacket p -> {
+                commands = SuggestionBox.fromPacket(p);
+                @SuppressWarnings("unchecked") var all = (CommandDispatcher<SuggestionContext>) Peer.field(commands, CommandBox.class, "dispatcher");
+                Peer.emit("commands", "usage", all.getAllUsage(all.getRoot(), suggestionContext(), false));
+            }
+            case ClientboundCommandSuggestionsPacket p -> Peer.emit("suggestions", "start", p.start(), "length", p.length(),
+                    "texts", p.suggestions().stream().map(ClientboundCommandSuggestionsPacket.Entry::text).toList());
             case ClientboundResourcePackPushPacket p -> {
                 // Nothing is downloaded; the answers are those of a player who accepts.
                 for (var action : List.of(ServerboundResourcePackPacket.Action.ACCEPTED, ServerboundResourcePackPacket.Action.DOWNLOADED, ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED))
@@ -448,6 +456,9 @@ final class Bot extends Link {
                     send(new ServerboundChatPacket(rest, Instant.now(), ThreadLocalRandom.current().nextLong(), Optional.empty(), seen.update()));
                 }
                 case "command" -> sendCommand(rest);
+                case "suggest" -> send(new ServerboundCommandSuggestionPacket(++sequence, "/" + rest));
+                case "check" -> Peer.emit("checked", "line", rest, "result", commands.verifyCommand(rest, suggestionContext(), suggestionContext()).name(),
+                        "why", commands.parse(rest, suggestionContext()).parseResults().getExceptions().values().stream().map(Peer::causes).toList());
                 case "break" -> startBreaking(position(args));
                 case "place" -> {
                     Direction face = Objects.requireNonNull(Direction.byName(args[3]), "face must be up, down, north, south, east or west");
@@ -481,13 +492,17 @@ final class Bot extends Link {
         return new BlockPos(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]));
     }
 
-    /** Commands with a message argument go out as chat_command_signed, even though there is nothing to sign with. */
-    private void sendCommand(String command) {
-        var context = (SuggestionContext) Proxy.newProxyInstance(Bot.class.getClassLoader(), new Class<?>[] {SuggestionContext.class}, (_, method, _) ->
+    private SuggestionContext suggestionContext() {
+        return (SuggestionContext) Proxy.newProxyInstance(Bot.class.getClassLoader(), new Class<?>[] {SuggestionContext.class}, (_, method, _) ->
                 method.getReturnType() == PermissionSet.class ? PermissionSet.ALL_PERMISSIONS
+                        : method.getReturnType() == boolean.class ? (Object) true
                         : method.getReturnType().isInstance(registries) ? registries
                         : method.getReturnType().isAssignableFrom(Set.class) ? Set.of() : null);
-        if (commands.parse(command, context).signables().arguments().isEmpty()) {
+    }
+
+    /** Commands with a message argument go out as chat_command_signed, even though there is nothing to sign with. */
+    private void sendCommand(String command) {
+        if (commands.parse(command, suggestionContext()).signables().arguments().isEmpty()) {
             send(new ServerboundChatCommandPacket(command));
             return;
         }

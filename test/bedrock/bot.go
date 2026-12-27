@@ -335,6 +335,12 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.Text:
 		types := []string{"raw", "chat", "translation", "popup", "jukebox_popup", "tip", "system", "whisper", "announcement", "object_whisper", "object", "object_announcement"}
 		emit("chat", fields{"type": types[pk.TextType], "source": pk.SourceName, "message": pk.Message, "parameters": pk.Parameters})
+	case *packet.AvailableCommands:
+		all, err := commandUsage(pk)
+		if err != nil {
+			return err
+		}
+		emit("commands", fields{"usage": all})
 	case *packet.CommandOutput:
 		messages := []fields{}
 		for _, m := range pk.OutputMessages {

@@ -32,6 +32,8 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | --- | --- |
 | `move x y z yaw pitch` | one position per tick; no physics or collision |
 | `chat text`, `command text` | command without the slash |
+| `suggest text` | asks the server to complete a command, like Tab |
+| `check text` | whether the client's own parser takes a command, or shows it in red |
 | `break x y z` | waits for the bare-hand time in survival |
 | `place x y z face` | uses the held item on that face of the block |
 | `hold slot` | 0 to 8 |
@@ -54,6 +56,9 @@ Events on stdout, one JSON object per line with an `event` field:
 | `player_listed`, `player_unlisted` | `uuid name`, and `gameMode listed` when listed |
 | `entity_added`, `entity_moved`, `entity_removed` | `id type x y z yaw pitch`, `name` for players |
 | `entity_data` | `id data` |
+| `commands` | `usage`: every way to write the commands the server sent |
+| `suggestions` | `start length texts`; the slash is at 0 |
+| `checked` | `line result`; `NO_ISSUES` if the client takes it |
 | `chunk`, `chunk_unloaded` | `x z` |
 | `block_change` | `x y z state` |
 | `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |
