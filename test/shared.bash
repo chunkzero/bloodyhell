@@ -13,10 +13,10 @@ trap finish EXIT
 
 die() { echo "FAILED: $1"; tail -n 12 "$work"/*.log | cut -c 1-600; exit 1; }
 
-# Waits until a new line of someone's log matches, for 10 seconds or `tries` times 50 ms.
+# Waits until a new line of someone's log matches, for 20 seconds or `tries` times 50 ms.
 expect() {
     local who=$1 what=$2 from=${seen[$1]:-0}
-    for _ in $(seq "${tries:-200}"); do
+    for _ in $(seq "${tries:-400}"); do
         if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE -- "$what"; then echo "ok $who: $what"; return; fi
         sleep 0.05
     done

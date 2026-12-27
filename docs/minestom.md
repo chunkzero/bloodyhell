@@ -53,7 +53,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | ✅ Block get and set | With neighbor updates, block entities, biomes; place and break as a player | 1 | same, ids mapped |
 | ✅ Batches | Chunk, absolute and relative block batches, with undo | 2 | same |
 | ✅ Generator | Fill, height, relative blocks, biomes; forks that reach into neighbor chunks | 1 | same |
-| Chunk loaders | Interface plus Anvil load and save | 2 | same |
+| ✅ Chunk loaders | Interface plus Anvil load and save | 2 | same |
 | ✅ Lighting | Block and sky light with relighting | 2 | the client's own job |
 | ✅ World border | Size, center, movement, warning | 2 | not drawn, but it holds players in |
 | ✅ Time and clocks | World age, time, rate, pause, world clocks, timelines | 1 | same, timelines none |

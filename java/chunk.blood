@@ -163,7 +163,7 @@ priv fn entities(c: bloodyhell.Chunk, min_y: i32) -> Vec<java.wire.BlockEntity> 
     let out: Vec<java.wire.BlockEntity> = []
     for (at, block, nbt) in c.block_entities() {
         let .Some(kind) = block.entity() else { continue }
-        out.push(java.wire.BlockEntity { xz: ((at.x << 4) | at.z).to_u8(), y: (at.y + min_y).to_i16(), kind: kind.id.to_i32(), data: nbt.clone() })
+        out.push(java.wire.BlockEntity { xz: ((at.x << 4) | at.z).to_u8(), y: (at.y + min_y).to_i16(), kind: kind.id.to_i32(), data: shown(kind, nbt) })
     }
     out
 }
@@ -220,4 +220,14 @@ test "a section packs its places into longs" {
 
 test "biomes have the numbers the client was told" {
     for i in 0..mc.biome.NAMES.len() { assert synced_id("worldgen/biome", mc.biome.NAMES[i]) == i.to_i32() }
+}
+
+/// What clients may know of a block's data. As in vanilla, these kinds show theirs and all others hide it, or
+/// anyone could look into chests from afar.
+fn shown(kind: mc.BlockEntity, nbt: mc.Nbt) -> mc.Nbt {
+    match kind.name() {
+        "sign" | "hanging_sign" | "banner" | "skull" | "decorated_pot" | "campfire" | "shelf" | "beacon" | "conduit" | "creaking_heart"
+        | "mob_spawner" | "brushable_block" | "end_gateway" | "structure_block" | "jigsaw" | "test_block" | "test_instance_block" => nbt.clone(),
+        _ => .End,
+    }
 }

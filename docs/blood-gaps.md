@@ -31,3 +31,6 @@ Things this project had to work around. Nothing here has been reported to Blood.
 | 0.0.25 | `--symbols` crashes clang | `--export-rt`, which keeps the symbols |
 | 0.0.25 | A library can't provide layers, and `http` needs `.Process` and `.Scheduler` | The game grants them |
 | 0.0.25 | No public AES block or CFB8 | Our own, table-based and not constant-time |
+| 0.0.25 | `par_map` workers can't capture function values, and `fn` parameters can't have defaults | Data instead of a function, or one thread |
+| 0.0.25 | `blood test` stops with "trap 7" and no reason when a heavy test runs in the VM | `--engine native` |
+| 0.0.25 | `if a { name.clone() } else { f() }` is sometimes refused as not owned, although both sides are | A `match`, or an early `return` |

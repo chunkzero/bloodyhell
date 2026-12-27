@@ -2,14 +2,10 @@
 # Compares `anvil/` with vanilla's own code and Polar's own library, then lets a Java and a Bedrock client build in a
 # vanilla world in `examples/anvil` and looks at what was saved. Needs ports 25675 to 25677. The world comes from
 # vanilla's server, once: run this with EULA=true if you agree to https://aka.ms/MinecraftEULA.
-set -euo pipefail
+source "$(dirname "$0")/shared.bash"
 export LC_ALL=C
-cd "$(dirname "$0")/.."
 root=$PWD
 world=$root/.cache/test-anvil/world
-work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
-die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log 2>/dev/null | cut -c1-600; exit 1; }
 
 # Runs vanilla's server in a folder and tells it lines, once it is up.
 vanilla() {
@@ -99,17 +95,6 @@ all $a $b $c $d
 copied zlib & a=$!; copied gzip & b=$!; copied plain & c=$!; copied lz4 & d=$!; every & e=$!; converted "$over" -4 24 true & f=$!
 copies="$a $b $c $d $e $f"
 
-# Waits until a new line of someone's log matches.
-expect() {
-    local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
-        if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE "$what"; then echo "ok $who: $what"; return; fi
-        sleep 0.05
-    done
-    die "$who never got $what"
-}
-declare -A seen to
-act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
 # Asks a client for a block it has. The answer to `block` may come before the change, so it asks again.
 shows() {
     local i
@@ -142,6 +127,7 @@ cp -r "$world" "$work/played"
 play
 shows java '5 200 5' 'oak_sign\[rotation=3.*Hello'; shows bedrock '5 200 5' 'Hello.*standing_sign'
 shows java '6 200 5' 'chest\[facing=west'; shows bedrock '6 200 5' 'minecraft:chest'
+if grep -h 'minecraft:chest' "$work"/{java,bedrock}.log | grep -E 'Items|stone'; then die "clients can look into chests"; fi
 shows java '0 -64 0' 'minecraft:bedrock'; shows bedrock '0 -64 0' 'minecraft:bedrock'
 act java 'hold 0'; act java 'place 3 70 2 up'
 shows bedrock '3 71 2' 'oak_stairs'

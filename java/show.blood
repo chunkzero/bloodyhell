@@ -145,7 +145,7 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .Blocks { blocks } => put_blocks_of(mut o, blocks),
         .BlockData { world, at } => if s.block(world, at).entity() is .Some(kind) {
             // An empty compound clears what the client had.
-            let nbt = s.block_nbt(world, at)
+            let nbt = shown(kind, s.block_nbt(world, at))
             put(mut o, java.wire.server.BlockEntityData { pos: wire_pos(at), kind: kind.id.to_i32(), data: if nbt == .End { .Compound([]) } else { nbt } })
         },
         .Crack { entity, at, stage, .. } => put(mut o, java.wire.server.BlockDestruction { breaker: entity.raw.to_i32(), pos: wire_pos(at), stage: if stage < 0 { 255 } else { stage.to_u8() } }),
