@@ -1,0 +1,124 @@
+/// `Host` on real sockets: a UDP socket and a tiny HTTP server on the TCP port of the same number.
+namespace bedrock.net
+
+/// Enough for a burst of offers; each connection carries one request.
+const MAX_CONNECTIONS: u64 = 256
+const REQUEST_PATIENCE: u64 = 10000
+
+struct Connection { fd: i32, since: u64, input: std.bytes.Bytes, output: std.bytes.Bytes, sent: u64 = 0 }
+
+/// Holds descriptors as numbers, so that it can be stored. `Server.close` releases them.
+pub struct Server {
+    pub host: Host
+    /// The sockets, for a caller that waits until they are readable.
+    pub udp: i32
+    pub tcp: i32
+    connections: Vec<Connection> = []
+}
+
+/// Opens both sockets on `at`. Port 0 picks one. Without `options.addresses`, clients that wrote a name
+/// instead of an IP address are told this machine's own addresses.
+pub fn Server.open(at: std.sys.SocketAddr, move options: Options) -> Server
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random }
+    fails { std.sys.IoError, std.os.Errno, tls.CertWriteError }
+{
+    let tcp = std.sys.Net.listen(at, std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move tcp)
+    std.sys.Net.set_nonblocking(tcp, true)?
+    options.port = std.sys.Net.local_port(tcp)?
+    let udp = std.sys.Net.socket(at.family(), .Datagram)?
+    errdefer std.sys.Net.close_quiet(move udp)
+    std.sys.Net.set_nonblocking(udp, true)?
+    std.sys.Net.bind(udp, at.with_port(options.port))?
+    if options.addresses.is_empty() {
+        for ip in std.sys.Net.local_addrs()? { options.addresses.push(.V4(ip)) }
+    }
+    let seed: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut seed, std.sys.Random.bytes(32)?)
+    let host = Host.new(move options, seed, clock(), (std.sys.Clock.wall().ns / 1000000).to_u64())?
+    Server { host, udp: std.os.into_raw(move udp), tcp: std.os.into_raw(move tcp) }
+}
+
+priv fn clock() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+pub fn Server.port(s: Server) -> u16 { s.host.options.port }
+
+/// Takes in everything that arrived. `s.host.events` has what came of it.
+pub fn Server.receive(mut s: Server) needs { std.sys.Net, std.sys.Clock } {
+    let now = clock()
+    s.accept(now)
+    s.serve(now)
+    let udp = std.os.from_raw(s.udp)
+    let datagram = std.bytes.Bytes.with_capacity(2048)
+    // Bounded, so that a flood can't keep the caller from its other work.
+    for _ in 0..4096u64 {
+        datagram.clear()
+        let info = std.sys.Net.recv_from(udp, mut datagram, 2048) catch { e => if e.kind == .WouldBlock { break } else { continue } }
+        s.host.receive(info.addr, datagram, now)
+    }
+    s.udp = std.os.into_raw(move udp)
+    s.write()
+}
+
+/// Sends what is due. Call it after sending messages, and at least every 50 ms.
+pub fn Server.flush(mut s: Server) needs { std.sys.Net, std.sys.Clock } {
+    s.host.tick(clock())
+    s.write()
+}
+
+pub fn Server.close(s: Server) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(std.os.from_raw(s.udp))
+    std.sys.Net.close_quiet(std.os.from_raw(s.tcp))
+    for c in s.connections { std.sys.Net.close_quiet(std.os.from_raw(c.fd)) }
+}
+
+priv fn Server.accept(mut s: Server, now: u64) needs { std.sys.Net } {
+    let tcp = std.os.from_raw(s.tcp)
+    while s.connections.len() < MAX_CONNECTIONS {
+        let fd = std.sys.Net.accept_nonblocking(tcp) catch { _ => break }
+        s.connections.push(Connection { fd: std.os.into_raw(move fd), since: now, input: std.bytes.Bytes.new(), output: std.bytes.Bytes.new() })
+    }
+    s.tcp = std.os.into_raw(move tcp)
+}
+
+/// Moves every HTTP connection along and closes those that are done.
+priv fn Server.serve(mut s: Server, now: u64) needs { std.sys.Net } {
+    let all = std.mem.take(mut s.connections)
+    for c in move all {
+        let fd = std.os.from_raw(c.fd)
+        if now - c.since < REQUEST_PATIENCE && c.step(fd, mut s.host, now) {
+            c.fd = std.os.into_raw(move fd)
+            s.connections.push(c)
+        } else {
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}
+
+/// Reads and answers what it can without waiting. False once the connection is of no more use.
+priv fn Connection.step(mut c: Connection, fd: std.os.Fd, mut host: Host, now: u64) -> bool needs { std.sys.Net } {
+    while c.output.is_empty() {
+        let read = std.sys.Net.recv_upto(fd, mut c.input, 16384) catch { e => return e.kind == .WouldBlock }
+        if read == 0 { return false }
+        let .Some(response) = host.request(c.input, now) else { continue }
+        if response.is_empty() { return false }
+        c.output.push_bytes(response)
+    }
+    while c.sent < c.output.len() {
+        c.sent += std.sys.Net.send_from(fd, c.output, c.sent) catch { e => return e.kind == .WouldBlock }
+    }
+    false
+}
+
+/// Sends datagrams until the socket's buffer is full. The rest waits for the next call.
+priv fn Server.write(mut s: Server) needs { std.sys.Net } {
+    let udp = std.os.from_raw(s.udp)
+    let sent: u64 = 0
+    while sent < s.host.out.len() {
+        if (try std.sys.Net.send_to(udp, s.host.out[sent].to, s.host.out[sent].data)) is .Err(e) && e.kind == .WouldBlock { break }
+        // Any other failure loses the datagram, which the protocols above are made for.
+        sent += 1
+    }
+    s.host.out.drop_front(sent)
+    s.udp = std.os.into_raw(move udp)
+}

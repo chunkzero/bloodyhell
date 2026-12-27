@@ -1,5 +1,5 @@
 Package {
     name: "bedrock",
-    caps: [.Net, .Random],
-    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "bedrock.wire" }],
+    caps: [.Net, .Clock, .Random, .Fs],
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "bedrock.wire" }, Dep { name: "bedrock.net", caps: [.Net, .Clock, .Random, .Fs] }],
 }

@@ -1,0 +1,80 @@
+/// Who a client says it is, and how it looks. Nothing here is checked: these are tokens the client may have
+/// signed itself.
+namespace bedrock
+
+struct Who { name: str, uuid: std.Uuid, skin: bedrock.wire.Skin }
+
+/// A login's chain of tokens, then the token with the client's own data, each after its length.
+fn read_login(request: [u8]) -> Option<Who> {
+    let r = std.bytes.Reader.new(request)
+    let head = json(sized(mut r)?)?
+    let client = claims((try std.text.from_utf8(sized(mut r)?)).ok()?)?
+    let token = text(head, "Token")
+    if !token.is_empty() {
+        let c = claims(token)?
+        let id = text(c, "leguuid")
+        return .Some(Who { name: text(c, "xname"), uuid: uuid(if id.is_empty() { text(c, "xid") } else { id }), skin: skin(client) })
+    }
+    let chain = json(std.bytes.of_str(text(head, "Certificate")))?
+    let links = chain.get_view("chain")?
+    let last = claims(links.at_view(links.len().saturating_sub(1))?.as_str()?)?
+    let who = last.get_view("extraData")?
+    .Some(Who { name: text(who, "displayName"), uuid: uuid(text(who, "identity")), skin: skin(client) })
+}
+
+priv fn sized(mut r: std.bytes.Reader) -> Option<Vec<u8>> {
+    let n = r.u32_le()?
+    .Some(std.slice.to_vec(r.take(n.to_u64())?))
+}
+
+priv fn json(raw: [u8]) -> Option<std.json.Value> { (try std.json.Value.parse_bytes(raw)).ok() }
+
+/// The middle part of `header.claims.signature`.
+priv fn claims(token: str) -> Option<std.json.Value> {
+    let parts = token.split(".")
+    if parts.len() != 3 { return .None }
+    json((try std.enc.base64_decode_vec_with(std.bytes.of_str(parts[1]), .Url, .Lenient)).ok()?)
+}
+
+priv fn uuid(s: str) -> std.Uuid {
+    if (try std.Uuid.parse(s)).ok() is .Some(id) { return id }
+    let h = std.crypto.md5("bedrock:$s")
+    let r = std.bytes.Reader.new(h)
+    let hi = r.u64_be() ?? 0
+    std.Uuid { hi: hi & ~0xf000 | 0x3000, lo: (r.u64_be() ?? 0) & 0x3fff_ffff_ffff_ffff | 0x8000_0000_0000_0000 }
+}
+
+priv fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn number(v: std.json.Value, key: str) -> u32 { if v.get_view(key) is .Some(x) { (x.as_i64() ?? 0).to_u32() } else { 0 } }
+
+priv fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+priv fn blob(v: std.json.Value, key: str) -> Vec<u8> { (try std.enc.base64_decode_vec(std.bytes.of_str(text(v, key)), .Standard)).ok() ?? [] }
+
+priv fn picture(v: std.json.Value, width: str, height: str, data: str) -> bedrock.wire.Image {
+    let i = bedrock.wire.Image { width: number(v, width), height: number(v, height), pixels: blob(v, data) }
+    if i.width <= 512 && i.height <= 512 && i.pixels.len() == (i.width * i.height * 4).to_u64() { i } else { bedrock.wire.Image {} }
+}
+
+/// Other clients draw this, so a picture whose size is a lie would hurt them.
+priv fn skin(v: std.json.Value) -> bedrock.wire.Skin {
+    let image = picture(v, "SkinImageWidth", "SkinImageHeight", "SkinData")
+    if image.pixels.is_empty() { return plain_skin() }
+    bedrock.wire.Skin {
+        id: text(v, "SkinId"), full_id: text(v, "SkinId"), image, resource_patch: blob(v, "SkinResourcePatch"), geometry: blob(v, "SkinGeometryData"),
+        geometry_version: blob(v, "SkinGeometryDataEngineVersion"), cape: picture(v, "CapeImageWidth", "CapeImageHeight", "CapeData"),
+        cape_id: text(v, "CapeId"), arm_size: if text(v, "ArmSize") == "slim" { .Slim } else { .Wide }, persona: yes(v, "PersonaSkin"),
+        premium: yes(v, "PremiumSkin"), trusted: .Some(true),
+    }
+}
+
+/// For players who have none that Bedrock can show.
+fn plain_skin() -> bedrock.wire.Skin {
+    let pixels = std.bytes.Bytes.new()
+    for _ in 0..64 * 64u64 { pixels.push_bytes([0xb5, 0x7b, 0x5e, 0xff]) }
+    bedrock.wire.Skin {
+        id: "plain", full_id: "plain", image: bedrock.wire.Image { width: 64, height: 64, pixels: pixels.into_vec() },
+        resource_patch: std.slice.to_vec(b"{\"geometry\":{\"default\":\"geometry.humanoid.custom\"}}"), trusted: .Some(true),
+    }
+}

@@ -1,0 +1,584 @@
+/// SCTP (RFC 9260) over DTLS, as the side that waits for the client's INIT.
+///
+/// Chunks are handled strictly in TSN order. A message's fragments have consecutive TSNs and a stream's
+/// messages follow each other, so one reassembly buffer is enough and stream order comes for free.
+namespace bedrock.net
+
+/// Largest SCTP packet, a multiple of 4 that fits a datagram once encrypted.
+const MAX_PACKET: u64 = 1160
+const DATA_HEADER: u64 = 16
+const MAX_DATA: u64 = MAX_PACKET - 12 - DATA_HEADER
+/// Largest message, which both sides also announce in their descriptions.
+const MAX_MESSAGE: u64 = 262144
+const WINDOW: u64 = 1 << 20
+/// How far past the first missing chunk others are kept.
+const AHEAD: u64 = 2048
+const FIRST_CWND: u64 = 10 * MAX_PACKET
+const MAX_CWND: u64 = 2 << 20
+const MIN_RTO: u64 = 400
+const MAX_RTO: u64 = 5000
+const MAX_TIMEOUTS: u32 = 8
+const ACK_DELAY: u64 = 20
+
+@derive(Copy, Eq)
+enum Link { Waiting, Open, Closed }
+
+struct Message { stream: u16, protocol: u32, data: Vec<u8> }
+
+struct Segment { flags: u8, stream: u16, protocol: u32, data: Vec<u8> }
+
+struct Outgoing { stream: u16, order: u16, protocol: u32, data: Vec<u8> }
+
+/// A DATA chunk the client hasn't acknowledged for good.
+struct Sent {
+    /// The encoded chunk, given up once a gap report acknowledges it.
+    chunk: Vec<u8>
+    at: u64
+    /// The newest TSN sent when this went out. Only acknowledgements past it say that this was lost.
+    mark: u32
+    again: bool = false
+    acked: bool = false
+    lost: bool = false
+    misses: u8 = 0
+}
+
+struct Sctp {
+    link: Link = .Waiting
+    tag: u32
+    peer_tag: u32 = 0
+    peer_port: u16 = 5000
+
+    /// The last TSN received with none missing before it, and the highest one.
+    received: u32 = 0
+    highest: u32 = 0
+    /// Segments past a gap, by TSN modulo `AHEAD`. Empty until the first gap.
+    ahead: Vec<Option<Segment>> = []
+    ahead_bytes: u64 = 0
+    partial: Option<Message> = .None
+    unacked: u32 = 0
+    ack_at: Option<u64> = .None
+    ack_now: bool = false
+    control: Vec<Vec<u8>> = []
+
+    next: u32
+    /// Unacknowledged chunks; the first has the TSN `next - sent.len()`.
+    sent: Vec<Sent> = []
+    queue: std.VecDeque<Outgoing>
+    /// How much of the first queued message is already in chunks.
+    queue_at: u64 = 0
+    queued: u64 = 0
+    /// The next sequence number of each stream sent on.
+    orders: Vec<(u16, u16)> = []
+    flight: u64 = 0
+    lost: u64 = 0
+    cwnd: u64 = FIRST_CWND
+    threshold: u64 = MAX_CWND
+    grown: u64 = 0
+    peer_window: u64 = 0
+    /// Until this TSN is acknowledged, further losses belong to the same event.
+    recovery: Option<u32> = .None
+    /// Lets the first retransmission out even though the window just shrank.
+    rescue: bool = false
+    smooth: Option<u64> = .None
+    variance: u64 = 0
+    rto: u64 = 500
+    timer: Option<u64> = .None
+    timeouts: u32 = 0
+    ending: bool = false
+}
+
+fn Sctp.new(tag: u32, first: u32) -> Sctp {
+    Sctp { tag: if tag == 0 { 1 } else { tag }, next: first, queue: std.VecDeque.new() }
+}
+
+/// How far `a` is after `b`, counting modulo 2^32; more than half of that means it is before.
+priv fn since(a: u32, b: u32) -> u64 { a.wrapping_sub(b).to_u64() }
+
+fn Sctp.drained(s: Sctp) -> bool { s.sent.is_empty() && s.queue.is_empty() }
+
+/// Queues a message. `flush` sends it.
+fn Sctp.send(mut s: Sctp, stream: u16, protocol: u32, move data: Vec<u8>) {
+    let at = s.orders.find_index({ o => o.0 == stream }) ?? s.orders.len()
+    if at == s.orders.len() { s.orders.push((stream, 0)) }
+    let order = s.orders[at].1
+    s.orders[at] = (stream, order.wrapping_add(1))
+    s.queued += data.len()
+    s.queue.push_back(Outgoing { stream, order, protocol, data })
+}
+
+/// Says that nothing more follows, once everything is delivered.
+fn Sctp.shutdown(mut s: Sctp, now: u64) {
+    if s.ending { return }
+    s.ending = true
+    s.timer = .Some(now + s.rto)
+    s.push_shutdown()
+}
+
+priv fn Sctp.push_shutdown(mut s: Sctp) {
+    let o = std.bytes.Bytes.new()
+    o.push_u32_be(s.received)
+    s.push_control(7, 0, o)
+}
+
+fn Sctp.abort(mut s: Sctp) {
+    if s.link == .Open { s.push_control(6, 0, b"") }
+    s.link = .Closed
+}
+
+priv fn Sctp.push_control(mut s: Sctp, kind: u8, flags: u8, body: [u8]) {
+    // A client that asks for more answers than this in one datagram doesn't need them.
+    if s.control.len() >= 16 || body.len() > MAX_DATA { return }
+    let o = std.bytes.Bytes.with_capacity(8 + body.len())
+    chunk_header(mut o, kind, flags, body.len())
+    o.push_bytes(body)
+    pad(mut o)
+    s.control.push(o.into_vec())
+}
+
+priv fn chunk_header(mut o: std.bytes.Bytes, kind: u8, flags: u8, len: u64) {
+    o.push_byte(kind)
+    o.push_byte(flags)
+    o.push_u16_be((len + 4).to_u16())
+}
+
+priv fn pad(mut o: std.bytes.Bytes) { while o.len() % 4 != 0 { o.push_byte(0) } }
+
+fn sctp_checksum(p: [u8]) -> u32 {
+    let head = std.hash.crc32c(p[0..8])
+    std.hash.crc32c_from(std.hash.crc32c_from(head, [0, 0, 0, 0]), p[12..])
+}
+
+/// Takes one packet and hands complete messages to `got`. `None` means the rest of it made no sense.
+fn Sctp.receive(mut s: Sctp, p: [u8], now: u64, mut got: Vec<Message>) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(p)
+    let port = r.u16_be()?
+    r.skip(2)?
+    let tag = r.u32_be()?
+    if r.u32_le()? != sctp_checksum(p) { return .None }
+    let data = false
+    while r.remaining() > 0 {
+        let kind = r.u8()?
+        let flags = r.u8()?
+        let len = r.u16_be()?.to_u64()
+        if len < 4 { return .None }
+        let from = r.pos()
+        r.skip(len - 4)?
+        r.skip(std.num.min((4 - len % 4) % 4, r.remaining()))?
+        let body = p[from..from + len - 4]
+        if tag != (if kind == 1 { 0 } else { s.tag }) { return .None }
+        match kind {
+            1 => { let _ = s.on_init(body, port) }
+            10 => {
+                if s.link == .Closed || s.peer_tag == 0 || !std.crypto.ct_eq(body, s.cookie()) { return .None }
+                s.link = .Open
+                s.push_control(11, 0, b"")
+            }
+            // Everything else needs an association.
+            _ if s.link != .Open => return .None
+            0 => {
+                data = true
+                s.on_data(flags, body, mut got)? ?? { fail Why.Protocol }
+            }
+            3 => s.on_sack(body, now)?
+            4 => s.push_control(5, 0, body)
+            6 => fail Why.Peer
+            7 => {
+                s.push_control(8, 0, b"")
+                fail Why.Peer
+            }
+            8 => {
+                s.push_control(14, 0, b"")
+                fail if s.ending { Why.Local } else { Why.Peer }
+            }
+            14 => fail Why.Peer
+            130 => s.on_reset(body)?
+            192 => {
+                let done = s.on_forward(body, mut got)?
+                done?
+            }
+            _ => { if kind < 128 { return .None } }
+        }
+    }
+    if data {
+        s.unacked += 1
+        if s.unacked >= 2 { s.ack_now = true }
+        if s.ack_at is .None { s.ack_at = .Some(now + ACK_DELAY) }
+    }
+    .Some(())
+}
+
+/// It only has to come back unchanged: DTLS already proved who is asking, and the session exists.
+priv fn Sctp.cookie(s: Sctp) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    o.push_u32_be(s.tag)
+    o.push_u32_be(s.peer_tag)
+    o
+}
+
+priv fn Sctp.on_init(mut s: Sctp, body: [u8], port: u16) -> Option<()> {
+    if s.link != .Waiting { return .None }
+    let r = std.bytes.Reader.new(body)
+    let tag = r.u32_be()?
+    let window = r.u32_be()?
+    r.skip(4)?
+    let first = r.u32_be()?
+    if tag == 0 { return .None }
+    s.peer_tag = tag
+    s.peer_port = port
+    s.peer_window = window.to_u64()
+    s.received = first.wrapping_sub(1)
+    s.highest = s.received
+    let o = std.bytes.Bytes.new()
+    o.push_u32_be(s.tag)
+    o.push_u32_be(WINDOW.to_u32())
+    o.push_u16_be(65535)
+    o.push_u16_be(65535)
+    o.push_u32_be(s.next)
+    o.push_bytes(b"\x00\x07\x00\x0c")
+    o.push_bytes(s.cookie())
+    // FORWARD-TSN is supported, and so is RE-CONFIG.
+    o.push_bytes(b"\xc0\x00\x00\x04\x80\x08\x00\x06\x82\xc0\x00\x00")
+    s.push_control(2, 0, o)
+    .Some(())
+}
+
+priv fn Sctp.on_data(mut s: Sctp, flags: u8, body: [u8], mut got: Vec<Message>) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(body)
+    let tsn = r.u32_be()?
+    let stream = r.u16_be()?
+    r.skip(2)?
+    let protocol = r.u32_be()?
+    if r.remaining() == 0 { return .None }
+    let segment = Segment { flags, stream, protocol, data: std.slice.to_vec(body[12..]) }
+    let by = since(tsn, s.received)
+    if by == 1 {
+        s.deliver(move segment, mut got)?
+        s.received = tsn
+        if since(s.highest, tsn) > AHEAD { s.highest = tsn }
+        s.catch_up(mut got)?
+        // The rest of a gap is news to the sender as well.
+        if s.ahead_bytes > 0 { s.ack_now = true }
+        return .Some(())
+    }
+    s.ack_now = true
+    if by == 0 || by >= AHEAD || s.ahead_bytes + segment.data.len() > WINDOW { return .Some(()) }
+    if s.ahead.is_empty() { for _ in 0..AHEAD { s.ahead.push(.None) } }
+    let at = tsn.to_u64() % AHEAD
+    if s.ahead[at] is .None {
+        s.ahead_bytes += segment.data.len()
+        s.ahead[at] = .Some(segment)
+        if since(tsn, s.received) > since(s.highest, s.received) { s.highest = tsn }
+    }
+    .Some(())
+}
+
+/// Takes the segment with this TSN out of those that wait.
+priv fn Sctp.take_ahead(mut s: Sctp, tsn: u32) -> Option<Segment> {
+    if s.ahead.is_empty() { return .None }
+    let segment = std.mem.replace(mut s.ahead[tsn.to_u64() % AHEAD], .None)?
+    s.ahead_bytes -= segment.data.len()
+    .Some(segment)
+}
+
+priv fn Sctp.catch_up(mut s: Sctp, mut got: Vec<Message>) fails { Why } {
+    while s.received != s.highest {
+        let .Some(segment) = s.take_ahead(s.received.wrapping_add(1)) else { return }
+        s.deliver(move segment, mut got)?
+        s.received = s.received.wrapping_add(1)
+    }
+}
+
+/// Takes the next segment in TSN order.
+priv fn Sctp.deliver(mut s: Sctp, move segment: Segment, mut got: Vec<Message>) fails { Why } {
+    let last = segment.flags & 1 != 0
+    if segment.flags & 2 != 0 {
+        if s.partial is .Some(_) { fail Why.Protocol }
+        let message = Message { stream: segment.stream, protocol: segment.protocol, data: segment.data }
+        if last { got.push(message) } else { s.partial = .Some(message) }
+        return
+    }
+    // A middle without a beginning is what an abandoned message leaves behind.
+    let .Some(message) = std.mem.replace(mut s.partial, .None) else { return }
+    if message.stream != segment.stream || message.data.len() + segment.data.len() > MAX_MESSAGE { fail Why.Protocol }
+    message.data.push_bytes(segment.data)
+    if last { got.push(message) } else { s.partial = .Some(message) }
+}
+
+/// The client gave up on everything up to a TSN, which it may do on the unreliable channel.
+priv fn Sctp.on_forward(mut s: Sctp, body: [u8], mut got: Vec<Message>) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(body)
+    let to = r.u32_be()?
+    let by = since(to, s.received)
+    s.ack_now = true
+    if by == 0 || by >= AHEAD { return .Some(()) }
+    if since(s.highest, s.received) < by { s.highest = to }
+    for _ in 0..by {
+        let tsn = s.received.wrapping_add(1)
+        match move s.take_ahead(tsn) {
+            .Some(segment) => s.deliver(move segment, mut got)?
+            .None => s.partial = .None
+        }
+        s.received = tsn
+    }
+    s.catch_up(mut got)?
+    .Some(())
+}
+
+/// Closing a data channel resets its stream (RFC 6525). A session needs its channels, so it ends then.
+priv fn Sctp.on_reset(mut s: Sctp, body: [u8]) -> Option<()> fails { Why } {
+    let r = std.bytes.Reader.new(body)
+    if r.u16_be()? != 13 { return .Some(()) }
+    r.skip(2)?
+    let request = r.u32_be()?
+    r.skip(4)?
+    let last = r.u32_be()?
+    let ahead = since(last, s.received)
+    let waiting = ahead > 0 && ahead < 1 << 31
+    let o = std.bytes.Bytes.new()
+    o.push_u16_be(16)
+    o.push_u16_be(12)
+    o.push_u32_be(request)
+    o.push_u32_be(if waiting { 6 } else { 1 })
+    s.push_control(130, 0, o)
+    if !waiting { fail Why.Peer }
+    .Some(())
+}
+
+priv fn Sctp.on_sack(mut s: Sctp, body: [u8], now: u64) -> Option<()> {
+    let r = std.bytes.Reader.new(body)
+    let upto = r.u32_be()?
+    let window = r.u32_be()?.to_u64()
+    let gaps = r.u16_be()?
+    r.skip(2)?
+    let first = s.next.wrapping_sub(s.sent.len().to_u32())
+    let count = since(upto, first.wrapping_sub(1))
+    // Older than one already seen, or about chunks never sent.
+    if count > s.sent.len() { return .Some(()) }
+    let before = s.flight
+    let acked: u64 = 0
+    for i in 0..count {
+        if s.sent[i].acked { continue }
+        acked += s.sent[i].chunk.len()
+        if s.sent[i].lost { s.lost -= 1 } else { s.flight -= s.sent[i].chunk.len() }
+        if !s.sent[i].again { s.measure(now - s.sent[i].at) }
+    }
+    s.sent.drop_front(count)
+    let newest: Option<u64> = .None
+    let past: u64 = 0
+    for _ in 0..gaps {
+        let from = r.u16_be()?.to_u64()
+        let to = r.u16_be()?.to_u64()
+        // Blocks are in order, so walking them never costs more than the chunks in flight.
+        if from <= past || to < from || to > s.sent.len() { break }
+        past = to
+        for i in from - 1..to {
+            if s.sent[i].acked { continue }
+            let size = s.sent[i].chunk.len()
+            if s.sent[i].lost { s.lost -= 1 } else { s.flight -= size }
+            s.sent[i].acked = true
+            s.sent[i].lost = false
+            s.sent[i].chunk = []
+            acked += size
+            newest = .Some(i)
+        }
+    }
+    s.peer_window = window
+    s.timeouts = 0
+    if newest is .Some(n) { s.count_misses(n) }
+    if s.recovery is .Some(end) && since(upto, end) < 1 << 31 { s.recovery = .None }
+    if count > 0 {
+        s.timer = if s.sent.is_empty() { .None } else { .Some(now + s.rto) }
+        // Grow only when the window was what held sending back.
+        if s.recovery is .None && before + MAX_PACKET > s.cwnd {
+            if s.cwnd <= s.threshold {
+                s.cwnd += std.num.min(acked, 2 * MAX_PACKET)
+            } else {
+                s.grown += acked
+                if s.grown >= s.cwnd {
+                    s.grown = 0
+                    s.cwnd += MAX_PACKET
+                }
+            }
+            s.cwnd = std.num.min(s.cwnd, MAX_CWND)
+        }
+    }
+    .Some(())
+}
+
+/// Three reports of something newer mean a chunk is lost.
+priv fn Sctp.count_misses(mut s: Sctp, newest: u64) {
+    let first = s.next.wrapping_sub(s.sent.len().to_u32())
+    let tsn = first.wrapping_add(newest.to_u32())
+    let any = false
+    for i in 0..newest {
+        let mark = s.sent[i].mark
+        if s.sent[i].acked || s.sent[i].lost || since(tsn, mark) >= 1 << 31 || tsn == mark { continue }
+        s.sent[i].misses += 1
+        if s.sent[i].misses < 3 { continue }
+        s.sent[i].lost = true
+        s.lost += 1
+        s.flight -= s.sent[i].chunk.len()
+        any = true
+    }
+    if any && s.recovery is .None {
+        s.threshold = std.num.max(s.cwnd / 2, 4 * MAX_PACKET)
+        s.cwnd = s.threshold
+        s.grown = 0
+        s.recovery = .Some(s.next.wrapping_sub(1))
+        s.rescue = true
+    }
+}
+
+priv fn Sctp.measure(mut s: Sctp, rtt: u64) {
+    if s.smooth is .Some(smooth) {
+        let off = if smooth > rtt { smooth - rtt } else { rtt - smooth }
+        s.variance = (3 * s.variance + off) / 4
+        s.smooth = .Some((7 * smooth + rtt) / 8)
+    } else {
+        s.variance = rtt / 2
+        s.smooth = .Some(rtt)
+    }
+    s.rto = std.num.clamp((s.smooth ?? rtt) + 4 * s.variance, MIN_RTO, MAX_RTO)
+}
+
+fn Sctp.tick(mut s: Sctp, now: u64) fails { Why } {
+    if s.ack_at is .Some(at) && now >= at { s.ack_now = true }
+    if s.timer is .Some(at) && now >= at {
+        s.timeouts += 1
+        if s.timeouts > MAX_TIMEOUTS { fail Why.Timeout }
+        s.rto = std.num.min(s.rto * 2, MAX_RTO)
+        s.timer = .Some(now + s.rto)
+        if s.ending { s.push_shutdown() }
+        if s.sent.is_empty() { return }
+        for i in 0..s.sent.len() {
+            s.sent[i].misses = 0
+            if !s.sent[i].acked && !s.sent[i].lost {
+                s.sent[i].lost = true
+                s.lost += 1
+            }
+        }
+        s.flight = 0
+        s.threshold = std.num.max(s.cwnd / 2, 4 * MAX_PACKET)
+        s.cwnd = MAX_PACKET
+        s.grown = 0
+        s.recovery = .None
+    }
+}
+
+/// Encrypts and sends what is due: answers, acknowledgements, then as much data as the windows allow.
+fn Sctp.flush(mut s: Sctp, mut d: Dtls, now: u64, mut out: Vec<Vec<u8>>) {
+    if s.peer_tag == 0 { return }
+    let p = s.packet()
+    for chunk in std.mem.take(mut s.control) { s.append(mut p, chunk, mut d, mut out) }
+    if s.ack_now { s.append(mut p, s.sack(), mut d, mut out) }
+    if s.link == .Open {
+        let i: u64 = 0
+        while s.lost > 0 && i < s.sent.len() {
+            let size = s.sent[i].chunk.len()
+            if s.sent[i].lost {
+                if !s.rescue && !s.fits(size) { break }
+                s.rescue = false
+                s.append(mut p, s.sent[i].chunk, mut d, mut out)
+                let mark = s.next.wrapping_sub(1)
+                s.sent[i].lost = false
+                s.sent[i].again = true
+                s.sent[i].misses = 0
+                s.sent[i].mark = mark
+                s.lost -= 1
+                s.flight += size
+                s.timer = .Some(now + s.rto)
+            }
+            i += 1
+        }
+        while s.lost == 0 && s.next_chunk() is .Some(chunk) {
+            // Data is a good moment to acknowledge what came in.
+            if s.unacked > 0 { s.append(mut p, s.sack(), mut d, mut out) }
+            s.append(mut p, chunk, mut d, mut out)
+            s.flight += chunk.len()
+            s.sent.push(Sent { chunk, at: now, mark: s.next })
+            s.next = s.next.wrapping_add(1)
+            if s.timer is .None { s.timer = .Some(now + s.rto) }
+        }
+    }
+    s.finish(move p, mut d, mut out)
+}
+
+priv fn Sctp.fits(s: Sctp, size: u64) -> bool {
+    // One chunk may always be under way, or a closed window would never be seen to open.
+    s.flight == 0 || s.flight + size <= std.num.min(s.cwnd, s.peer_window)
+}
+
+/// Cuts the next chunk off the queue, if the windows have room for it.
+priv fn Sctp.next_chunk(mut s: Sctp) -> Option<Vec<u8>> {
+    let from = s.queue_at
+    let m = s.queue.front()?
+    let len = std.num.min(m.data.len() - from, MAX_DATA)
+    if !s.fits(DATA_HEADER + len) { return .None }
+    let last = from + len == m.data.len()
+    let o = std.bytes.Bytes.with_capacity(DATA_HEADER + len + 3)
+    chunk_header(mut o, 0, (if from == 0 { 2 } else { 0 }) | (if last { 1 } else { 0 }), 12 + len)
+    o.push_u32_be(s.next)
+    o.push_u16_be(m.stream)
+    o.push_u16_be(m.order)
+    o.push_u32_be(m.protocol)
+    o.push_bytes(m.data.view_of()[from..from + len])
+    pad(mut o)
+    s.queued -= len
+    s.queue_at = if last { 0 } else { from + len }
+    if last { let _ = s.queue.pop_front() }
+    .Some(o.into_vec())
+}
+
+priv fn Sctp.sack(mut s: Sctp) -> Vec<u8> {
+    s.ack_now = false
+    s.unacked = 0
+    s.ack_at = .None
+    let blocks: Vec<(u64, u64)> = []
+    if s.ahead_bytes > 0 {
+        let start: u64 = 0
+        for by in 2..since(s.highest, s.received) + 2 {
+            let have = by < AHEAD && s.ahead[s.received.wrapping_add(by.to_u32()).to_u64() % AHEAD] is .Some(_)
+            if have && start == 0 { start = by }
+            if !have && start != 0 {
+                if blocks.len() < 200 { blocks.push((start, by - 1)) }
+                start = 0
+            }
+        }
+    }
+    let used = s.ahead_bytes + (if s.partial is .Some(m) { m.data.len() } else { 0 })
+    let o = std.bytes.Bytes.with_capacity(16 + 4 * blocks.len())
+    chunk_header(mut o, 3, 0, 12 + 4 * blocks.len())
+    o.push_u32_be(s.received)
+    o.push_u32_be((WINDOW - std.num.min(used, WINDOW)).to_u32())
+    o.push_u16_be(blocks.len().to_u16())
+    o.push_u16_be(0)
+    for b in blocks {
+        o.push_u16_be(b.0.to_u16())
+        o.push_u16_be(b.1.to_u16())
+    }
+    o.into_vec()
+}
+
+priv fn Sctp.packet(s: Sctp) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.with_capacity(MAX_PACKET)
+    o.push_u16_be(5000)
+    o.push_u16_be(s.peer_port)
+    o.push_u32_be(s.peer_tag)
+    o.push_u32_be(0)
+    o
+}
+
+/// Adds a chunk to the packet, after sending the packet if the chunk no longer fits.
+priv fn Sctp.append(s: Sctp, mut p: std.bytes.Bytes, chunk: [u8], mut d: Dtls, mut out: Vec<Vec<u8>>) {
+    if p.len() + chunk.len() > MAX_PACKET {
+        let full = std.mem.replace(mut p, s.packet())
+        s.finish(move full, mut d, mut out)
+    }
+    p.push_bytes(chunk)
+}
+
+priv fn Sctp.finish(_s: Sctp, move p: std.bytes.Bytes, mut d: Dtls, mut out: Vec<Vec<u8>>) {
+    if p.len() == 12 { return }
+    p.put_u32_le(8, sctp_checksum(p))
+    d.seal(p, mut out)
+}

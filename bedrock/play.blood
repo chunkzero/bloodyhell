@@ -1,0 +1,42 @@
+/// What a playing client does, as calls on the server.
+namespace bedrock
+
+/// Bedrock gives a player's position at the eyes.
+const EYES: f64 = 1.62
+
+fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, p: bedrock.wire.packet.Any) {
+    match p {
+        .RequestChunkRadius(r) => {
+            s.set_view(id, r.radius)
+            let .Some(p) = s.players.get_view(id) else { return }
+            l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
+            l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+        }
+        .PlayerAuthInput(i) => {
+            l.moved(mut s, id, i)
+            s.posed(id, i.inputs.contains(.Sneaking), i.inputs.contains(.Sprinting))
+            if i.inputs.contains(.MissedSwing) { s.swing(id) }
+            for a in i.block_actions ?? [] { if a.action is .PredictDestroyBlock { s.dig(mut g, id, a.pos) } }
+        }
+        .Animate(a) => if a.action is .Swing { s.swing(id) },
+        .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
+        .InventoryTransaction(t) => if t.transaction is .UseItem { use: u, .. } {
+            if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) { s.use_block(mut g, id, u.pos, face) }
+        },
+        .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
+        .CommandRequest(c) => s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command }),
+        .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) },
+        _ => (),
+    }
+}
+
+priv fn Link.moved(mut l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, i: bedrock.wire.packet.PlayerAuthInput) {
+    // Off the eyes the feet end up a hair beside the block they stand on.
+    let at = mc.Vec3.new(i.pos.x, std.f64.floor((i.pos.y - EYES) * 4096.0 + 0.5) / 4096.0, i.pos.z)
+    if l.awaited is .Some(there) {
+        if !i.inputs.contains(.HandledTeleport) && at.distance(there) > 1.0 { return }
+        l.awaited = .None
+    }
+    let on_ground = i.inputs.contains(.VerticalCollision) && i.delta.y <= 0.0
+    s.moved(id, mc.Pos { at, yaw: i.head_yaw, pitch: i.pitch }, on_ground)
+}

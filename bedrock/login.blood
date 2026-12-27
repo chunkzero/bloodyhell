@@ -1,0 +1,104 @@
+/// Everything before the game: versions, who it is, and resource packs.
+namespace bedrock
+
+pub const VERSION: str = "1.26.70"
+
+pub const PROTOCOL: i32 = 2259
+
+@derive(Copy, Eq)
+enum Stage { Hello, Login, Packs, Play }
+
+struct Link {
+    stage: Stage = .Hello
+    /// Whether batches say how they are packed.
+    settled: bool = false
+    who: Who
+    player: Option<bloodyhell.EntityId> = .None
+    /// It got the packets that start the game.
+    entered: bool = false
+    /// Where it was sent. Until it says it is there, it moves from the old place.
+    awaited: Option<mc.Vec3> = .None
+    /// Packets to send this turn.
+    out: Vec<Vec<u8>> = []
+    /// To be ended once it got what is in `out`.
+    closing: bool = false
+}
+
+fn Link.new() -> Link { Link { who: Who { name: "", uuid: std.Uuid.nil(), skin: bedrock.wire.Skin { id: "", resource_patch: [], image: bedrock.wire.Image {} } } } }
+
+fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.out.push(bedrock.wire.put_packet(p)) }
+
+/// Tells the client why it can't stay.
+fn Link.refuse(mut l: Link, why: mc.Text) {
+    l.send(bedrock.wire.packet.Disconnect { reason: .Kicked, message: .Message { message: why.to_legacy() } })
+    l.closing = true
+}
+
+/// Takes one message. False ends the connection at once.
+fn handle<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
+    let .Some(packets) = bedrock.wire.unbatch(raw, l.settled) else { return false }
+    for bytes in packets {
+        // One that can't be read is of no use to the server, but newer clients may send some.
+        let .Some((_, p)) = bedrock.wire.get_packet(bytes) else { continue }
+        if l.closing { return true }
+        if l.stage is .Play {
+            let .Some(id) = l.player else { return false }
+            if g.incoming(mut s, Player { id }, mut p) is .Allow { play(mut l, mut s, mut g, id, p) }
+        } else if !greet(mut l, mut skins, mut s, mut g, p) { return false }
+    }
+    true
+}
+
+priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, p: bedrock.wire.packet.Any) -> bool {
+    match p {
+        .RequestNetworkSettings(r) => {
+            if l.settled { return false }
+            if r.protocol != PROTOCOL {
+                l.send(bedrock.wire.packet.PlayStatus { status: if r.protocol < PROTOCOL { .OutdatedClient } else { .OutdatedServer } })
+                l.closing = true
+                return true
+            }
+            l.send(bedrock.wire.packet.NetworkSettings { threshold: THRESHOLD.to_u16() })
+            l.stage = .Login
+        }
+        .Login(p) => {
+            let .Some(who) = read_login(p.request) else { return false }
+            if l.stage != .Login || !is_name(who.name) { return false }
+            l.who = who
+            l.stage = .Packs
+            l.send(bedrock.wire.packet.PlayStatus { status: .LoginSuccess })
+            l.send(bedrock.wire.packet.ResourcePacksInfo {})
+        }
+        .ResourcePackClientResponse(r) => match r.response {
+            _ if l.stage != .Packs => return false,
+            .Refused => return false,
+            .AllDownloaded => l.send(bedrock.wire.packet.ResourcePackStack { game_version: VERSION }),
+            .Completed => {
+                l.stage = .Play
+                for p in s.players.values_view() {
+                    if p.uuid == l.who.uuid || p.name == l.who.name {
+                        l.refuse(mc.Text.of("You are already playing here"))
+                        return true
+                    }
+                }
+                let id = s.join(mut g, .Bedrock, l.who.name, l.who.uuid) catch {
+                    bloodyhell.Refused { why } => {
+                        l.refuse(why)
+                        return true
+                    }
+                }
+                l.player = .Some(id)
+                skins.insert(id, l.who.skin.clone())
+            }
+            _ => (),
+        },
+        _ => (),
+    }
+    true
+}
+
+/// Bedrock names may have spaces. The limit is the one Java clients can show.
+priv fn is_name(name: str) -> bool {
+    for c in name.chars() { if c < 32 || c == 0xa7 { return false } }
+    !name.is_empty() && name.len() <= 16
+}

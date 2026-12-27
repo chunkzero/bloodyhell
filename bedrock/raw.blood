@@ -1,0 +1,40 @@
+/// Bedrock's own packets, for what the server has no function for. The server doesn't track what they do: a
+/// block faked with one lasts until its chunk is sent again.
+namespace bedrock
+
+/// A player who is on Bedrock. Only `player` makes one, so a Bedrock packet can't be sent to Java.
+@derive(Copy, Eq)
+pub struct Player { priv id: bloodyhell.EntityId }
+
+pub fn Player.id(p: Player) -> bloodyhell.EntityId { p.id }
+
+pub fn player(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Option<Player> {
+    if s.players.get_view(id)?.edition is .Bedrock { .Some(Player { id }) } else { .None }
+}
+
+/// The Bedrock players among these, such as `s.viewers(entity)`.
+pub fn among(s: bloodyhell.Server, ids: [bloodyhell.EntityId]) -> Vec<Player> {
+    let out: Vec<Player> = []
+    for id in ids { if player(s, id) is .Some(p) { out.push(p) } }
+    out
+}
+
+/// Sends a packet in order with everything else these players get.
+pub fn send<P: bedrock.wire.packet.Packet>(mut s: bloodyhell.Server, to: [Player], p: P) {
+    let ids: Vec<bloodyhell.EntityId> = []
+    for t in to { ids.push(t.id) }
+    let o = std.bytes.Bytes.new()
+    p.encode(mut o)
+    s.post(ids, .Raw { edition: .Bedrock, bytes: o.into_vec() })
+}
+
+/// Lets a game see, change and stop single packets. `impl bedrock.Tap for Game {}` does nothing.
+pub trait Tap {
+    /// Before the server acts on it.
+    fn incoming(mut g: Self, mut s: bloodyhell.Server, from: Player, mut p: bedrock.wire.packet.Any) -> bloodyhell.Reply { .Allow }
+
+    /// Just before it goes out, for players `watches` picks. Packets have to be read again for this, which costs time.
+    fn outgoing(mut g: Self, mut s: bloodyhell.Server, to: Player, mut p: bedrock.wire.packet.Any) -> bloodyhell.Reply { .Allow }
+
+    fn watches(g: Self, to: Player) -> bool { false }
+}
