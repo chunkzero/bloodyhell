@@ -14,20 +14,46 @@ pub struct Stored {
 }
 
 const MAX_SECTIONS: i32 = 128
-/// Set on a section whose biomes differ.
+/// Set on a section whose biomes differ, but not within 4 by 4 by 4 blocks.
 const MIXED: u8 = 0x80
+/// Set instead if they do differ there.
+const FINE: u8 = 0x40
+
+/// Whether biomes differ within 4 by 4 by 4 blocks.
+priv fn fine(s: bloodyhell.Section) -> bool {
+    for i in 0..4096i32 {
+        let (x, y, z) = (i & 15, i >> 8, i >> 4 & 15)
+        if s.biome_at(x, y, z) != s.biome_at(x & 12, y & 12, z & 12) { return true }
+    }
+    false
+}
 
 fn put_section(s: bloodyhell.Section, mut blocks: Names, mut biomes: Names, mut o: std.bytes.Bytes) {
-    let mixed = if s.uniform_biome() is .Some(_) { 0u8 } else { MIXED }
+    if s.uniform_biome() is .Some(b) {
+        put_places(s, 0, mut blocks, mut o)
+        mc.put_varint(mut o, biomes.place(b.id))
+        return
+    }
+    if fine(s) {
+        put_places(s, FINE, mut blocks, mut o)
+        put_places(bloodyhell.Section.of(s.biome_ids()), 0, mut biomes, mut o)
+        return
+    }
+    put_places(s, MIXED, mut blocks, mut o)
+    for i in 0..64i32 { mc.put_varint(mut o, biomes.place(s.biome_at((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2).id)) }
+}
+
+/// The blocks of a section, or biomes put into one as if they were blocks.
+priv fn put_places(s: bloodyhell.Section, flag: u8, mut list: Names, mut o: std.bytes.Bytes) {
     let (names, places) = (s.palette(), s.packed())
     if s.uniform() is .Some(b) {
-        o.push_byte(mixed)
-        mc.put_varint(mut o, blocks.place(b.id))
+        o.push_byte(flag)
+        mc.put_varint(mut o, list.place(b.id))
     } else {
         // Similar sections list the same blocks in the same order, which makes them compress better.
-        let order: Vec<(i32, u64)> = [(blocks.place(names[i].id), i) for i in 0..names.len()]
+        let order: Vec<(i32, u64)> = [(list.place(names[i].id), i) for i in 0..names.len()]
         order.sort_by { a, b => a.0.cmp(b.0) }
-        o.push_byte((places.len() / 512).to_u8() | mixed)
+        o.push_byte((places.len() / 512).to_u8() | flag)
         mc.put_varint(mut o, order.len().to_i32())
         for (place, _) in order { mc.put_varint(mut o, place) }
         let to: Vec<u64> = Vec.filled(names.len(), 0)
@@ -42,7 +68,6 @@ fn put_section(s: bloodyhell.Section, mut blocks: Names, mut biomes: Names, mut 
             _ => for i in 0..4096u64 { o.push_u16_le(to[places[i * 2].to_u64() | places[i * 2 + 1].to_u64() << 8].to_u16()) },
         }
     }
-    for i in 0..if mixed == 0 { 1i32 } else { 64 } { mc.put_varint(mut o, biomes.place(s.biome_at((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2).id)) }
 }
 
 /// Blocks that no longer occur are left out.
@@ -62,25 +87,35 @@ priv fn tidy(s: bloodyhell.Section) -> Option<bloodyhell.Section> {
     for i in 0..n { if used[i] { left -= 1 } }
     if left == 0 { return .None }
     let out = bloodyhell.Section.of(s.ids())
-    for i in 0..64i32 {
-        let (x, y, z) = ((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2)
-        out.set_biome(x, y, z, s.biome_at(x, y, z))
-    }
+    out.set_biomes(s.biome_ids())
     .Some(out)
 }
 
 fn get_section(mut r: std.bytes.Reader, blocks: [u16], biomes: [u16]) -> Option<bloodyhell.Section> {
     let kind = r.u8()?
-    let bits = (kind & ~MIXED).to_u64()
+    let flag = if kind & MIXED != 0 { MIXED } else { kind & FINE }
+    let (names, places) = get_places(mut r, kind ^ flag, blocks)?
+    if flag == FINE {
+        let s = bloodyhell.Section.from_packed(names, places)?
+        let kind = r.u8()?
+        let (names, places) = get_places(mut r, kind, biomes)?
+        s.set_biomes(bloodyhell.Section.from_packed(names, places)?.ids())
+        return .Some(s)
+    }
+    let s = bloodyhell.Section.from_packed(names, places, mc.Biome { id: get_name(mut r, biomes)? })?
+    if flag == MIXED { for i in 1..64i32 { s.set_biome((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2, mc.Biome { id: get_name(mut r, biomes)? }) } }
+    .Some(s)
+}
+
+/// The names and places `put_places` wrote after its first byte, which is `kind`.
+priv fn get_places(mut r: std.bytes.Reader, kind: u8, list: [u16]) -> Option<(Vec<u16>, Vec<u8>)> {
+    let bits = kind.to_u64()
     if bits != 0 && bits != 4 && bits != 8 && bits != 16 { return .None }
     let n = if bits == 0 { 1i32 } else { mc.get_varint(mut r)? }
     if n < 1 || n > 4096 { return .None }
     let names: Vec<u16> = Vec.with_capacity(n.to_u64())
-    for _ in 0..n { names.push(get_name(mut r, blocks)?) }
-    let places = std.slice.to_vec(r.take(bits * 512)?)
-    let s = bloodyhell.Section.from_packed(names, places, mc.Biome { id: get_name(mut r, biomes)? })?
-    if kind & MIXED != 0 { for i in 1..64i32 { s.set_biome((i & 3) << 2, i >> 4 << 2, (i >> 2 & 3) << 2, mc.Biome { id: get_name(mut r, biomes)? }) } }
-    .Some(s)
+    for _ in 0..n { names.push(get_name(mut r, list)?) }
+    .Some((names, std.slice.to_vec(r.take(bits * 512)?)))
 }
 
 priv fn get_name(mut r: std.bytes.Reader, ids: [u16]) -> Option<u16> {
