@@ -12,8 +12,10 @@ const TOP: u64 = 1024
 const SLOT_BYTES: u64 = 44
 /// Chunks are compressed together with their neighbors, 4 by 4.
 const SIDE: i32 = 2
-/// The most a chunk may take, a group, and the list of groups. A small file can't make us use more than this at once.
+/// The most a chunk or the world's data may take, the list of groups, and a group. A small file could otherwise make
+/// us use any amount of memory.
 const MAX_CHUNK: u64 = 4_000_000
+const MAX_LIST: u64 = 16_777_216
 const MAX_BLOCK: u64 = 67_108_864
 
 @derive(Show)
@@ -177,7 +179,7 @@ priv fn File.read_top(mut f: File, upgrade: (u32, Name) -> Name) needs { std.sys
     let size = f.size()?
     for i in 0..2u64 {
         let .Some(s) = slots[i] else { continue }
-        if s.place < TOP || s.place > size || s.len > size - s.place { continue }
+        if s.place < TOP || s.place > size || s.len > size - s.place || s.raw > MAX_LIST { continue }
         let packed = f.read_at(s.place, s.len)?
         let .Some(raw) = inflate(packed, s.raw, s.crc) else { continue }
         // From here on it is what someone wrote, so the older one wouldn't be any better.
@@ -251,6 +253,7 @@ priv fn spans(raw: [u8], mask: u16) -> Option<Vec<(u64, u64)>> {
         if mask >> bit & 1 == 0 { continue }
         let n = mc.get_varint(mut r)?
         let n = mc.get_count(r, n.to_i64())?
+        if n > MAX_CHUNK { return .None }
         out[bit] = (r.pos(), n)
         r.skip(n)?
     }
@@ -373,6 +376,7 @@ pub fn File.put(mut f: File, at: mc.ChunkPos, s: Stored) fails { Error } {
 pub fn File.set_data(mut f: File, data: mc.Nbt) fails { Error } {
     let o = std.bytes.Bytes.new()
     put_nbt(mut o, data)?
+    if o.len() > MAX_CHUNK { fail Error.TooBig }
     f.data = data.clone()
     f.changes += 1
     f.data_stamp = f.changes
@@ -515,7 +519,7 @@ priv fn File.write_group(mut f: File, at: mc.ChunkPos) needs { std.sys.Fs } fail
 
 priv fn File.write_list(mut f: File) needs { std.sys.Fs } fails { Error } {
     let raw = put_list(f, f.commit.groups)
-    if raw.len() > MAX_BLOCK { fail Error.TooBig }
+    if raw.len() > MAX_LIST { fail Error.TooBig }
     let packed = deflate(raw)
     let place = f.write_somewhere(packed)?
     f.commit.list = Slot { turn: f.slot.turn + 1, place, len: packed.len(), raw: raw.len(), crc: std.hash.crc32c(packed) }
