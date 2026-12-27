@@ -41,7 +41,7 @@ priv fn tap<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut
     }
 }
 
-priv fn put<P: java.wire.server.Packet>(mut o: std.bytes.Bytes, p: P) {
+fn put<P: java.wire.server.Packet>(mut o: std.bytes.Bytes, p: P) {
     let raw = std.bytes.Bytes.new()
     p.encode(mut raw)
     put_frame(mut o, raw, true)
@@ -107,6 +107,7 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .Swing { entity } => put(mut o, java.wire.server.SwingAnimation { entity: entity.raw.to_i32() }),
         .Say { text } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
+        .Display(d) => put_display(mut o, s, d),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
         .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } => (),
@@ -129,15 +130,11 @@ priv fn put_chunk(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Ser
     })
 }
 
-priv fn put_listed(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let .Some(p) = s.players.get_view(id) else { return }
-    put(mut o, java.wire.server.PlayerInfoUpdate { info: java.wire.PlayerInfo {
-        parts: java.wire.PlayerParts { added: true, game_mode: true, listed: true },
-        players: [java.wire.Player { id: p.uuid, name: p.name.clone(), game_mode: mode(p.mode) }],
-    } })
+fn put_listed(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId) {
+    if s.players.get_view(id) is .Some(p) { put_info(mut o, NEW, p.uuid, p.name, p.mode, p.skin, p.listing) }
 }
 
-priv fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
+fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.EntityId, at: mc.Pos) {
     let .Some(e) = s.entities.get_view(id) else { return }
     put(mut o, java.wire.server.AddEntity {
         id: id.raw.to_i32(), uuid: e.uuid, kind: e.kind.id.to_i32(), x: at.at.x, y: at.at.y, z: at.at.z, yaw: at.yaw, pitch: at.pitch, head_yaw: at.yaw,
@@ -202,17 +199,17 @@ priv fn dimension(d: bloodyhell.Dimension) -> i32 {
 
 fn slot(s: bloodyhell.Stack) -> java.wire.Slot { if s.is_empty() { .Empty } else { .Of(java.wire.Stack { item: s.item.id.to_i32(), count: s.count.to_i32() }) } }
 
-priv fn mode(m: bloodyhell.GameMode) -> java.wire.GameMode {
+fn mode(m: bloodyhell.GameMode) -> java.wire.GameMode {
     match m { .Survival => .Survival, .Creative => .Creative, .Adventure => .Adventure, .Spectator => .Spectator }
 }
 
 priv fn mode_id(m: bloodyhell.GameMode) -> f32 { match m { .Survival => 0.0, .Creative => 1.0, .Adventure => 2.0, .Spectator => 3.0 } }
 
-priv fn vec3(v: mc.Vec3) -> java.wire.Vec3 { java.wire.Vec3 { x: v.x, y: v.y, z: v.z } }
+fn vec3(v: mc.Vec3) -> java.wire.Vec3 { java.wire.Vec3 { x: v.x, y: v.y, z: v.z } }
 
 fn block_pos(p: java.wire.BlockPos) -> mc.BlockPos { mc.BlockPos { x: p.x, y: p.y, z: p.z } }
 
-priv fn wire_pos(p: mc.BlockPos) -> java.wire.BlockPos { java.wire.BlockPos { x: p.x, y: p.y, z: p.z } }
+fn wire_pos(p: mc.BlockPos) -> java.wire.BlockPos { java.wire.BlockPos { x: p.x, y: p.y, z: p.z } }
 
 priv fn abilities(m: bloodyhell.GameMode) -> java.wire.Abilities {
     java.wire.Abilities {

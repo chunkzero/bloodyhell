@@ -16,6 +16,10 @@ pub struct Options {
     /// Shown in the server list.
     pub motd: mc.Text = mc.Text { text: "bloodyhell" }
     pub max_players: u32 = 100
+    /// A PNG of 64 by 64 pixels for the server list.
+    pub icon: Vec<u8> = []
+    /// Lines the server list shows while pointing at the number of players.
+    pub sample: Vec<str> = []
 }
 
 pub struct Front {
