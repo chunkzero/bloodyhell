@@ -1,0 +1,20 @@
+# Data licenses
+
+`just gen` downloads these files, pinned by commit or version and by SHA-256 in [gen/main.blood](../gen/main.blood). Neither they nor the generated code are in this repository.
+
+| Input | Source | License | What we take |
+| --- | --- | --- | --- |
+| `server.jar` | Mojang, Java server 26.4.1 | [Minecraft EULA](https://www.minecraft.net/en-us/eula), not open | What its own data generator reports: registries, tags, packet ids |
+| `minestom-data.jar` | [MinestomDataGenerator](https://github.com/Minestom/MinestomDataGenerator) 26.4.1-rv1 | Apache-2.0 in the published package, MIT in the repository | Properties of blocks and their states, sizes of entities |
+| `geyser_blocks.nbt` | [GeyserMC/mappings](https://github.com/GeyserMC/mappings) `blocks.nbt` | MIT | The Bedrock block for each Java state |
+| `geyser_items.json` | GeyserMC/mappings `items.json` | MIT | The Bedrock item and damage value for each Java item |
+| `geyser_biomes.json` | GeyserMC/mappings `biomes.json` | MIT | The Bedrock id for each Java biome |
+| `geyser_entities.java` | [GeyserMC/Geyser](https://github.com/GeyserMC/Geyser) `VanillaEntities.java` | MIT | Bedrock's names for Java's entities, and stand-ins for those it lacks |
+| `bedrock_actors.nbt` | GeyserMC/Geyser `entity_identifiers.dat` | MIT | Bedrock's list of entities, sent as it is |
+| `bedrock_biomes.json` | GeyserMC/Geyser `stripped_biome_definitions.json` | MIT | Bedrock's biome definitions, without chunk generation |
+| `bedrock_blockStates.json` | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) `bedrock/1.26.70` | MIT | The order of Bedrock's block states |
+| `bedrock_items.nbt` | [df-mc/dragonfly](https://github.com/df-mc/dragonfly) `vanilla_items.nbt` | MIT | Bedrock's items: name, id, version and components |
+| `bedrock_vanilla_blocks.nbt` | df-mc/dragonfly `data_driven_blocks.nbt` | MIT | The vanilla blocks start_game has to describe |
+| `bedrock_voxel_shapes.nbt` | df-mc/dragonfly `voxel_shapes.nbt` | MIT | Bedrock's block shapes |
+
+The projects license their own work. The game data in their files was read out of Minecraft and stays Mojang's.

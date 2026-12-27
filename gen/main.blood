@@ -8,7 +8,7 @@ struct Input { file: str, sha256: str, url: str }
 
 const JAVA: str = "26.4.1"
 
-const INPUTS: [Input; 6] = [
+const INPUTS: [Input; 12] = [
     Input {
         file: "server.jar",
         sha256: "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
@@ -35,9 +35,39 @@ const INPUTS: [Input; 6] = [
         url: "https://raw.githubusercontent.com/PrismarineJS/minecraft-data/e79b46f4fbaf53b15755f944463e7cd494742a64/data/bedrock/1.26.70/blockStates.json",
     },
     Input {
-        file: "bedrock_items.json",
-        sha256: "a9648505bb44f0236d8f986293d5e2948d50c5fa07aaf41f89e2e0be3077e413",
-        url: "https://raw.githubusercontent.com/PrismarineJS/minecraft-data/e79b46f4fbaf53b15755f944463e7cd494742a64/data/bedrock/1.26.70/items.json",
+        file: "bedrock_items.nbt",
+        sha256: "266ebcc21dc1a211e60ebff442edd76d194fa9ac51a4fce3ad937959d01905d0",
+        url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/world/vanilla_items.nbt",
+    },
+    Input {
+        file: "bedrock_vanilla_blocks.nbt",
+        sha256: "7957ee3e6ce37885bf0f51cdd33fc598daac070c9352b16a7bb165e82114be94",
+        url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/world/data_driven_blocks.nbt",
+    },
+    Input {
+        file: "bedrock_voxel_shapes.nbt",
+        sha256: "481f8e36f0eed573e929333fc8a209ae5235493cab9fdee1d9dca6ceb51d0afb",
+        url: "https://raw.githubusercontent.com/df-mc/dragonfly/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/world/voxel_shapes.nbt",
+    },
+    Input {
+        file: "bedrock_actors.nbt",
+        sha256: "b5d3b4ac2ccbc44cfebde38cde57ad4ee268fd71bfbbff95fbf1a59695737666",
+        url: "https://raw.githubusercontent.com/GeyserMC/Geyser/d34130ba123c4a6e9a3b7bde2c8180faf1b56f7e/core/src/main/resources/bedrock/entity_identifiers.dat",
+    },
+    Input {
+        file: "bedrock_biomes.json",
+        sha256: "f233acdd43a296f6e51235de59b7f3debcd895cc73a3dc3ea190fac82a33950a",
+        url: "https://raw.githubusercontent.com/GeyserMC/Geyser/d34130ba123c4a6e9a3b7bde2c8180faf1b56f7e/core/src/main/resources/bedrock/stripped_biome_definitions.json",
+    },
+    Input {
+        file: "geyser_entities.java",
+        sha256: "c690585f5f5fc7b791d85259d849ae3a88efdd159453a021ea23be0d421fc7f8",
+        url: "https://raw.githubusercontent.com/GeyserMC/Geyser/d34130ba123c4a6e9a3b7bde2c8180faf1b56f7e/core/src/main/java/org/geysermc/geyser/entity/VanillaEntities.java",
+    },
+    Input {
+        file: "geyser_biomes.json",
+        sha256: "3aa3533fa84ab75e731d84cdd769d278d9ecdf3f1a232dbf66f583821079b2aa",
+        url: "https://raw.githubusercontent.com/GeyserMC/mappings/cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7/biomes.json",
     },
 ]
 

@@ -32,21 +32,22 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
     java_registries(registries)?
     bedrock_blocks(states)?
     bedrock_items(registries)?
+    bedrock_join(registries)?
 }
 
-priv fn members(v: std.json.Value) -> Vec<str> {
+fn members(v: std.json.Value) -> Vec<str> {
     let .Object { keys, .. } = v else { return [] }
     [keys[i].clone() for i in 0..keys.len()]
 }
 
-priv fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
 
 priv fn float(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { std.text.show(x.as_f64() ?? 0.0) } else { "0.0" } }
 
-priv fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
 
 /// The names of a registry from Mojang's report, by id.
-priv fn by_id(registry: std.json.Value) -> Vec<str> fails { Bad } {
+fn by_id(registry: std.json.Value) -> Vec<str> fails { Bad } {
     let .Some(entries) = registry.get_view("entries") else { fail Bad { what: "a registry without entries" } }
     let keys = members(entries)
     let out: Vec<str> = Vec.filled(keys.len(), "")
@@ -57,7 +58,7 @@ priv fn by_id(registry: std.json.Value) -> Vec<str> fails { Bad } {
 }
 
 /// `NAMES` by id, and `SORTED`, the ids in the order of their names, for looking one up.
-priv fn names(xs: Vec<str>) -> str {
+fn names(xs: Vec<str>) -> str {
     let ids = [i for i in 0..xs.len()]
     ids.sort_by { a, b => xs[a].cmp(xs[b]) }
     "pub const NAMES: [str; ${xs.len()}] = ${array(["\"${plain(x)}\"" for x in xs])}\n\npub const SORTED: [u16; ${xs.len()}] = ${array(["$i" for i in ids])}\n"
@@ -216,12 +217,12 @@ priv fn java_registries(static: std.json.Value) needs { std.sys.Fs } fails { Bad
     whole.push_bytes(tags)
     let bytes = whole.into_vec()
     o.push("/// What a client has to be told the ids of. It knows the contents itself.\npub const SYNCED: [Registry; ${table.len()}] = ${array(table)}\n\n")
-    o.push("/// The body of the tags packet.\npub const TAGS: [u8; ${bytes.len()}] = ${array(["$b" for b in bytes])}\n")
+    o.push(byte_const("The body of the tags packet.", "TAGS", bytes))
     save("java/generated", "registry", o)?
 }
 
 /// The `.json` files under a folder as `a/b`, without the ending.
-priv fn files(dir: str, under: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn files(dir: str, under: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = []
     for e in std.sys.Fs.list("$dir/$under")? {
         if e.name.ends_with(".json") { out.push("$under${e.name[..e.name.len() - 5]}") } else { for f in files(dir, "$under${e.name}/")? { out.push(f.clone()) } }
@@ -245,77 +246,4 @@ priv fn tag_ids(dir: str, tag: str, entries: Vec<str>) -> Vec<u64> needs { std.s
         }
     }
     out
-}
-
-/// The Bedrock block for each Java state, as its place in Bedrock's own list of states.
-priv fn bedrock_blocks(states: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
-    let palette = read_json(".cache/bedrock_blockStates.json")?
-    let named: Map<str, Vec<u64>> = Map.new()
-    for i in 0..palette.len() {
-        let .Some(p) = palette.at_view(i) else { continue }
-        let name = text(p, "name")
-        if !named.contains(name) { named.insert(name.clone(), []) }
-        let _ = named.modify(name) { mut v => v.push(i) }
-    }
-    let raw = std.sys.Fs.read(".cache/geyser_blocks.nbt")?
-    let plain_raw = if raw[0] == 0x1f { std.compress.gzip.decompress(raw, 100_000_000) catch { _ => fail Bad { what: "geyser_blocks.nbt is damaged" } } } else { raw }
-    let r = std.bytes.Reader.new(plain_raw)
-    let .Some(root) = mc.get_named_nbt(mut r, .Big) else { fail Bad { what: "geyser_blocks.nbt is damaged" } }
-    let .Some(list) = root.get_view("bedrock_mappings") else { fail Bad { what: "geyser_blocks.nbt has no mappings" } }
-    let .List(maps) = list else { fail Bad { what: "geyser_blocks.nbt has no list" } }
-    let out: Vec<str> = []
-    for i in 0..maps.len() {
-        let name = if maps[i].get_view("bedrock_identifier") is .Some(n) { plain(n.as_str() ?? "") } else { states[i].clone() }
-        let found: Vec<u64> = []
-        for at in named.get_cloned(name) ?? [] {
-            if palette.at_view(at) is .Some(p) && same_state(p, maps[i]) { found.push(at) }
-        }
-        if found.len() != 1 { fail Bad { what: "${states[i]} state $i matches ${found.len()} Bedrock states of $name" } }
-        out.push("${found[0]}")
-    }
-    save("bedrock/generated", "blocks", "namespace bedrock.data\n\npub const BLOCKS: [u16; ${out.len()}] = ${array(out)}\n")?
-}
-
-priv fn same_state(p: std.json.Value, m: mc.Nbt) -> bool {
-    let .Some(want) = m.get_view("state") else { return true }
-    let .Compound(es) = want else { return false }
-    let .Some(states) = p.get_view("states") else { return false }
-    for i in 0..es.len() {
-        let .Some(have) = states.get_view(es[i].0) else { return false }
-        let .Some(v) = have.get_view("value") else { return false }
-        let ok = match es[i].1 {
-            .Str(s) => v.as_str() == .Some(s.clone()),
-            .Int(n) => v.as_i64() == .Some(n.to_i64()),
-            .Byte(n) => v.as_i64() == .Some(n.to_i64()),
-            _ => false,
-        }
-        if !ok { return false }
-    }
-    true
-}
-
-priv fn bedrock_items(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
-    let items = read_json(".cache/bedrock_items.json")?
-    let map = read_json(".cache/geyser_items.json")?
-    let ids: Map<str, i64> = Map.new()
-    let names: Vec<str> = []
-    let numbers: Vec<str> = []
-    for i in 0..items.len() {
-        let .Some(it) = items.at_view(i) else { continue }
-        ids.insert(text(it, "name"), number(it, "id"))
-        names.push("\"${text(it, "name")}\"")
-        numbers.push("${number(it, "id")}")
-    }
-    let of: Vec<str> = []
-    let data: Vec<str> = []
-    for name in by_id(registries.get("minecraft:item") catch { _ => fail Bad { what: "no items" } })? {
-        let .Some(m) = map.get_view(name) else { fail Bad { what: "$name has no Bedrock item" } }
-        let .Some(id) = ids.get_cloned(plain(text(m, "bedrock_identifier"))) else { fail Bad { what: "$name maps to an unknown Bedrock item" } }
-        of.push("$id")
-        data.push("${number(m, "bedrock_data")}")
-    }
-    let o = "namespace bedrock.data\n\n/// The Bedrock item for each Java item, and its damage value.\n"
-    o.push("pub const ITEM: [i16; ${of.len()}] = ${array(of)}\n\npub const ITEM_DATA: [u8; ${data.len()}] = ${array(data)}\n\n")
-    o.push("/// Bedrock's own items.\npub const ITEM_NAMES: [str; ${names.len()}] = ${array(names)}\n\npub const ITEM_IDS: [i16; ${numbers.len()}] = ${array(numbers)}\n")
-    save("bedrock/generated", "items", o)?
 }
