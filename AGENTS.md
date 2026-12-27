@@ -13,6 +13,7 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 | `blood check`, `blood test PACKAGE` | |
 | `just dev room` | runs `examples/room` and reloads it on save |
 | `test/room.sh` | a Java and a Bedrock client play in the room, across a reload. About 15 s |
+| `test/gate.sh` | both clients go through `examples/gate`: every login mode, taps, channels. About 40 s |
 | `test/java/run.sh`, `test/bedrock/run.sh` | the independent clients and packet decoders behind it |
 
 ## Modules
@@ -27,6 +28,8 @@ Each may use only what is listed. The core knows neither edition, and the editio
 | `java/wire/`, `bedrock/wire/` | `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
 | `bedrock/net/` | `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
 | `java/`, `bedrock/` | `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |
+| `web/` | `web` | HTTPS requests off the tick, for games that check accounts | |
+| `kit/` | `bloodyhell.kit` | a server without sockets, for a game's tests | `mc`, `mc.data`, `bloodyhell` |
 | `dev/` | `bloodyhell.dev` | the live reload host | |
 | `gen/` | `gen` | the generator, a workspace of its own | `mc` |
 

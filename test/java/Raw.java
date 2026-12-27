@@ -48,6 +48,18 @@ final class Raw implements AutoCloseable {
         socket.close();
     }
 
+    /** A task whose failure is not lost. */
+    private static Callable<Void> loud(Callable<Void> task) {
+        return () -> {
+            try {
+                return task.call();
+            } catch (Exception | Error e) {
+                Peer.emit("warning", "message", e.toString());
+                throw e;
+            }
+        };
+    }
+
     private static int id(ProtocolInfo<?> protocol, Packet<?> packet) {
         return Unpooled.wrappedBuffer(Peer.write(protocol, packet)).readByte() & 127;
     }
@@ -95,11 +107,9 @@ final class Raw implements AutoCloseable {
 
     void login(String name) throws IOException {
         hello(name);
-        for (byte[] p; (p = read())[0] != LOGIN_FINISHED; ) {
-            if (p[0] == LOGIN_COMPRESSION) compressed = true;
-            else throw new IOException("not let in");
-        }
+        for (byte[] p; (p = read())[0] != LOGIN_FINISHED; ) if (p[0] != LOGIN_COMPRESSION) throw new IOException("not let in");
         send(LoginProtocols.SERVERBOUND, ServerboundLoginAcknowledgedPacket.INSTANCE);
+        compressed = true;
         send(ConfigurationProtocols.SERVERBOUND, new ServerboundClientInformationPacket(new ClientInformation("en_us", 8, ChatVisiblity.FULL, true, 127, HumanoidArm.RIGHT, false, true, ParticleStatus.ALL)));
     }
 
@@ -160,11 +170,11 @@ final class Raw implements AutoCloseable {
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < players; i++) {
                 int n = i;
-                threads.submit(() -> {
+                threads.submit(loud(() -> {
                     try (var raw = new Raw(host, port)) {
                         raw.login("Load" + n);
                         raw.configure();
-                        threads.submit(raw::play);
+                        Thread.startVirtualThread(raw::play);
                         raw.playing.await();
                         alive.incrementAndGet();
                         for (int tick = n; !end.await(50, TimeUnit.MILLISECONDS); tick++) {
@@ -175,7 +185,7 @@ final class Raw implements AutoCloseable {
                         alive.decrementAndGet();
                     }
                     return null;
-                });
+                }));
                 Thread.sleep(5);
             }
             Thread.sleep(3000);
@@ -204,7 +214,7 @@ final class Raw implements AutoCloseable {
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int t = 0; t < 24; t++) {
                 int n = t;
-                threads.submit(() -> {
+                threads.submit(loud(() -> {
                     var random = new Random(seed * 1000 + n);
                     for (int round = 0; System.nanoTime() < end; round++) {
                         String state = states[random.nextInt(states.length)];
@@ -221,7 +231,7 @@ final class Raw implements AutoCloseable {
                                     raw.login("F" + n + "_" + round);
                                     if (state.equals("play")) {
                                         raw.configure();
-                                        threads.submit(raw::play);
+                                        Thread.startVirtualThread(raw::play);
                                         raw.playing.await();
                                         played.increment();
                                     }
@@ -237,7 +247,7 @@ final class Raw implements AutoCloseable {
                         }
                     }
                     return null;
-                });
+                }));
             }
         }
         Peer.emit("fuzzed", "connections", connections.sum(), "packets", packets.sum(), "played", played.sum());

@@ -7,6 +7,10 @@ Judges a server with Mojang's own Minecraft 26.4.1 packet codecs. It needs JDK 2
 test/java/run.sh decode < packets.txt
 test/java/run.sh bot 127.0.0.1:25570 Alice
 test/java/run.sh status 127.0.0.1:25570
+test/java/run.sh legacy 127.0.0.1:25570
+test/java/run.sh sessions 127.0.0.1:25664
+test/java/run.sh load 127.0.0.1:25570 100 20
+test/java-wire/run.sh samples | test/java/run.sh fuzz 127.0.0.1:25570 60 1
 ```
 
 ## decode
@@ -24,7 +28,25 @@ Each packet gives one line:
 Play packets use vanilla's registries, or those in the input if it contains a configuration phase up to
 `finish_configuration`. Exit code: 0 all ok, 1 any mismatch or error, 2 wrong usage.
 
+## Without a real client
+
+- `legacy` pings as 1.6 and 1.3 did and prints the answers.
+- `sessions` stands in for Mojang's session service until its input ends. The server's `sessions` is then
+  `http://127.0.0.1:25664/hasJoined`.
+- `load` has players walk in circles and chat for some seconds, then prints how many stayed and what they received.
+- `fuzz` sends random and damaged packets in every connection state, from a seed, and pings the server at the end.
+  The samples are lines as `decode` reads them.
+
 ## bot
+
+Options after the name say what a mod, a proxy or an account would add:
+
+| Option | |
+| --- | --- |
+| `sessions=URL` | has an account at this stand-in, such as `http://127.0.0.1:25664` |
+| `velocity=SECRET`, `bungee=TOKEN` | comes through such a proxy, from 10.1.2.3 |
+| `haproxy=ADDRESS` | sends a PROXY header with this client address first |
+| `CHANNEL=HEX` | answers login queries on this channel |
 
 Commands on stdin, one per line. Those that act in the world wait until the bot has spawned.
 
@@ -32,6 +54,7 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | --- | --- |
 | `move x y z yaw pitch` | one position per tick; no physics or collision |
 | `chat text`, `command text` | command without the slash |
+| `brand text` | sends it on the `minecraft:brand` channel |
 | `suggest text` | asks the server to complete a command, like Tab |
 | `check text` | whether the client's own parser takes a command, or shows it in red |
 | `press button {i0:1b}` | presses a button of the open dialog, by its place, the one of Escape last. Inputs keep what they start with unless given |
@@ -53,8 +76,9 @@ Events on stdout, one JSON object per line with an `event` field:
 | `spawned` | `id x y z yaw pitch dimension gameMode`; the real client would now leave the loading screen |
 | `respawned` | `dimension gameMode`; another `spawned` follows |
 | `teleported` | `id x y z yaw pitch` |
+| `brand` | `text` |
 | `chat` | `kind` (system, overlay, disguised, player) `text sender message` |
-| `player_listed`, `player_unlisted` | `uuid name`, and `gameMode listed` when listed |
+| `player_listed`, `player_unlisted` | `uuid name`, and `properties gameMode listed` when listed |
 | `entity_added`, `entity_moved`, `entity_removed` | `id type x y z yaw pitch`, `name` for players |
 | `entity_velocity` | `id x y z`, in blocks per tick |
 | `entity_data` | `id data` |
@@ -74,5 +98,5 @@ Events on stdout, one JSON object per line with an `event` field:
 
 Exit code: 0 after `quit`, 1 after any other disconnect.
 
-The bot does not sign in, so it cannot join a server that checks accounts. It accepts resource packs without
+The bot never signs in to a real account. It accepts resource packs without
 downloading them.
