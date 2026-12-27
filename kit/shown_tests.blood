@@ -91,3 +91,16 @@ test "what is gone leaves its team while its name is still known" {
     k.server.spawn(a, k.game.game.world, mc.Pos.new(0.5, 1.0, 0.5))
     assert k.server.teams.get(team)?.members == [a]
 }
+
+test "cracks go when who dug dies or leaves the world" {
+    let (k, a, b) = hall()
+    let at = mc.BlockPos.new(1, 0, 1)
+    let away = k.server.add_world(bloodyhell.World {})
+    for dies in [true, false] {
+        assert !k.server.touch(mut k.game, a, at, .Up) && k.server.is_digging(a, at)
+        let _ = k.got(b)
+        if dies { k.server.kill(mut k.game, a) } else { k.server.spawn(a, away, mc.Pos.new(0.5, 1.0, 0.5)) }
+        assert !k.server.is_digging(a, at) && k.got(b).any { u => u is .Crack { stage, .. } && stage == -1 }
+        if dies { k.server.respawn(mut k.game, a) }
+    }
+}

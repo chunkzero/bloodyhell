@@ -111,6 +111,7 @@ fn Server.insert_entity(mut s: Server, move e: Entity) {
 }
 
 pub fn Server.remove_entity(mut s: Server, id: EntityId) {
+    s.stop_digging(id)
     s.dismount(id)
     let riders = if s.entities.get_view(id) is .Some(e) { e.passengers.clone() } else { [] }
     for r in riders { s.dismount(r) }

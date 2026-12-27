@@ -270,6 +270,7 @@ pub fn Server.die(mut s: Server, id: EntityId, message: mc.Text) {
     if e.life.dead { return }
     let now = s.ticks
     s.dismount(id)
+    s.stop_digging(id)
     let _ = s.entities.modify(id) { e =>
         e.life.health = 0.0
         e.life.dead = true
