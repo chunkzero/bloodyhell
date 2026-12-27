@@ -144,10 +144,7 @@ fn bedrock_join(registries: std.json.Value) needs { std.sys.Fs } fails { Bad, st
         let .Some(b) = map.get_view("minecraft:$name") else { fail Bad { what: "$name has no Bedrock biome" } }
         ids.push("${number(b, "bedrock_id")}")
     }
-    o.push("/// Bedrock's id for each biome, in the order `java.registry.SYNCED` has them.\npub const BIOME: [u16; ${ids.len()}] = ${array(ids)}\n\n")
-    o.push("/// Bedrock's id for `plains` or `minecraft:plains`, by Java's name.\n")
-    o.push("pub fn biome(name: str) -> Option<u16> { .Some(BIOME[mc.data.find(bedrock.data.biomes.NAMES, bedrock.data.biomes.SORTED, name)?]) }\n\n")
-    o.push("namespace bedrock.data.biomes\n\n${names(biomes)}")
+    o.push("/// Bedrock's id for each `mc.Biome`.\npub const BIOME: [u16; ${ids.len()}] = ${array(ids)}\n\n")
     save("bedrock/generated", "join", o)?
 }
 

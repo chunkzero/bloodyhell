@@ -34,6 +34,53 @@ pub fn Block.light(b: Block) -> u8 { mc.data.LIGHT[b.id] >> 4 }
 /// Light it takes from what passes through, 0 to 15.
 pub fn Block.opacity(b: Block) -> u8 { mc.data.LIGHT[b.id] & 15 }
 
+/// Whether light that leaves `a` towards `side` is stopped by the shapes of `a` and the next block `b`.
+pub fn Block.hides(a: Block, b: Block, side: Face) -> bool {
+    let (x, y) = (mc.data.COVER[a.id].to_u64(), mc.data.COVER[b.id].to_u64())
+    if x | y == 0 { return false }
+    let (i, j) = (mc.data.SIDES[x * 6 + side.id()], mc.data.SIDES[y * 6 + side.opposite().id()])
+    for n in 0..4u64 { if mc.data.MASKS[i][n] | mc.data.MASKS[j][n] != std.u64.MAX { return false } }
+    true
+}
+
+/// Whether one side is full, so that fences join it and torches hold on to it.
+pub fn Block.is_sturdy(b: Block, side: Face) -> bool { mc.data.STURDY[b.id] >> side.id().to_u8() & 1 != 0 }
+
+/// The kind of data this block carries, such as a sign's text.
+pub fn Block.entity(b: Block) -> Option<BlockEntity> { BlockEntity.from_id(mc.data.ENTITY[mc.data.KIND[b.id]].to_i64()) }
+
+/// The block an item places, in its default state.
+pub fn Item.block(i: Item) -> Option<Block> {
+    let k = mc.data.PLACES[i.id]
+    if k == 65535 || k == 0 { .None } else { .Some(Block { id: mc.data.KINDS[k].default }) }
+}
+
+/// The item that places this block, also when the block has another name.
+pub fn Block.item(b: Block) -> Option<Item> {
+    let i = mc.data.MADE_OF[mc.data.KIND[b.id]]
+    if i == 0 { .None } else { .Some(Item { id: i }) }
+}
+
+/// Whether the block has a tag such as `logs` or `mineable/pickaxe`.
+pub fn Block.is(b: Block, tag: str) -> bool {
+    let tag = if tag.starts_with("minecraft:") { tag[10..] } else { tag[..] }
+    let lo: u64 = 0
+    let hi = mc.data.TAGS.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        match mc.data.TAGS[mid].cmp(tag) {
+            .Less => lo = mid + 1,
+            .Greater => hi = mid,
+            .Equal => {
+                let kind = mc.data.KIND[b.id]
+                for i in mc.data.TAG_AT[mid].to_u64()..mc.data.TAG_AT[mid + 1].to_u64() { if mc.data.TAGGED[i] == kind { return true } }
+                return false
+            }
+        }
+    }
+    false
+}
+
 /// The value of `facing` or another property, if this block has it.
 pub fn Block.get(b: Block, property: str) -> Option<str> {
     let kind = b.kind()
@@ -43,6 +90,13 @@ pub fn Block.get(b: Block, property: str) -> Option<str> {
         if name == property { out = .Some(values[at.to_u64() / step % values.len()].clone()) }
     }
     out
+}
+
+/// The side its front, or whatever counts as that, is on.
+pub fn Block.facing(b: Block) -> Option<Face> {
+    let name = b.get("facing")?
+    for f in FACES { if f.name() == name { return .Some(f) } }
+    .None
 }
 
 /// The same block with one property changed; `None` if it has no such property or value.
@@ -78,6 +132,9 @@ pub struct Kind {
     pub replaceable: bool
     pub map_color: u8
 }
+
+/// `blocks` is a name, or a tag after `#`. With a speed of 0 the tool digs like a hand.
+pub struct ToolRule { pub item: u16, pub blocks: str, pub speed: f32, pub drops: Option<bool> }
 
 @derive(Copy, Eq)
 pub struct Size { pub width: f32, pub height: f32, pub eyes: f32 }
