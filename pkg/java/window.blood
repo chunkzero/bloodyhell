@@ -3,8 +3,13 @@ namespace java
 
 /// The client guesses what a click does and says what it thinks changed. Slots it got right aren't sent again.
 struct Window {
-    /// 0 is the player's own.
+    /// 0 is the player's own. Each time a screen opens it gets a new one, so that what a client says about an older
+    /// screen can be told apart.
     id: i32 = 0
+    /// The first id of the same inventory. A new title opens another screen for it.
+    first: i32 = 0
+    last: i32 = 0
+    inventory: Option<bloodyhell.InventoryId> = .None
     size: u32 = 0
     /// Counts what was sent. A client that hasn't seen the last of it guessed from something old.
     state: i32 = 0
@@ -41,10 +46,20 @@ priv fn Window.place(w: Window, at: bloodyhell.Slot) -> (i32, i32) {
 }
 
 /// Another window opens, or none. What is still to be sent of the player's own slots stays.
-fn Window.turn(mut w: Window, id: i32 = 0, size: u32 = 0) {
+fn Window.turn(mut w: Window) {
     w.dirty.retain { at => at is .Own(_) }
-    w = Window { id, size, state: w.state, dirty: std.mem.take(mut w.dirty) }
+    w = Window { last: w.last, state: w.state, dirty: std.mem.take(mut w.dirty) }
 }
+
+fn Window.show(mut w: Window, inventory: bloodyhell.InventoryId, size: u32) {
+    let id = w.last % 1_000_000 + 1
+    let first = if w.inventory == .Some(inventory) && w.first <= id { w.first } else { id }
+    w.turn()
+    w = Window { id, first, last: id, inventory: .Some(inventory), size, state: w.state, dirty: std.mem.take(mut w.dirty) }
+}
+
+/// Whether a client means what is open now, perhaps before it saw the latest title.
+fn Window.is_open(w: Window, id: i32) -> bool { id >= w.first && id <= w.id }
 
 fn Link.show_window(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
     let items: Vec<java.wire.Slot> = []
@@ -59,7 +74,7 @@ fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, invento
     let .Some(i) = s.inventories.get_view(inventory) else { return }
     // It may have been closed again this turn.
     if !i.viewers.contains(id) { return }
-    l.window.turn((inventory.raw % 1_000_000).to_i32() + 1, i.slots.len().to_u32())
+    l.window.show(inventory, i.slots.len().to_u32())
     l.send(java.wire.server.OpenScreen { container: l.window.id, kind: i.kind.id.to_i32(), title: i.title.clone() })
     l.show_window(s, id)
     l.show_status(s, inventory)
@@ -69,6 +84,14 @@ fn Link.close(mut l: Link) {
     if l.window.id == 0 { return }
     l.send(java.wire.server.ContainerClose { container: l.window.id })
     l.window.turn()
+}
+
+/// The player closed a screen. If another inventory took its place meanwhile, that one stays.
+fn Link.closed<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, container: i32) {
+    if l.window.id != 0 && !l.window.is_open(container) { return }
+    // A new title is on its way and would open it again.
+    if container != l.window.id { l.close() } else { l.window.turn() }
+    s.closed(mut g, id)
 }
 
 /// Sends the slots that changed, unless the client already shows them right.
@@ -128,7 +151,7 @@ fn effect(id: Option<i32>) -> Option<mc.Effect> { mc.Effect.from_id(id?.to_i64()
 priv fn trade_cost(s: bloodyhell.Stack) -> java.wire.TradeCost { java.wire.TradeCost { item: s.item.id.to_i32(), count: s.count.to_i32(), components: wire_stack(s).components } }
 
 fn Link.click<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, c: java.wire.client.ContainerClick) {
-    if c.container != l.window.id { return }
+    if !l.window.is_open(c.container) { return }
     let current = c.state == l.window.state
     if l.read_click(c) is .Some(click) { let _ = s.click(mut g, id, click) }
     // The game may have opened or closed something, or the player is gone.

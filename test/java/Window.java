@@ -30,6 +30,7 @@ final class Window {
     private final Inventory inventory;
     private final HashedPatchMap.HashGenerator hashes;
     private AbstractContainerMenu open;
+    private int before;
     private Component title;
 
     /** The part of a player that menus ask for. It is made without its constructor, which would need a world. */
@@ -110,6 +111,7 @@ final class Window {
     boolean on(Packet<?> packet) {
         switch (packet) {
             case ClientboundOpenScreenPacket p -> {
+                before = open.containerId;
                 open = p.getType().create(p.getContainerId(), inventory);
                 title = p.getTitle();
                 Peer.emit("opened", "id", p.getContainerId(), "kind", kind(), "title", title.getString());
@@ -196,6 +198,9 @@ final class Window {
         open = body.inventoryMenu;
         return new ServerboundContainerClosePacket(id);
     }
+
+    /** What a client sends that closed the screen before this one just as this one opened. */
+    Packet<?> closeLate() { return new ServerboundContainerClosePacket(before); }
 
     int id() { return open.containerId; }
 
