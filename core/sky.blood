@@ -38,7 +38,7 @@ pub fn Server.set_time(mut s: Server, world: WorldId, time: i64, rate: f32 = 1.0
         w.time = time
         w.time_rate = rate
     }
-    s.display(s.inhabitants(world), .Time { time, rate })
+    s.display(s.inhabitants(world), .Time { time, rate, new: true })
 }
 
 /// Changes the weather of a world over some ticks.
@@ -70,7 +70,7 @@ pub fn Server.resize_border(mut s: Server, world: WorldId, size: f64, over: u32 
 fn Server.show_sky(mut s: Server, id: EntityId, world: WorldId) {
     let .Some(w) = s.worlds.get_view(world) else { return }
     let (time, rate, rain, thunder, border) = (w.time, w.time_rate, w.weather.rain, w.weather.thunder, w.border.clone())
-    s.display([id], .Time { time, rate })
+    s.display([id], .Time { time, rate, new: true })
     s.display([id], .Weather { rain, thunder })
     if border is .Some(border) { s.display([id], .Border { border }) }
 }
@@ -84,7 +84,7 @@ fn Server.pass_time(mut s: Server) {
             w.time_part += w.time_rate
             w.time = w.time.saturating_add(w.time_part.floor().to_i64())
             w.time_part -= w.time_part.floor()
-            if second { news.push(.Time { time: w.time, rate: w.time_rate }) }
+            if second { news.push(.Time { time: w.time, rate: w.time_rate, new: false }) }
             if w.weather.left > 0 {
                 let part = 1.0 / w.weather.left.to_f32()
                 w.weather.rain += (w.weather.to_rain - w.weather.rain) * part

@@ -27,8 +27,8 @@ fn put_display(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         }
         .DropFake { uuid } => add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid }] }),
         .Skin { player, .. } => if s.players.get_view(player) is .Some(p) { add(mut o, bedrock.wire.packet.PlayerSkin { uuid: p.uuid, skin: skin_of(skins, p) }) },
-        .Time { time, rate } => {
-            add(mut o, bedrock.wire.packet.GameRulesChanged { rules: [bedrock.wire.GameRule { name: "dodaylightcycle", value: .Bool(rate == 1.0) }] })
+        .Time { time, rate, new } => {
+            if new { add(mut o, bedrock.wire.packet.GameRulesChanged { rules: [bedrock.wire.GameRule { name: "dodaylightcycle", value: .Bool(rate == 1.0) }] }) }
             // Eight days, after which the moon starts over.
             add(mut o, bedrock.wire.packet.SetTime { time: ((time % 192000 + 192000) % 192000).to_i32() })
         }
@@ -88,7 +88,7 @@ fn Link.tag(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             let ours = t.members.contains(id)
             let hidden = match t.name_tags { .Always => false, .Never => true, .HideForOtherTeams => !ours, .HideForOwnTeam => ours }
             let color = if t.color is .Some(c) { mc.Text { text: name, color: .Some(c) }.to_legacy() } else { name }
-            name = if hidden { "" } else { std.text.join([t.prefix.to_legacy(), color, t.suffix.to_legacy()], "\u{a7}r") }
+            name = if hidden { "" } else { std.text.join([x.clone() for x in [t.prefix.to_legacy(), color, t.suffix.to_legacy()] if !x.is_empty()], "\u{a7}r") }
         }
         l.send(bedrock.wire.packet.SetActorData { runtime_id: m.raw.to_u64(), metadata: [bedrock.wire.Meta { key: .Name, value: .Str(name) }] })
     }

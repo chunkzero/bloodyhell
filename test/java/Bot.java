@@ -36,6 +36,17 @@ import net.minecraft.world.phys.*;
 /** A headless client. All state is confined to the connection's event loop. */
 final class Bot extends Link {
     private static final int LOAD_TIMEOUT_TICKS = 600;
+    /** Packets that show something, or keep it. They are reported with all they hold. */
+    private static final Set<Class<?>> SHOWN = Set.of(
+            ClientboundSetTitleTextPacket.class, ClientboundSetSubtitleTextPacket.class, ClientboundSetTitlesAnimationPacket.class,
+            ClientboundClearTitlesPacket.class, ClientboundSetActionBarTextPacket.class, ClientboundTabListPacket.class,
+            ClientboundSoundPacket.class, ClientboundSoundEntityPacket.class, ClientboundStopSoundPacket.class,
+            ClientboundLevelParticlesPacket.class, ClientboundLevelEventPacket.class, ClientboundBossEventPacket.class,
+            ClientboundSetObjectivePacket.class, ClientboundSetDisplayObjectivePacket.class, ClientboundSetScorePacket.class,
+            ClientboundResetScorePacket.class, ClientboundSetPlayerTeamPacket.class, ClientboundPlayerInfoUpdatePacket.class,
+            ClientboundSetTimePacket.class, ClientboundInitializeBorderPacket.class, ClientboundSetBorderSizePacket.class,
+            ClientboundSetBorderLerpSizePacket.class, ClientboundSetBorderCenterPacket.class, ClientboundResourcePackPushPacket.class,
+            ClientboundResourcePackPopPacket.class, ClientboundStoreCookiePacket.class, ClientboundCookieRequestPacket.class);
 
     private final String name;
     private final CountDownLatch spawned = new CountDownLatch(1);
@@ -68,6 +79,7 @@ final class Bot extends Link {
     private int loadingTicks;
     private BlockPos breaking;
     private int breakTicks;
+    private Component heard;
 
     Bot(String host, int port, String name) {
         super(host, port);
@@ -141,7 +153,8 @@ final class Bot extends Link {
                 if (onPlay(packet)) return;
             }
         }
-        Peer.emit("packet", "type", packet.type().id().toString());
+        if (SHOWN.contains(packet.getClass())) Peer.emit("shown", "type", packet.type().id().getPath(), "data", Peer.describe(packet));
+        else Peer.emit("packet", "type", packet.type().id().toString());
     }
 
     private void exchangeKeys(ClientboundKeyPacket p) {
@@ -275,7 +288,7 @@ final class Bot extends Link {
                     players.putIfAbsent(entry.profileId(), entry.profile());
                     Peer.emit("player_listed", "uuid", entry.profileId().toString(), "name", entry.profile().name(), "gameMode", entry.gameMode().getName(), "listed", entry.listed());
                 }
-                return !p.newEntries().isEmpty();
+                return false;
             }
             case ClientboundPlayerInfoRemovePacket p -> p.profileIds().forEach(id -> {
                 GameProfile profile = players.remove(id);
@@ -320,7 +333,10 @@ final class Bot extends Link {
                 Peer.emit("entity_data", "id", p.id(), "data", data);
             }
 
-            case ClientboundSystemChatPacket p -> Peer.emit("chat", "kind", p.overlay() ? "overlay" : "system", "text", p.content().getString());
+            case ClientboundSystemChatPacket p -> {
+                heard = p.content();
+                Peer.emit("chat", "kind", p.overlay() ? "overlay" : "system", "text", p.content().getString(), "content", p.content().toString());
+            }
             case ClientboundDisguisedChatPacket p -> Peer.emit("chat", "kind", "disguised", "text", p.chatType().decorate(p.message()).getString());
             case ClientboundPlayerChatPacket p -> playerChat(p);
             default -> { return false; }
@@ -461,6 +477,10 @@ final class Bot extends Link {
                     String item = rest.substring(rest.indexOf(' ') + 1, rest.lastIndexOf(' '));
                     ItemStack stack = count == 0 ? ItemStack.EMPTY : new ItemParser(registries).parse(new StringReader(item)).createItemStack(count);
                     send(new ServerboundSetCreativeModeSlotPacket(Integer.parseInt(args[0]), stack));
+                }
+                case "click" -> {
+                    var clicked = heard.visitUnbounded((style, _) -> style.getClickEvent() instanceof ClickEvent.Custom c ? Optional.of(c) : Optional.<ClickEvent.Custom>empty(), Style.EMPTY).orElseThrow();
+                    send(new ServerboundCustomClickActionPacket(clicked.id(), clicked.payload()));
                 }
                 case "swing" -> send(ServerboundPunchPacket.INSTANCE);
                 case "sneak" -> send(new ServerboundPlayerInputPacket(new Input(false, false, false, false, false, args[0].equals("on"), false)));

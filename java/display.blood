@@ -62,7 +62,7 @@ fn put_display(mut o: std.bytes.Bytes, s: bloodyhell.Server, d: bloodyhell.Displ
             put_listed(mut o, s, player)
             if near is .Some(at) { put_entity(mut o, s, player, at) }
         }
-        .Time { time, rate } => put(mut o, java.wire.server.SetTime {
+        .Time { time, rate, .. } => put(mut o, java.wire.server.SetTime {
             game_time: s.ticks.to_i64(), clocks: [java.wire.ClockUpdate { clock: synced_id("world_clock", c), ticks: time, rate } for c in ["overworld", "the_end"]],
         }),
         .Weather { rain, thunder } => {

@@ -21,7 +21,8 @@ pub enum Display {
     DropFake { uuid: std.Uuid }
     /// `near` is where the player stands, for those who see them and not only their name in the list.
     Skin { player: EntityId, near: Option<mc.Pos> }
-    Time { time: i64, rate: f32 }
+    /// Repeated every second, then with `new` false.
+    Time { time: i64, rate: f32, new: bool }
     Weather { rain: f32, thunder: f32 }
     Border { border: Border }
     Pack { pack: Pack }
