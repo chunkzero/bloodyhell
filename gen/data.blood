@@ -29,9 +29,14 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
         named(ns, ty, by_id(registries.get("minecraft:$registry") catch { _ => fail Bad { what: "no registry $registry" } })?)?
     }
     entity_table(std.json.Value.parse_bytes(jar.bytes("$JAR/entity_type.json", zip.Options.default())?)?)?
+    item_table(std.json.Value.parse_bytes(jar.bytes("$JAR/item.json", zip.Options.default())?)?)?
+    let enchantments = files(".cache/vanilla/out/data/minecraft/enchantment", "")?
+    enchantments.sort()
+    named("enchantment", "Enchantment", enchantments)?
     java_registries(registries)?
     bedrock_blocks(states)?
     bedrock_items(registries)?
+    bedrock_creative(registries, enchantments)?
     bedrock_join(registries)?
 }
 
@@ -178,6 +183,27 @@ priv fn entity_table(entities: std.json.Value) needs { std.sys.Fs } fails { std.
         }
     }
     save("data/generated", "entities", "namespace mc.data\n\npub const SIZES: [Size; ${sizes.len()}] = ${array(sizes)}\n")?
+}
+
+priv fn item_table(items: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = members(items).len()
+    let stack: Vec<str> = Vec.filled(n, "")
+    let wear: Vec<str> = Vec.filled(n, "")
+    let worn: Vec<str> = Vec.filled(n, "")
+    for k in members(items) {
+        let .Some(i) = items.get_view(k) else { continue }
+        let .Some(c) = i.get_view("components") else { continue }
+        let id = number(i, "id").to_u64()
+        stack[id] = "${number(c, "minecraft:max_stack_size")}"
+        wear[id] = if c.get_view("minecraft:max_damage").is_some() { "${number(c, "minecraft:max_damage")}" } else { "0" }
+        let on = if c.get_view("minecraft:equippable") is .Some(e) { text(e, "slot") } else { "" }
+        worn[id] = match on { "feet" => "36", "legs" => "37", "chest" => "38", "head" => "39", "offhand" => "40", _ => "0" }
+    }
+    let o = "namespace mc.data\n\n/// How many of each item go in a slot.\npub const STACK: [u8; $n] = ${array(stack)}\n\n"
+    o.push("/// How much damage each item takes. 0 if it doesn't wear out.\npub const WEAR: [u16; $n] = ${array(wear)}\n\n")
+    o.push("/// The slot of a player each item is worn in, from the boots at 36 to the off hand at 40. 0 if in none.\n")
+    o.push("pub const WORN: [u8; $n] = ${array(worn)}\n")
+    save("data/generated", "items", o)?
 }
 
 priv fn java_registries(static: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.json.Bad } {
