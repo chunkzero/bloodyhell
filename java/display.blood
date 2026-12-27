@@ -103,7 +103,7 @@ priv fn put_board(mut o: std.bytes.Bytes, name: str, part: bloodyhell.BoardPart)
             put(mut o, java.wire.server.SetDisplayObjective { slot: match place { .Sidebar => .Sidebar, .List => .List, .BelowName => .BelowName }, objective: name.clone() })
         }
         .Hide => put(mut o, java.wire.server.SetObjective { name: name.clone(), action: .Remove }),
-        .Look(b) => put(mut o, java.wire.server.SetObjective { name: name.clone(), action: .Update(objective(b)) }),
+        .Look { board: b, .. } => put(mut o, java.wire.server.SetObjective { name: name.clone(), action: .Update(objective(b)) }),
         .Line { owner, line } => put_line(mut o, name, owner, line),
         .DropLine { owner } => put(mut o, java.wire.server.ResetScore { owner: owner.clone(), objective: .Some(name.clone()) }),
     }
@@ -169,8 +169,8 @@ priv fn particle(p: bloodyhell.Particles) -> java.wire.Particle {
         "item" => .Item(java.wire.Stack { item: p.item.id.to_i32(), count: 1 }),
         "vibration" => .Vibration(.Block { pos: wire_pos(p.target.block()), ticks: p.ticks.to_i32() }),
         "trail" => .Trail { target: vec3(p.target), color, ticks: p.ticks.to_i32() },
-        "current_down" => .CurrentDown { speed: scale },
-        "bubble_column_up" => .BubbleColumnUp { speed: scale },
+        "current_down" => .CurrentDown { radius: scale },
+        "bubble_column_up" => .BubbleColumnUp { pop_chance: scale },
         "shriek" => .Shriek { delay: p.ticks.to_i32() },
         _ => {
             // The others are nothing but their number.

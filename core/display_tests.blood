@@ -8,7 +8,7 @@ priv fn shown(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<str> {
         if s.updates[i] is .Display(d) {
             match d {
                 .Bar { part, .. } => out.push(match part { .Show(_) => "bar", .Hide => "no bar", .Title(t) => t.to_plain(), .Health(_) => "health", .Style(_) => "style" }),
-                .Board { part, .. } => out.push(match part { .Show { .. } => "board", .Hide => "no board", .Look(_) => "look", .Line { owner, .. } => "line $owner", .DropLine { owner } => "drop $owner" }),
+                .Board { part, .. } => out.push(match part { .Show { .. } => "board", .Hide => "no board", .Look { .. } => "look", .Line { owner, .. } => "line $owner", .DropLine { owner } => "drop $owner" }),
                 .Team { part, names, .. } => out.push("${match part { .Show(_) => "team", .Hide => "no team", .Look(_) => "look", .Join => "join", .Leave => "leave" }} ${std.text.join(names, ",")}"),
                 .Weather { rain, .. } => out.push("rain ${(rain * 100.0).round().to_i32()}"),
                 _ => (),
@@ -21,8 +21,8 @@ priv fn shown(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<str> {
 test "bars, boards and teams send what changed to those who see them" {
     let s = bloodyhell.Server.new()
     let g = start(mut s)
-    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
-    let b = s.join(mut g, .Bedrock, "b", std.Uuid.nil()) ?? NOBODY
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
     s.clear()
     let bar = s.add_bar(bloodyhell.BossBar { title: mc.Text.of("one") })
     s.show_bar(bar, [a])
@@ -54,7 +54,7 @@ test "bars, boards and teams send what changed to those who see them" {
 test "the border holds players in, weather changes over time and time passes at its rate" {
     let s = bloodyhell.Server.new()
     let g = start(mut s)
-    let a = s.join(mut g, .Bedrock, "a", std.Uuid.nil()) ?? NOBODY
+    let a = s.join(mut g, .Bedrock, "a", mc.name_uuid("a")) ?? NOBODY
     load(mut s, mut g)
     s.set_border(g.world, .Some(bloodyhell.Border { size: 10.0 }))
     s.resize_border(g.world, 20.0, 10)

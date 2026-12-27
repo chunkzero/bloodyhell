@@ -111,7 +111,7 @@ pub enum BoardPlace { Sidebar, List, BelowName }
 pub enum BoardPart {
     Show { place: BoardPlace, board: Board }
     Hide
-    Look(Board)
+    Look { place: BoardPlace, board: Board }
     Line { owner: str, line: Line }
     DropLine { owner: str }
 }
@@ -152,7 +152,11 @@ pub fn Server.edit_board(mut s: Server, id: BoardId, f: (mut Board) -> ()) -> bo
     let _ = s.boards.modify(id) { b => f(mut b) }
     let .Some(new) = s.boards.get_cloned(id) else { return false }
     let to = [x.0 for x in new.shown]
-    if new.title != old.title || new.format != old.format || new.hearts != old.hearts { s.display(to, .Board { board: id, part: .Look(new.clone()) }) }
+    if new.title != old.title || new.format != old.format || new.hearts != old.hearts {
+        for place in [BoardPlace.Sidebar, .List, .BelowName] {
+            s.display([x.0 for x in new.shown if x.1 == place], .Board { board: id, part: .Look { place, board: new.clone() } })
+        }
+    }
     for owner in old.lines.keys() { if !new.lines.contains(owner) { s.display(to, .Board { board: id, part: .DropLine { owner: owner.clone() } }) } }
     for owner in new.lines.keys() {
         let .Some(line) = new.lines.get_cloned(owner) else { continue }

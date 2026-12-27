@@ -23,12 +23,20 @@ fn bedrock_shows(registries: std.json.Value, events: std.json.Value) needs { std
     o.push("pub struct Tuned { pub sound: u16, pub volume: f32, pub pitch: f32 }\n\n/// Those that sound right only when played differently.\npub const TUNED: [Tuned; ${tuned.len()}] = ${array(tuned)}\n\n")
     let drawn = read_json(".cache/geyser_particles.json")?
     let particles: Vec<str> = []
+    let colors: Vec<str> = []
     for name in by_id(registries.get("minecraft:particle_type") catch { _ => fail Bad { what: "no particles" } })? {
         let own = if drawn.get_view(name) is .Some(p) { text(p, "bedrock_id") } else { "" }
+        let color: i64 = -1
+        if drawn.get_view(name) is .Some(p) && p.get_view("color") is .Some(c) {
+            color = c.as_i64() ?? -1
+            if c.get_view("values") is .Some(v) && v.at_view(0) is .Some(first) { color = first.as_i64() ?? -1 }
+        }
+        colors.push("$color")
         // The rest is in a resource pack of Geyser's.
         particles.push("\"${if own.starts_with("minecraft:") { own } else { "" }}\"")
     }
     o.push("/// The Bedrock particle for each `mc.Particle`. Empty when there is none, or it takes data.\npub const PARTICLE: [str; ${particles.len()}] = ${array(particles)}\n\n")
+    o.push("/// The color some of them have to be told, or -1.\npub const PARTICLE_COLOR: [i32; ${colors.len()}] = ${array(colors)}\n\n")
     let (levels, noises) = (go_consts("bedrock_level_event.go", "LevelEvent")?, go_consts("bedrock_sound_event.go", "SoundEvent")?)
     let effects = read_json(".cache/geyser_effects.json")?
     let played: Vec<str> = []

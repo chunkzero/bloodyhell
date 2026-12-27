@@ -20,6 +20,10 @@ pub struct Options {
     /// Shown in the server list.
     pub motd: mc.Text = mc.Text { text: "bloodyhell" }
     pub max_players: u32 = 100
+    /// Offered to everyone who logs in. The first has the last word.
+    pub packs: Vec<Pack> = []
+    /// Who doesn't take the packs can't join.
+    pub require_packs: bool = false
 }
 
 pub struct Front {
@@ -49,6 +53,11 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
         name: f.options.motd.to_legacy(), protocol: PROTOCOL.to_u32(), version: VERSION, level: "bloodyhell",
         players: s.players.len().to_u32(), max_players: f.options.max_players,
     }
+    for id in f.links.keys() {
+        let asked: Vec<str> = []
+        let _ = f.links.modify(id) { l => asked = std.mem.take(mut l.asked) }
+        if f.links.get_view(id) is .Some(l) && l.player is .Some(player) { for key in asked { s.cookie_answered(mut g, player, key, .None) } }
+    }
     f.net.receive()
     let events = std.mem.take(mut f.net.host.events)
     for e in move events {
@@ -56,7 +65,7 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             .Opened(id, _) => { let _ = f.links.insert(id, Link.new()) }
             .Message(id, raw) => {
                 let .Some(l) = f.links.remove(id) else { continue }
-                if !handle(mut l, mut f.skins, mut s, mut g, raw) { l.closing = true }
+                if !handle(mut l, f.options, mut f.skins, mut s, mut g, raw) { l.closing = true }
                 f.links.insert(id, l)
             }
             .Closed(id, _) => {
@@ -74,6 +83,7 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
     let cache = Cache {}
     for id in f.links.keys() {
         let .Some(l) = f.links.remove(id) else { continue }
+        l.send_pieces(f.options.packs)
         if !l.closing { show(mut l, mut cache, f.skins, mut f.known, s, mut g) }
         if !l.out.is_empty() {
             let threshold: Option<u64> = if l.settled { .Some(THRESHOLD) } else { .None }
