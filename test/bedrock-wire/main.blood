@@ -1,4 +1,4 @@
-/// Prints samples of every packet as hex lines, or reads lines and packets back.
+/// Prints samples of every packet as hex lines, or reads packets back.
 namespace wiretest
 
 pub fn main() -> u8 {
@@ -6,6 +6,8 @@ pub fn main() -> u8 {
         match std.os.args()[0] {
             "server" => { print(join(false)); print(rest(false)) },
             "client" => { print(join(true)); print(rest(true)) },
+            "fuzz" => return if fuzz() { 0 } else { 1 },
+            "recorded" => return if recorded() { 0 } else { 1 },
             _ => return 2,
         }
     }
@@ -16,12 +18,86 @@ priv fn print(packets: Vec<Vec<u8>>) needs { std.sys.Stdio } {
     for p in packets {
         let o = std.bytes.Bytes.new()
         for b in p { o.push_hex(b.to_u64(), 2, .Lower) }
-        std.sys.Stdio.write_out("${o.into_str_lossy()}\n") catch { _ => return }
+        say(o.into_str_lossy())
     }
 }
 
-fn add<P: bedrock.wire.packet.Packet>(mut out: Vec<Vec<u8>>, p: P) {
-    let o = std.bytes.Bytes.new()
-    p.encode(mut o)
-    out.push(o.into_vec())
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${line}\n") catch { _ => return } }
+
+fn add<P: bedrock.wire.packet.Packet>(mut out: Vec<Vec<u8>>, p: P) { out.push(bedrock.wire.put_packet(p)) }
+
+/// Reads every sample back, then feeds cut and damaged samples to the readers, which must return, and writes back what they accept.
+priv fn fuzz() -> bool needs { std.sys.Stdio } {
+    let seed: u64 = 0x9e3779b97f4a7c15
+    let cut = 0u64
+    let damaged = 0u64
+    let accepted = 0u64
+    for list in [join(false), join(true), rest(false), rest(true)] {
+        for p in list {
+            let .Some((_, whole)) = bedrock.wire.get_packet(p) else {
+                print([p.clone()])
+                return false
+            }
+            if bedrock.wire.put_packet(whole) != p {
+                print([p.clone(), bedrock.wire.put_packet(whole)])
+                return false
+            }
+            for n in 0..p.len() {
+                if bedrock.wire.get_packet(p[0..n]) is .Some((_, q)) { let _ = bedrock.wire.put_packet(q) }
+                cut += 1
+            }
+            for _ in 0..300u32 {
+                let bad = p.clone()
+                for _ in 0..random(mut seed, 4) + 1 {
+                    let at = random(mut seed, bad.len())
+                    let bits = random(mut seed, 256).to_u8()
+                    bad[at] = match random(mut seed, 4) { 0 => 0xff, 1 => 0x80, 2 => bad[at] ^ 1, _ => bits }
+                }
+                if bedrock.wire.get_packet(bad) is .Some((_, q)) {
+                    let _ = bedrock.wire.put_packet(q)
+                    accepted += 1
+                }
+                damaged += 1
+            }
+        }
+    }
+    say("${cut} cut and ${damaged} damaged packets, ${accepted} of those still valid")
+    true
+}
+
+priv fn random(mut state: u64, below: u64) -> u64 {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    state % below
+}
+
+/// Whether every packet on the input comes out as it went in.
+priv fn recorded() -> bool needs { std.sys.Stdio } {
+    let input = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut input) catch { _ => return false }) > 0 {}
+    let good = 0u32
+    let bad = 0u32
+    for line in input.into_str_lossy().lines() {
+        let .Some(p) = from_hex(line) else { return false }
+        if bedrock.wire.get_packet(p) is .Some((_, q)) && bedrock.wire.put_packet(q) == p { good += 1 } else {
+            bad += 1
+            say("differs: ${line}")
+        }
+    }
+    say("${good} packets the same, ${bad} not")
+    bad == 0 && good > 0
+}
+
+priv fn from_hex(line: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let high: Option<u8> = .None
+    for b in std.bytes.of_str(line) {
+        let digit = if b >= 48 && b <= 57 { b - 48 } else if b >= 97 && b <= 102 { b - 87 } else { return .None }
+        high = match high {
+            .None => .Some(digit),
+            .Some(h) => { out.push(h << 4 | digit); .None },
+        }
+    }
+    if high is .None { .Some(out) } else { .None }
 }
