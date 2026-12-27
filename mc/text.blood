@@ -173,7 +173,7 @@ pub fn Text.from_nbt(n: Nbt) -> Text {
                 "fallback" => t.fallback = v,
                 "with" => t.args = Text.from_nbt(es[i].1).extra,
                 "keybind" => t.keybind = v,
-                "sprite" => t.picture = .Some(.Sprite { name: v, atlas: str_at(n, "atlas") ?? "minecraft:blocks" }),
+                "sprite" if t.picture.is_none() => t.picture = .Some(.Sprite { name: v, atlas: str_at(n, "atlas") ?? "minecraft:blocks" }),
                 "player" => t.picture = .Some(.Head { player: str_at(es[i].1, "name") ?? v }),
                 "extra" => t.extra = Text.from_nbt(es[i].1).extra,
                 "color" => t.color = parse_color(v),
@@ -393,4 +393,11 @@ test "the short form nests and keeps what isn't a tag" {
     assert Text.parse("<red>a<b>b</b>c</red> d<#010203>e").to_legacy() == "\u{a7}ca\u{a7}r\u{a7}c\u{a7}lb\u{a7}r\u{a7}cc\u{a7}r d\u{a7}r\u{a7}0e"
     assert Text.parse("1 < 2 </b> <x>").to_plain() == "1 < 2 </b> <x>"
     assert Text.parse("").to_plain() == "" && Text.parse("<").to_plain() == "<"
+}
+
+test "a tag that repeats a name is read as fast as any" {
+    let same: Vec<(str, Nbt)> = Vec.filled(100_000, ("sprite", Nbt.Str("a")))
+    let from = std.perf.now_ns()
+    assert Text.from_nbt(.Compound(same)).picture is .Some(_)
+    assert std.perf.now_ns() - from < 1_000_000_000
 }
