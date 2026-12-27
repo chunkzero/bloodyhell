@@ -11,12 +11,15 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.util.HashOps;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.util.*;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.flag.*;
 import net.minecraft.world.entity.player.*;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.item.crafting.*;
 import net.minecraft.world.level.*;
 
@@ -33,6 +36,8 @@ final class Window {
     private static final class Body extends Player {
         private Body() { super(null, null); }
         @Override public GameType gameMode() { return null; }
+        @Override public void playSound(SoundEvent sound, float volume, float pitch) {}
+        @Override public boolean swing(InteractionHand hand, SwingAnimation how, boolean send) { return false; }
     }
 
     Window(RegistryAccess registries) {
@@ -46,6 +51,7 @@ final class Window {
             body = (Body) unsafe.allocateInstance(Body.class);
             Object nowhere = unsafe.allocateInstance(nowhere());
             unsafe.putBoolean(nowhere, unsafe.objectFieldOffset(Level.class.getDeclaredField("isClientSide")), true);
+            unsafe.putObject(nowhere, unsafe.objectFieldOffset(Level.class.getDeclaredField("random")), RandomSource.create());
             unsafe.putObject(body, unsafe.objectFieldOffset(Entity.class.getDeclaredField("level")), nowhere);
             unsafe.putObject(body, unsafe.objectFieldOffset(Entity.class.getDeclaredField("type")), EntityTypes.PLAYER);
             unsafe.putObject(body, unsafe.objectFieldOffset(LivingEntity.class.getDeclaredField("activeEffects")), new HashMap<>());
