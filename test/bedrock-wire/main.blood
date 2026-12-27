@@ -1,33 +1,33 @@
 /// Prints samples of every packet as hex lines, or reads packets back.
 namespace wiretest
 
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        match std.os.args()[0] {
-            "server" => { print(join(false)); print(rest(false)) },
-            "client" => { print(join(true)); print(rest(true)) },
-            "fuzz" => return if fuzz() { 0 } else { 1 },
-            "recorded" => return if recorded() { 0 } else { 1 },
-            _ => return 2,
-        }
+pub fn main() -> u8 { provide { std.sys.Host } { return (try run(std.os.args()[0])).ok().unwrap_or(1) } }
+
+priv fn run(mode: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let good = match mode {
+        "server" => { print(join(false))?; print(rest(false))?; true },
+        "client" => { print(join(true))?; print(rest(true))?; true },
+        "fuzz" => fuzz()?,
+        "recorded" => recorded()?,
+        _ => false,
     }
-    0
+    if good { 0 } else { 1 }
 }
 
-priv fn print(packets: Vec<Vec<u8>>) needs { std.sys.Stdio } {
+priv fn print(packets: Vec<Vec<u8>>) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for p in packets {
         let o = std.bytes.Bytes.new()
         for b in p { o.push_hex(b.to_u64(), 2, .Lower) }
-        say(o.into_str_lossy())
+        say(o.into_str_lossy())?
     }
 }
 
-priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${line}\n") catch { _ => return } }
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${line}\n")? }
 
 fn add<P: bedrock.wire.packet.Packet>(mut out: Vec<Vec<u8>>, p: P) { out.push(bedrock.wire.put_packet(p)) }
 
 /// Reads every sample back, then feeds cut and damaged samples to the readers, which must return, and writes back what they accept.
-priv fn fuzz() -> bool needs { std.sys.Stdio } {
+priv fn fuzz() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
     let seed: u64 = 0x9e3779b97f4a7c15
     let cut = 0u64
     let damaged = 0u64
@@ -35,11 +35,11 @@ priv fn fuzz() -> bool needs { std.sys.Stdio } {
     for list in [join(false), join(true), rest(false), rest(true)] {
         for p in list {
             let .Some((_, whole)) = bedrock.wire.get_packet(p) else {
-                print([p.clone()])
+                print([p.clone()])?
                 return false
             }
             if bedrock.wire.put_packet(whole) != p {
-                print([p.clone(), bedrock.wire.put_packet(whole)])
+                print([p.clone(), bedrock.wire.put_packet(whole)])?
                 return false
             }
             for n in 0..p.len() {
@@ -61,7 +61,7 @@ priv fn fuzz() -> bool needs { std.sys.Stdio } {
             }
         }
     }
-    say("${cut} cut and ${damaged} damaged packets, ${accepted} of those still valid")
+    say("${cut} cut and ${damaged} damaged packets, ${accepted} of those still valid")?
     true
 }
 
@@ -73,19 +73,19 @@ priv fn random(mut state: u64, below: u64) -> u64 {
 }
 
 /// Whether every packet on the input comes out as it went in.
-priv fn recorded() -> bool needs { std.sys.Stdio } {
+priv fn recorded() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
     let input = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut input) catch { _ => return false }) > 0 {}
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
     let good = 0u32
     let bad = 0u32
     for line in input.into_str_lossy().lines() {
         let .Some(p) = from_hex(line) else { return false }
         if bedrock.wire.get_packet(p) is .Some((_, q)) && bedrock.wire.put_packet(q) == p { good += 1 } else {
             bad += 1
-            say("differs: ${line}")
+            say("differs: ${line}")?
         }
     }
-    say("${good} packets the same, ${bad} not")
+    say("${good} packets the same, ${bad} not")?
     bad == 0 && good > 0
 }
 

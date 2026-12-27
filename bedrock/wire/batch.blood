@@ -42,9 +42,9 @@ pub fn get_packet(bytes: [u8]) -> Option<(Header, bedrock.wire.packet.Any)> {
 pub fn batch(packets: [Vec<u8>], threshold: Option<u64>) -> Vec<u8> {
     let inner = std.bytes.Bytes.new()
     for p in packets { mc.put_bytes(mut inner, p) }
-    let .Some(threshold) = threshold else { return inner.into_vec() }
+    let .Some(from) = threshold else { return inner.into_vec() }
     let o = std.bytes.Bytes.new()
-    if inner.len() < threshold {
+    if inner.len() < from {
         o.push_byte(UNCOMPRESSED)
         o.push_bytes(inner)
     } else {
