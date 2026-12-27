@@ -18,13 +18,13 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             })
             if on.contains(.StartFlying) || on.contains(.StopFlying) { s.wants_flight(mut g, id, on.contains(.StartFlying)) }
             if on.contains(.StartGliding) || on.contains(.StopGliding) { s.wants_glide(mut g, id, on.contains(.StartGliding)) }
-            if i.inputs.contains(.MissedSwing) { s.swing(id) }
+            if i.inputs.contains(.MissedSwing) { s.swung(mut g, id) }
             for a in i.block_actions ?? [] { l.dug(mut s, mut g, id, a) }
             if i.request is .Some(r) { l.request(mut s, mut g, id, r) }
         }
         .ScriptMessage(m) => { let _ = g.on(mut s, .Message { player: id, channel: m.id.clone(), data: m.data.clone() }) }
-        .Animate(a) => if a.action is .Swing { s.swing(id) },
-        .MobEquipment(e) => if e.window == 0 { s.hold(id, e.hotbar_slot.to_u32()) },
+        .Animate(a) => if a.action is .Swing { s.swung(mut g, id) },
+        .MobEquipment(e) => if e.window == 0 { s.wants_slot(mut g, id, e.hotbar_slot.to_u32()) },
         .InventoryTransaction(t) => match t.transaction {
             .UseItem { use: u, .. } => {
                 if u.action is .ClickBlock && mc.Face.from_id(u.face.to_i32()) is .Some(face) {
@@ -99,7 +99,7 @@ priv fn Link.dug<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut 
             l.broken = if s.touch(mut g, id, a.pos, face) { .Some(a.pos) } else { .None }
         },
         .PredictDestroyBlock => if l.broken == .Some(a.pos) { l.broken = .None } else { s.dig(mut g, id, a.pos) },
-        .AbortBreak | .StopBreak => s.stop_digging(id),
+        .AbortBreak | .StopBreak => s.gave_up(mut g, id),
         _ => (),
     }
 }

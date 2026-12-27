@@ -86,6 +86,8 @@ pub enum Update {
     Swing { entity: EntityId }
     /// What it holds or wears changed.
     Worn { entity: EntityId }
+    /// The player's own hand has another slot of the hotbar.
+    Held
     Head { entity: EntityId }
     /// Who sits on this now.
     Ride { vehicle: EntityId }

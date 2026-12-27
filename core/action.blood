@@ -45,8 +45,28 @@ priv fn Server.swims(mut s: Server, id: EntityId) {
 
 pub fn Server.swing(mut s: Server, id: EntityId) { s.post(s.viewers(id), .Swing { entity: id }) }
 
+/// The player swung at something or at the air. Some clients say so twice.
+pub fn Server.swung<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let now = s.ticks
+    if s.players.get_view(id) is .Some(p) && p.swung == now { return }
+    let _ = s.players.modify(id) { p => p.swung = now }
+    if g.on(mut s, .Swing { player: id }) is .Allow { s.swing(id) }
+}
+
+/// Selects one of a player's hotbar for them.
 pub fn Server.hold(mut s: Server, id: EntityId, slot: u32) {
     if slot > 8 { return }
+    s.take_up(id, slot)
+    s.post([id], .Held)
+}
+
+/// The player selected another slot of the hotbar.
+pub fn Server.wants_slot<G: Game>(mut s: Server, mut g: G, id: EntityId, slot: u32) {
+    if slot > 8 || (s.players.get_view(id) is .Some(p) && p.held == slot) { return }
+    if g.on(mut s, .Hold { player: id, slot }) is .Allow { s.take_up(id, slot) } else { s.post([id], .Held) }
+}
+
+priv fn Server.take_up(mut s: Server, id: EntityId, slot: u32) {
     if s.players.get_view(id) is .Some(p) && p.held != slot && p.using is .Some(u) && u.hand is .Main { let _ = s.stop_using(id) }
     let _ = s.players.modify(id) { p => p.held = slot }
     s.post(s.viewers(id), .Worn { entity: id })

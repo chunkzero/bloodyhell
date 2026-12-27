@@ -109,6 +109,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send(java.wire.server.GameEvent { event: .ChangeGameMode, value: mode_id(m) })
             l.send(abilities(s, id))
         }
+        .Held => if s.players.get_view(id) is .Some(p) { l.send(java.wire.server.SetHeldSlot { slot: p.held.to_i32() }) },
         .Abilities => l.send(abilities(s, id)),
         .Permission => l.send(permission(s, id)),
         .Experience => l.send(experience(s, id)),
@@ -198,7 +199,7 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, .None) },
         .Message { channel, data } => put(mut o, java.wire.server.CustomPayload { channel: channel.clone(), data: data.clone() }),
         .Enter { .. } | .Teleport { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } | .Correct { .. }
-            | .Abilities | .Permission | .Experience => (),
+            | .Abilities | .Permission | .Experience | .Held => (),
     }
 }
 

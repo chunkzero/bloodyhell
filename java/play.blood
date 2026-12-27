@@ -42,8 +42,8 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         }
         .ConfigurationAcknowledged(_) => if s.players.get_view(id) is .Some(p) && p.suspended { l.configure() },
         .CustomPayload(c) => { let _ = g.on(mut s, .Message { player: id, channel: c.channel.clone(), data: c.data.clone() }) }
-        .Punch(_) => s.swing(id),
-        .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
+        .Punch(_) => s.swung(mut g, id),
+        .SetCarriedItem(c) => s.wants_slot(mut g, id, c.slot.to_u16().to_u32()),
         .Chat(c) => s.chat(mut g, id, c.message),
         .ChatCommand(c) => { let _ = s.command(mut g, id, c.command) }
         .ChatCommandSigned(c) => { let _ = s.command(mut g, id, c.command) }
@@ -57,7 +57,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
                     let _ = s.touch(mut g, id, at, face)
                 }
                 .Finish => s.dig(mut g, id, at),
-                .Cancel => s.stop_digging(id),
+                .Cancel => s.gave_up(mut g, id),
                 .ReleaseItem => s.release(mut g, id),
                 .CancelUse => { let _ = s.stop_using(id) }
                 _ => (),

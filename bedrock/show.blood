@@ -83,6 +83,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Abilities | .Permission => l.send(abilities(s, id)),
         .Health { entity } => if entity == id { l.send(hunger(s, id)) },
         .Experience => l.send(hunger(s, id)),
+        .Held => l.send(bedrock.wire.packet.MobEquipment { runtime_id: id.raw.to_u64(), item: item(p.holding()), slot: p.held.to_u8(), hotbar_slot: p.held.to_u8() }),
         .Die { entity, message } => if entity == id {
             l.dead = true
             l.send(if message.translate.is_empty() { bedrock.wire.packet.DeathInfo { cause: message.to_legacy() } } else {
@@ -238,7 +239,7 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
         .Message { channel, data } => add(mut o, bedrock.wire.packet.ScriptMessage { id: channel.clone(), data: data.clone() }),
         .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. }
-            | .Item { .. } | .Status { .. } | .Correct { .. } | .Experience | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
+            | .Item { .. } | .Status { .. } | .Correct { .. } | .Experience | .Held | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
     }
 }
 

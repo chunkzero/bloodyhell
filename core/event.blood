@@ -34,6 +34,8 @@ pub enum Event {
     Move { player: EntityId, from: mc.Pos, to: mc.Pos }
     /// Someone hit a block, and starts to dig it if it isn't broken by that. `Deny` keeps them from it.
     Touch { player: EntityId, at: mc.BlockPos, face: mc.Face }
+    /// They let go before it broke.
+    GiveUp { player: EntityId, at: mc.BlockPos }
     Break { player: EntityId, at: mc.BlockPos, block: mc.Block }
     /// `block` is what is about to appear at `at`. To place something else, deny it and call `set_block`.
     Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
@@ -47,6 +49,10 @@ pub enum Event {
     Neighbor { world: WorldId, at: mc.BlockPos, from: mc.Face }
     /// A player hit an entity. What comes of it is up to you: `s.damage`, `s.knock_back`.
     Attack { player: EntityId, target: EntityId }
+    /// A player swung their arm, at something or at the air. `Deny` hides it from others.
+    Swing { player: EntityId }
+    /// They select another slot of the hotbar. `Deny` puts them back.
+    Hold { player: EntityId, slot: u32 }
     /// A player clicked an entity. Some clients also tell where, from its feet.
     Interact { player: EntityId, target: EntityId, hand: Hand, at: Option<mc.Vec3> }
     /// A player used what they hold. `Deny` keeps food, bows and shields from being held in use.
@@ -84,7 +90,7 @@ pub enum Event {
     Click { player: EntityId, click: Click, at: Slot }
     /// After it did. The place to work out what a crafting grid gives.
     Clicked { player: EntityId, click: Click, at: Slot }
-    /// They are about to take what one of the server's `recipes` gives.
+    /// They are about to take what one of the server's `recipes` gives. A shift click on Java raises it for each time.
     Craft { player: EntityId, recipe: u32, times: u8 }
     /// They threw something out, which is gone unless you put it into the world. `Deny` lets them keep it.
     Drop { player: EntityId, stack: Stack }
