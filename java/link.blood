@@ -1,0 +1,80 @@
+/// Bytes to packets and back for one connection: lengths and compression.
+namespace java
+
+/// Packets at least this long are compressed.
+const THRESHOLD: u64 = 256
+
+/// The longest packet a client may send, before and after decompression.
+const LONGEST: u64 = 2_097_151
+
+priv enum Frame {
+    /// Nothing whole yet.
+    More
+    Broken
+    Packet(Vec<u8>)
+}
+
+/// Takes the next whole packet, id first, off the front of `input`.
+fn next_frame(mut input: std.bytes.Bytes, compressed: bool) -> Frame {
+    let r = std.bytes.Reader.new(input)
+    let .Some(n) = mc.get_varint(mut r) else { return if input.len() < 5 { .More } else { .Broken } }
+    if n <= 0 || n.to_u64() > LONGEST { return .Broken }
+    let .Some(body) = r.take(n.to_u64()) else { return .More }
+    let out: Option<Vec<u8>> = if compressed { unpack(body) } else { .Some(std.slice.to_vec(body)) }
+    let used = r.pos()
+    input.consume(used)
+    match move out { .Some(p) => .Packet(p), .None => .Broken }
+}
+
+priv fn unpack(body: [u8]) -> Option<Vec<u8>> {
+    let r = std.bytes.Reader.new(body)
+    let size = mc.get_varint(mut r)?
+    let rest = r.take(r.remaining())?
+    if size == 0 { return .Some(std.slice.to_vec(rest)) }
+    if size < 0 || size.to_u64() > LONGEST { return .None }
+    let plain = (try std.compress.deflate.inflate_zlib(rest, std.compress.deflate.Options { max_out: size.to_u64() })).ok()?
+    if plain.len() == size.to_u64() { .Some(plain) } else { .None }
+}
+
+/// Appends one packet as it goes over the wire.
+fn put_frame(mut o: std.bytes.Bytes, packet: [u8], compressed: bool) {
+    if !compressed {
+        mc.put_bytes(mut o, packet)
+    } else if packet.len() < THRESHOLD {
+        mc.put_varint(mut o, packet.len().to_i32() + 1)
+        o.push_byte(0)
+        o.push_bytes(packet)
+    } else {
+        let inner = std.bytes.Bytes.new()
+        mc.put_varint(mut inner, packet.len().to_i32())
+        inner.push_bytes(std.compress.deflate.deflate_zlib_level(packet, 1))
+        mc.put_bytes(mut o, inner)
+    }
+}
+
+test "packets come out of a stream one by one" {
+    for compressed in [false, true] {
+        let long: Vec<u8> = Vec.filled(5000, 7)
+        let wire = std.bytes.Bytes.new()
+        put_frame(mut wire, [1u8, 2, 3], compressed)
+        put_frame(mut wire, long, compressed)
+        let input = std.bytes.Bytes.new()
+        let got: Vec<u64> = []
+        for i in 0..wire.len() {
+            input.push_byte(wire.byte(i))
+            if next_frame(mut input, compressed) is .Packet(p) { got.push(p.len()) }
+        }
+        assert got == [3, 5000] && input.is_empty()
+    }
+}
+
+test "a packet that lies about its size is refused" {
+    let wire = std.bytes.Bytes.new()
+    let inner = std.bytes.Bytes.new()
+    mc.put_varint(mut inner, 300)
+    inner.push_bytes(std.compress.deflate.deflate_zlib(Vec.filled(100_000, 0u8)))
+    mc.put_bytes(mut wire, inner)
+    assert next_frame(mut wire, true) is .Broken
+    let wire = std.bytes.Bytes.from_vec([255u8, 255, 255, 255, 255, 255])
+    assert next_frame(mut wire, false) is .Broken
+}
