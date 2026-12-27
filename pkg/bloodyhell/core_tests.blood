@@ -33,15 +33,20 @@ priv fn start(mut s: bloodyhell.Server) -> Room {
     Room { world, deny: "", asked: 0 }
 }
 
+/// What a player was sent this turn, as places in `updates`.
+fn mail(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<u64> {
+    let .Some(p) = s.players.get_view(id) else { return [] }
+    if s.mail(p.edition).get_view(id) is .Some(m) { m.to_vec() } else { [] }
+}
+
 /// The names of what a player was sent this turn.
 priv fn seen(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<str> {
-    let .Some(p) = s.players.get_view(id) else { return [] }
     [match s.updates[i] {
         .Enter { .. } => "enter", .Teleport { .. } => "teleport", .Chunk { .. } => "chunk", .DropChunk { .. } => "drop",
         .Center { .. } => "center", .Block { block, .. } => block.name(), .Say { text } => text.to_plain(),
         .ListAdd { .. } => "list", .ListRemove { .. } => "unlist", .Show { .. } => "show", .Hide { .. } => "hide",
-        .Move { .. } => "move", .Look { .. } => "look", _ => "other",
-    } for i in p.mail]
+        .Move { .. } => "move", .Swing { .. } => "swing", .Look { .. } => "look", _ => "other",
+    } for i in mail(s, id)]
 }
 
 /// Runs turns until everyone has all their chunks.
@@ -77,6 +82,31 @@ test "players see each other join, move between chunks and leave" {
     s.clear()
     s.leave(mut g, b)
     assert seen(s, a) == ["hide", "unlist"]
+}
+
+test "news of a chunk reaches those who saw it when it happened" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
+    load(mut s, mut g)
+    s.swing(a)
+    let late = s.join(mut g, .Java, "c", mc.name_uuid("c")) ?? NOBODY
+    s.moved(b, mc.Pos.new(200.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    // The one who left still gets what came before, in its place, and the one who came doesn't.
+    assert !seen(s, a).contains("swing")
+    assert seen(s, b)[0] == "swing" && seen(s, b).contains("drop")
+    assert seen(s, late).contains("show") && !seen(s, late).contains("swing")
+    s.clear()
+    s.moved(b, mc.Pos.new(1.0, 1.0, 0.5), true)
+    load(mut s, mut g)
+    s.swing(a)
+    s.suspend(b)
+    s.swing(a)
+    assert seen(s, b) == ["swing"] && seen(s, late) == ["swing", "swing"]
+    s.clear()
+    assert seen(s, late).is_empty()
 }
 
 test "breaking and placing reach both, and a refusal only the one who tried" {

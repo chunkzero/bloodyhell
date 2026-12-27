@@ -8,8 +8,10 @@ pub struct Player {
     pub edition: Edition
     pub name: str
     pub uuid: std.Uuid
-    /// What they get to see this turn, as places in `Server.updates`.
-    pub mail: Vec<u32> = []
+    /// What they alone get to see this turn, as places in `Server.updates`. `Server.mail` adds the news of the chunks they see.
+    mail: std.BitSet = std.BitSet.new()
+    /// News of those chunks that isn't for them: it is about themselves, or from before they saw the chunk.
+    missed: std.BitSet = std.BitSet.new()
     pub mode: GameMode = .Survival
     /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then `OFF_HAND`, then the four of `CRAFTING`,
     /// `CRAFTED` and `CURSOR`.
@@ -129,6 +131,9 @@ pub const CURSOR: u32 = 46
 
 /// Whether updates reach them.
 fn Player.hears(p: Player) -> bool { p.entered && !p.suspended }
+
+/// Takes over what a chunk had for them so far, because they stop seeing it.
+fn Player.keep(mut p: Player, news: std.BitSet) { if p.hears() && !news.is_empty() { p.mail.union_with(news.difference(p.missed)) } }
 
 /// Front ends call this with the number of chunks a client can take each tick. 0 pauses.
 pub fn Server.set_pace(mut s: Server, id: EntityId, chunks: f32) {
@@ -326,16 +331,19 @@ fn Server.look_from(mut s: Server, id: EntityId, center: mc.ChunkPos) {
 priv fn Server.unwatch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPos) {
     let hidden: Vec<EntityId> = []
     let had = false
+    let news = std.BitSet.new()
     let _ = s.worlds.modify(world) { w =>
         let _ = w.chunks.modify(at) { c =>
             had = c.viewers.contains(id)
             if had {
                 c.viewers.retain { v => v != id }
                 hidden = c.entities.clone()
+                news = c.news.clone()
             }
         }
     }
     if !had { return }
+    let _ = s.players.modify(id) { p => p.keep(news) }
     let now = s.ticks
     let _ = s.worlds.modify(s.source(world)) { w => let _ = w.chunks.modify(at) { c => c.left = now } }
     for e in hidden { if e != id && s.shows(e, id) { s.post([id], .Hide { entity: e }) } }
@@ -404,6 +412,7 @@ priv fn Server.needs_asking(mut s: Server, world: WorldId, at: mc.ChunkPos) -> b
 /// Shows a chunk and what is in it. False if it isn't loaded, or not lit yet.
 priv fn Server.watch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPos) -> bool {
     let inside: Vec<EntityId> = []
+    let news = std.BitSet.new()
     let .Some(c) = s.chunk(world, at) else { return false }
     if c.dark { return false }
     let _ = s.worlds.modify(world) { w =>
@@ -411,8 +420,10 @@ priv fn Server.watch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPo
         w.chunks.with_value_mut(i) { c =>
             c.viewers.push(id)
             inside = c.entities.clone()
+            news = c.news.clone()
         }
     }
+    let _ = s.players.modify(id) { p => p.missed.union_with(news) }
     s.post([id], .Chunk { world, at })
     for e in inside {
         if e != id && s.shows(e, id) { s.appear([id], e) }

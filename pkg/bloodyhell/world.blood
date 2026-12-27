@@ -79,6 +79,7 @@ pub fn Server.copy_world(mut s: Server, of: WorldId) -> Option<WorldId> {
     let cs = w.chunks.values_view_mut()
     for c in mut cs {
         c.viewers = []
+        c.news = std.BitSet.new()
         c.entities = []
     }
     .Some(s.add_world(w))

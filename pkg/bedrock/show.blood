@@ -8,13 +8,12 @@ struct Cache { packets: Vec<Option<Vec<Vec<u8>>>> }
 const ASK: u32 = 200
 
 /// Queues a player's updates of this turn.
-fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, mut g: G) {
+fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut chunks: Chunks, s: bloodyhell.Server, mail: Map<bloodyhell.EntityId, std.BitSet>, mut g: G) {
     let .Some(id) = l.player else { return }
     if s.parted.get_cloned(id) is .Some(why) { return l.refuse(why) }
-    let .Some(p) = s.players.get_view(id) else { return }
-    let mail = p.mail.clone()
+    let .Some(mine) = mail.get_view(id) else { return }
     let watched = g.watches(Player { id })
-    for i in mail {
+    for i in mine.to_vec() {
         own(mut l, s, id, s.updates[i])
         if s.sees_otherwise(id, s.updates[i]) {
             let o: Vec<Vec<u8>> = []

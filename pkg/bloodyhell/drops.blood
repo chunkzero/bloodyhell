@@ -46,7 +46,7 @@ pub fn Server.collect<G: Game>(mut s: Server, mut g: G) {
             let left = if orb { Stack {} } else { stack.counted(stack.count - s.give(.Player(id), stack, stack.count.to_u32()).to_u8()) }
             if !orb && left == stack { continue }
             if orb { s.give_experience(id, std.num.max(points, 0).to_u32()) }
-            s.post(s.viewers(found), .Taken { entity: found, by: id, count: if orb { 1 } else { stack.count - left.count } })
+            s.tell(found, .Taken { entity: found, by: id, count: if orb { 1 } else { stack.count - left.count } })
             if left.is_empty() { s.remove_entity(found) } else { let _ = s.set_detail(found, .Item(left)) }
         }
     }

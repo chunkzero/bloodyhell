@@ -2,9 +2,8 @@ namespace bloodyhell.tests
 
 /// What a player was sent of boards, bars and teams this turn.
 priv fn shown(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<str> {
-    let .Some(p) = s.players.get_view(id) else { return [] }
     let out: Vec<str> = []
-    for i in p.mail {
+    for i in mail(s, id) {
         if s.updates[i] is .Display(d) {
             match d {
                 .Bar { part, .. } => out.push(match part { .Show(_) => "bar", .Hide => "no bar", .Title(t) => t.to_plain(), .Health(_) => "health", .Style(_) => "style" }),

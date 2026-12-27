@@ -142,8 +142,8 @@ priv fn Server.edit_attribute(mut s: Server, id: EntityId, kind: mc.Attribute, f
         if less { e.life.health = max }
     }
     if !found { return }
-    s.post(s.viewers(id, true), .Attribute { entity: id, kind })
-    if less { s.post(s.viewers(id, true), .Health { entity: id }) }
+    s.tell(id, .Attribute { entity: id, kind }, true)
+    if less { s.tell(id, .Health { entity: id }, true) }
 }
 
 pub fn Entity.effect(e: Entity, effect: mc.Effect) -> Option<ActiveEffect> {
@@ -157,7 +157,7 @@ pub fn Server.add_effect(mut s: Server, id: EntityId, x: ActiveEffect) {
         e.life.effects.retain { had => had.effect != x.effect }
         e.life.effects.push(x)
     }
-    if found { s.post(s.viewers(id, true), .Effect { entity: id, effect: x.effect }) }
+    if found { s.tell(id, .Effect { entity: id, effect: x.effect }, true) }
 }
 
 /// Takes an effect away. False if it didn't have it.
@@ -167,7 +167,7 @@ pub fn Server.remove_effect(mut s: Server, id: EntityId, effect: mc.Effect) -> b
         had = e.effect(effect).is_some()
         e.life.effects.retain { x => x.effect != effect }
     }
-    if had { s.post(s.viewers(id, true), .Effect { entity: id, effect }) }
+    if had { s.tell(id, .Effect { entity: id, effect }, true) }
     had
 }
 
@@ -175,11 +175,11 @@ pub fn Server.remove_effect(mut s: Server, id: EntityId, effect: mc.Effect) -> b
 /// heart: to kill, use `kill`.
 pub fn Server.set_health(mut s: Server, id: EntityId, health: f32) {
     let found = s.entities.modify(id) { e => if !e.life.dead { e.life.health = std.num.clamp(health, 1.0, e.attribute(mc.attribute.MAX_HEALTH).to_f32()) } }
-    if found { s.post(s.viewers(id, true), .Health { entity: id }) }
+    if found { s.tell(id, .Health { entity: id }, true) }
 }
 
 pub fn Server.set_absorption(mut s: Server, id: EntityId, absorption: f32) {
-    if (s.entities.modify(id) { e => e.life.absorption = std.num.max(absorption, 0.0) }) { s.post(s.viewers(id, true), .Health { entity: id }) }
+    if (s.entities.modify(id) { e => e.life.absorption = std.num.max(absorption, 0.0) }) { s.tell(id, .Health { entity: id }, true) }
 }
 
 /// `saturation` is what is used up before `food` is.
@@ -243,8 +243,8 @@ pub fn Server.hurt<G: Game>(mut s: Server, mut g: G, id: EntityId, d: Damage) {
         gone = e.life.health <= 0.0
     }
     if !found { return }
-    s.post(s.viewers(id, true), .Hurt { entity: id, damage: d })
-    s.post(s.viewers(id, true), .Health { entity: id })
+    s.tell(id, .Hurt { entity: id, damage: d }, true)
+    s.tell(id, .Health { entity: id }, true)
     if gone { s.end(mut g, id, d) }
 }
 
@@ -278,7 +278,7 @@ pub fn Server.die(mut s: Server, id: EntityId, message: mc.Text) {
         e.life.died = now
     }
     let _ = s.players.modify(id) { p => p.using = .None }
-    s.post(s.viewers(id, true), .Die { entity: id, message: message.clone() })
+    s.tell(id, .Die { entity: id, message: message.clone() }, true)
 }
 
 /// What to say about a death, in each player's own language.
