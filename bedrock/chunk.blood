@@ -10,21 +10,12 @@ fn is_soaked(b: mc.Block) -> bool { b.has_fluid() && !b.same_kind(mc.block.WATER
 fn put_section(mut o: std.bytes.Bytes, s: bloodyhell.Section, y: i32) {
     let blocks = s.palette()
     let soaked = blocks.any { b => is_soaked(b) }
-    let places = places_of(s.packed())
+    let places: Vec<u16> = if s.packed().is_empty() { [] } else { Vec.from_fn(4096) { i => s.place(i).to_u16() } }
     o.push_byte(9)
     o.push_byte(if soaked { 2 } else { 1 })
     o.push_byte((y & 255).to_u8())
     put_layer(mut o, [block_id(b) for b in blocks], places)
     if soaked { put_layer(mut o, [block_id(if is_soaked(b) { mc.block.WATER } else { mc.block.AIR }) for b in blocks], places) }
-}
-
-priv fn places_of(packed: [u8]) -> Vec<u16> {
-    match packed.len() {
-        0 => [],
-        2048 => Vec.from_fn(4096) { i => (packed[i >> 1] >> ((i & 1) * 4).to_u8() & 15).to_u16() },
-        4096 => Vec.from_fn(4096) { i => packed[i].to_u16() },
-        _ => Vec.from_fn(4096) { i => std.bytes.load_u16_le(packed, i * 2) },
-    }
 }
 
 /// Bedrock's number for a biome. A game's own start at `OWN_BIOMES`.
