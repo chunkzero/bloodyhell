@@ -44,9 +44,12 @@ fn Link.new() -> Link { Link { who: Who { name: "", language: "en_us", uuid: std
 
 fn Link.send<P: bedrock.wire.packet.Packet>(mut l: Link, p: P) { l.push(bedrock.wire.put_packet(p)) }
 
+/// How many packets wait for a client that doesn't say it has changed dimension.
+const LATEST: u64 = 8192
+
 fn Link.push(mut l: Link, move packet: Vec<u8>) {
     let n = l.later.len()
-    if n == 0 { l.out.push(packet) } else { l.later[n - 1].push(packet) }
+    if n == 0 { l.out.push(packet) } else if l.later[n - 1].len() < LATEST { l.later[n - 1].push(packet) } else { l.refuse(mc.Text.of("Took too long to change worlds")) }
 }
 
 /// Tells the client why it can't stay.
