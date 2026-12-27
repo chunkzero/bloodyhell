@@ -47,7 +47,7 @@ pub fn Server.add_bar(mut s: Server, move bar: BossBar) -> BarId {
 
 pub fn Server.show_bar(mut s: Server, id: BarId, to: [EntityId]) {
     let .Some(b) = s.bars.get_cloned(id) else { return }
-    let new = [p for p in to if !b.viewers.contains(p)]
+    let new = [p for p in to if !b.viewers.contains(p) && s.is_in(p)]
     let _ = s.bars.modify(id) { b => b.viewers.append_move(new.clone()) }
     s.display(new, .Bar { bar: id, part: .Show(b) })
 }
@@ -126,7 +126,7 @@ pub fn Server.add_board(mut s: Server, move board: Board) -> BoardId {
 /// Each place holds one board per player, so this hides the one that was there.
 pub fn Server.show_board(mut s: Server, id: BoardId, to: [EntityId], place: BoardPlace = .Sidebar) {
     let .Some(b) = s.boards.get_cloned(id) else { return }
-    let new = [p for p in to if !b.shown.contains((p, place))]
+    let new = [p for p in to if !b.shown.contains((p, place)) && s.is_in(p)]
     for other in s.boards.keys() {
         let there: Vec<EntityId> = []
         if s.boards.get_view(other) is .Some(o) { there = new.filter { p => o.shown.contains((p, place)) } }
@@ -216,7 +216,7 @@ pub fn Server.add_team(mut s: Server, move team: Team) -> TeamId {
 
 pub fn Server.show_team(mut s: Server, id: TeamId, to: [EntityId]) {
     let .Some(t) = s.teams.get_cloned(id) else { return }
-    let new = [p for p in to if !t.viewers.contains(p)]
+    let new = [p for p in to if !t.viewers.contains(p) && s.is_in(p)]
     let _ = s.teams.modify(id) { t => t.viewers.append_move(new.clone()) }
     s.tell_team(id, new, .Show(t.clone()), t.members)
 }
@@ -271,6 +271,9 @@ fn Server.forget_boards(mut s: Server, id: EntityId) {
         let _ = s.edit_team(t) { t => t.members.retain { m => m != id } }
     }
 }
+
+/// Whether a player is in a world. Those who aren't yet get nothing, so they don't count as someone who sees it.
+priv fn Server.is_in(s: Server, id: EntityId) -> bool { if s.players.get_view(id) is .Some(p) { p.entered } else { false } }
 
 priv fn holds(ids: [EntityId], id: EntityId) -> bool {
     for i in ids { if i == id { return true } }

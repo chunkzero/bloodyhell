@@ -25,7 +25,7 @@ test "bars, boards and teams send what changed to those who see them" {
     let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
     s.clear()
     let bar = s.add_bar(bloodyhell.BossBar { title: mc.Text.of("one") })
-    s.show_bar(bar, [a])
+    s.show_bar(bar, [a, NOBODY])
     s.show_bar(bar, [a])
     let _ = s.edit_bar(bar) { x => x.health = 0.5 }
     let _ = s.edit_bar(bar) { x => x.title = mc.Text.of("two") }
