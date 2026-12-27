@@ -1,0 +1,73 @@
+/// Resource packs, which Bedrock clients get from the server itself while they log in.
+namespace bedrock
+
+/// `id` and `version` have to be those in the pack's `manifest.json`.
+pub struct Pack {
+    pub id: std.Uuid
+    pub version: str = "1.0.0"
+    /// The zip file.
+    pub data: Vec<u8>
+    hash: Vec<u8> = []
+}
+
+const PIECE: u64 = 131_072
+
+/// How much of a pack a client gets each turn, if it took what came before.
+const PIECES: u64 = 2
+
+priv fn Pack.name(p: Pack) -> str { "${p.id.text()}_${p.version}" }
+
+priv fn Pack.pieces(p: Pack) -> u64 { (p.data.len() + PIECE - 1) / PIECE }
+
+fn Pack.sum(mut p: Pack) {
+    let h = std.crypto.Sha256.new()
+    h.update(p.data)
+    p.hash = std.slice.to_vec(h.finish())
+}
+
+fn packs_info(packs: Vec<Pack>, required: bool) -> bedrock.wire.packet.ResourcePacksInfo {
+    bedrock.wire.packet.ResourcePacksInfo { required, packs: [bedrock.wire.PackInfo { uuid: p.id, version: p.version.clone(), size: p.data.len() } for p in packs] }
+}
+
+fn pack_stack(packs: Vec<Pack>, required: bool) -> bedrock.wire.packet.ResourcePackStack {
+    bedrock.wire.packet.ResourcePackStack { required, packs: [bedrock.wire.StackPack { uuid: p.id.text(), version: p.version.clone() } for p in packs], game_version: VERSION }
+}
+
+/// The client lists the packs it doesn't have yet. It takes them one after the other.
+fn Link.queue_packs(mut l: Link, packs: Vec<Pack>, names: Vec<str>) {
+    l.packs = [i for i in 0..packs.len() if names.contains(packs[i].name())]
+    l.start_pack(packs)
+}
+
+priv fn Link.start_pack(mut l: Link, packs: Vec<Pack>) {
+    if l.packs.is_empty() { return }
+    let i = l.packs[0]
+    l.send(bedrock.wire.packet.ResourcePackDataInfo {
+        uuid: packs[i].name(), chunk_size: PIECE.to_u32(), chunk_count: packs[i].pieces().to_u32(), size: packs[i].data.len(), hash: packs[i].hash.clone(),
+    })
+}
+
+/// False if it asks for something that isn't there.
+fn Link.ask_piece(mut l: Link, packs: Vec<Pack>, name: str, index: i32) -> bool {
+    if l.packs.is_empty() || l.pieces.len() > 4096 || index < 0 { return false }
+    let i = l.packs[0]
+    if packs[i].name() != name || index.to_u64() >= packs[i].pieces() { return false }
+    l.pieces.push(index.to_u64())
+    true
+}
+
+fn Link.send_pieces(mut l: Link, packs: Vec<Pack>) {
+    for _ in 0..PIECES {
+        if l.packs.is_empty() { return }
+        let .Some(index) = l.pieces.try_remove(0) else { return }
+        let i = l.packs[0]
+        let from = index * PIECE
+        let data = std.slice.to_vec(packs[i].data[from..std.num.min(from + PIECE, packs[i].data.len())])
+        l.send(bedrock.wire.packet.ResourcePackChunkData { uuid: packs[i].name(), index: index.to_u32(), offset: from, data })
+        if index + 1 == packs[i].pieces() {
+            let _ = l.packs.try_remove(0)
+            l.pieces.clear()
+            l.start_pack(packs)
+        }
+    }
+}

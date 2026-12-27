@@ -26,9 +26,9 @@ expect() {
 declare -A seen to
 act() { for w in java bedrock; do seen[$w]=$(wc -l < "$work/$w.log"); done; echo "$2" >&"${to[$1]}"; }
 
-${BLOOD:-blood} build commands.main --dev -o .cache/commands >/dev/null
+${BLOOD:-blood} build commands.main --dev -o .cache/bloodyhell-commands >/dev/null
 touch "$work"/{java,bedrock,host}.log
-.cache/commands 2> "$work/host.log" &
+.cache/bloodyhell-commands 2> "$work/host.log" &
 mkfifo "$work/java" "$work/bedrock"
 sleep 0.3
 test/java/run.sh bot 127.0.0.1:25630 Alice < "$work/java" > "$work/java.log" 2>&1 &

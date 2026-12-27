@@ -18,6 +18,9 @@ pub struct Server {
     pub entities: Map<EntityId, Entity>
     pub players: Map<EntityId, Player>
     pub inventories: Map<InventoryId, Inventory>
+    pub bars: Map<BarId, BossBar> = Map.new()
+    pub boards: Map<BoardId, Board> = Map.new()
+    pub teams: Map<TeamId, Team> = Map.new()
     /// The farthest a player can see, in chunks.
     pub max_view: i32 = 12
     next: u32
@@ -66,6 +69,7 @@ pub enum Update {
     Mode { mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
+    Display(Display)
     /// What this player can type.
     Commands { words: Vec<Word> }
     /// What came of their command.
@@ -104,6 +108,7 @@ pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
     s.effort = EFFORT
     let _ = g.on(mut s, .Tick)
     s.step(mut g)
+    s.pass_time()
     s.settle(mut g)
     s.stream(mut g)
     s.list_commands(mut g)

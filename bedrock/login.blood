@@ -20,6 +20,13 @@ struct Link {
     spawned: bool = false
     /// Where it was sent. Until it says it is there, it moves from the old place.
     awaited: Option<mc.Vec3> = .None
+    /// Packs it has yet to get, as places in the options, and the pieces it asked for of the first.
+    packs: Vec<u64> = []
+    pieces: Vec<u64> = []
+    /// Cookies the game asked for. Bedrock has none, and the game hears so in the next turn.
+    asked: Vec<str> = []
+    /// When it may change its skin again.
+    skin_at: u64 = 0
     /// Of their last command, whose answers have to name it.
     origin: Option<bedrock.wire.CommandOrigin> = .None
     /// Packets to send this turn.
@@ -39,7 +46,7 @@ fn Link.refuse(mut l: Link, why: mc.Text) {
 }
 
 /// Takes one message. False ends the connection at once.
-fn handle<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
+fn handle<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, raw: [u8]) -> bool {
     let .Some(packets) = bedrock.wire.unbatch(raw, l.settled) else { return false }
     for bytes in packets {
         // One that can't be read is of no use to the server, but newer clients may send some.
@@ -47,13 +54,14 @@ fn handle<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.Entit
         if l.closing { return true }
         if l.stage is .Play {
             let .Some(id) = l.player else { return false }
-            if g.incoming(mut s, Player { id }, mut p) is .Allow { play(mut l, mut s, mut g, id, p) }
-        } else if !greet(mut l, mut skins, mut s, mut g, p) { return false }
+            if g.incoming(mut s, Player { id }, mut p) is .Deny { continue }
+            if p is .PlayerSkin(p) { l.dress(mut skins, mut s, id, p.skin) } else { play(mut l, mut s, mut g, id, p) }
+        } else if !greet(mut l, options, mut skins, mut s, mut g, p) { return false }
     }
     true
 }
 
-priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, p: bedrock.wire.packet.Any) -> bool {
+priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, options: Options, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, mut g: G, p: bedrock.wire.packet.Any) -> bool {
     match p {
         .RequestNetworkSettings(r) => {
             if l.settled { return false }
@@ -71,12 +79,12 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
             l.who = who
             l.stage = .Packs
             l.send(bedrock.wire.packet.PlayStatus { status: .LoginSuccess })
-            l.send(bedrock.wire.packet.ResourcePacksInfo {})
+            l.send(packs_info(options.packs, options.require_packs))
         }
         .ResourcePackClientResponse(r) => match r.response {
             _ if l.stage != .Packs => return false,
             .Refused => return false,
-            .AllDownloaded => l.send(bedrock.wire.packet.ResourcePackStack { game_version: VERSION }),
+            .AllDownloaded => l.send(pack_stack(options.packs, options.require_packs)),
             .Completed => {
                 l.stage = .Play
                 let id = s.join(mut g, .Bedrock, l.who.name, l.who.uuid) catch {
@@ -87,12 +95,22 @@ priv fn greet<G: bloodyhell.Game + Tap>(mut l: Link, mut skins: Map<bloodyhell.E
                 }
                 l.player = .Some(id)
                 skins.insert(id, l.who.skin.clone())
+                for p in options.packs { s.pack_answered(mut g, id, p.id, .Loaded) }
             }
-            _ => (),
+            .Send(names) => l.queue_packs(options.packs, names),
         },
+        .ResourcePackChunkRequest(r) => return l.stage is .Packs && l.ask_piece(options.packs, r.uuid, r.index),
         _ => (),
     }
     true
+}
+
+/// A player changed their skin in the menu. Everyone gets it, so not too often.
+priv fn Link.dress(mut l: Link, mut skins: Map<bloodyhell.EntityId, bedrock.wire.Skin>, mut s: bloodyhell.Server, id: bloodyhell.EntityId, x: bedrock.wire.Skin) {
+    if s.ticks < l.skin_at || x.image.pixels.is_empty() || !is_image(x.image) || !is_image(x.cape) || x.geometry.len() > 1 << 18 { return }
+    l.skin_at = s.ticks + 100
+    skins.insert(id, bedrock.wire.Skin { animations: [], pieces: [], tints: [], trusted: .Some(true), ..x.clone() })
+    s.show_skin(id)
 }
 
 /// Bedrock names may have spaces. The limit is the one Java clients can show.

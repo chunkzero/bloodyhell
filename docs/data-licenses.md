@@ -17,5 +17,9 @@
 | `bedrock_creative.nbt` | df-mc/dragonfly `creative_items.nbt` | MIT | The items and groups of Bedrock's creative inventory |
 | `bedrock_vanilla_blocks.nbt` | df-mc/dragonfly `data_driven_blocks.nbt` | MIT | The vanilla blocks start_game has to describe |
 | `bedrock_voxel_shapes.nbt` | df-mc/dragonfly `voxel_shapes.nbt` | MIT | Bedrock's block shapes |
+| `geyser_sounds.json` | GeyserMC/mappings `sounds.json` | MIT | The Bedrock sound for each Java sound |
+| `geyser_particles.json` | GeyserMC/mappings `particles.json` | MIT | The Bedrock particle for each Java particle |
+| `geyser_effects.json` | GeyserMC/mappings `effects.json` | MIT | What Bedrock plays for Java's world events |
+| `bedrock_level_event.go`, `bedrock_sound_event.go` | [Sandertv/gophertunnel](https://github.com/Sandertv/gophertunnel) `level_event.go`, `level_sound_event.go` | MIT | Bedrock's numbers and names for those |
 
 The projects license their own work. The game data in their files was read out of Minecraft and stays Mojang's.

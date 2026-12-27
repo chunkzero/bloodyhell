@@ -1,0 +1,108 @@
+/// Time, weather and the border of each world. All of it goes on by itself.
+namespace bloodyhell
+
+/// Rain and thunder go from 0 to 1. Lightning is up to the game.
+pub struct Weather {
+    pub rain: f32 = 0.0
+    pub thunder: f32 = 0.0
+    to_rain: f32 = 0.0
+    to_thunder: f32 = 0.0
+    left: u32 = 0
+}
+
+/// A square wall. No player gets out through it, on either edition, but only Java draws it.
+pub struct Border {
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    /// How long a side is.
+    pub size: f64
+    /// The screen turns red this many blocks before the wall, or this many seconds before it arrives. Java only.
+    pub warn_blocks: u32 = 5
+    pub warn_seconds: u32 = 15
+    /// Where the size is going, and in how many ticks it gets there.
+    pub to: f64 = 0.0
+    pub left: u32 = 0
+}
+
+pub fn Border.contains(b: Border, at: mc.Vec3) -> bool { (at.x - b.x).abs() <= b.size / 2.0 && (at.z - b.z).abs() <= b.size / 2.0 }
+
+/// Players in a world, wherever in it they are.
+pub fn Server.inhabitants(s: Server, world: WorldId) -> Vec<EntityId> {
+    s.everyone().filter { id => if s.entities.get_view(id) is .Some(e) { e.world == world } else { false } }
+}
+
+/// `rate` is how much time passes in a tick: 1 is normal, 0 stops it. Bedrock only moves the sun smoothly at 1, and
+/// otherwise once a second.
+pub fn Server.set_time(mut s: Server, world: WorldId, time: i64, rate: f32 = 1.0) {
+    let _ = s.worlds.modify(world) { w =>
+        w.time = time
+        w.time_rate = rate
+    }
+    s.display(s.inhabitants(world), .Time { time, rate, new: true })
+}
+
+/// Changes the weather of a world over some ticks.
+pub fn Server.set_weather(mut s: Server, world: WorldId, rain: f32, thunder: f32 = 0.0, over: u32 = 100) {
+    let _ = s.worlds.modify(world) { w =>
+        w.weather.to_rain = rain
+        w.weather.to_thunder = thunder
+        w.weather.left = std.num.max(over, 1)
+    }
+}
+
+/// Weather for some players alone, until that of their world changes or they enter another.
+pub fn Server.show_weather(mut s: Server, to: [EntityId], rain: f32, thunder: f32 = 0.0) { s.display(to, .Weather { rain, thunder }) }
+
+/// `None` takes the border away.
+pub fn Server.set_border(mut s: Server, world: WorldId, border: Option<Border>) {
+    let _ = s.worlds.modify(world) { w => w.border = border.clone() }
+    s.display(s.inhabitants(world), .Border { border: border.clone() ?? Border { size: 59_999_968.0 } })
+}
+
+/// Moves the border's walls, over some ticks.
+pub fn Server.resize_border(mut s: Server, world: WorldId, size: f64, over: u32 = 0) {
+    let .Some(w) = s.worlds.get_view(world) else { return }
+    let .Some(b) = w.border.clone() else { return }
+    s.set_border(world, .Some(if over == 0 { Border { size, left: 0, ..b } } else { Border { to: size, left: over, ..b } }))
+}
+
+/// Tells someone who enters a world how things are there.
+fn Server.show_sky(mut s: Server, id: EntityId, world: WorldId) {
+    let .Some(w) = s.worlds.get_view(world) else { return }
+    let (time, rate, rain, thunder, border) = (w.time, w.time_rate, w.weather.rain, w.weather.thunder, w.border.clone())
+    s.display([id], .Time { time, rate, new: true })
+    s.display([id], .Weather { rain, thunder })
+    if border is .Some(border) { s.display([id], .Border { border }) }
+}
+
+/// One tick. Clients let time and borders run themselves, so they only hear of the time once a second.
+fn Server.pass_time(mut s: Server) {
+    let second = s.ticks % 20 == 0
+    for id in s.worlds.keys() {
+        let news: Vec<Display> = []
+        let _ = s.worlds.modify(id) { w =>
+            w.time_part += w.time_rate
+            w.time = w.time.saturating_add(w.time_part.floor().to_i64())
+            w.time_part -= w.time_part.floor()
+            if second { news.push(.Time { time: w.time, rate: w.time_rate, new: false }) }
+            if w.weather.left > 0 {
+                let part = 1.0 / w.weather.left.to_f32()
+                w.weather.rain += (w.weather.to_rain - w.weather.rain) * part
+                w.weather.thunder += (w.weather.to_thunder - w.weather.thunder) * part
+                w.weather.left -= 1
+                news.push(.Weather { rain: w.weather.rain, thunder: w.weather.thunder })
+            }
+            if w.border.clone() is .Some(b) && b.left > 0 {
+                w.border = .Some(Border { size: b.size + (b.to - b.size) / b.left.to_f64(), left: b.left - 1, ..b })
+            }
+        }
+        let to = s.inhabitants(id)
+        for d in move news { s.display(to, d) }
+    }
+}
+
+/// Whether a step leads out through the border. One who is outside already may go on.
+fn Server.is_leaving(s: Server, world: WorldId, from: mc.Vec3, to: mc.Vec3) -> bool {
+    let .Some(w) = s.worlds.get_view(world) else { return false }
+    if w.border is .Some(b) { b.contains(from) && !b.contains(to) } else { false }
+}

@@ -33,11 +33,14 @@ pub fn data() needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed, 
     let enchantments = files(".cache/vanilla/out/data/minecraft/enchantment", "")?
     enchantments.sort()
     named("enchantment", "Enchantment", enchantments)?
+    let events = std.json.Value.parse_bytes(jar.bytes("$JAR/world_events.json", zip.Options.default())?)?
+    world_events(events)?
     java_registries(registries)?
     bedrock_blocks(states)?
     bedrock_items(registries)?
     bedrock_creative(registries, enchantments)?
     bedrock_join(registries)?
+    bedrock_shows(registries, events)?
 }
 
 fn members(v: std.json.Value) -> Vec<str> {
@@ -47,7 +50,7 @@ fn members(v: std.json.Value) -> Vec<str> {
 
 fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
 
-priv fn float(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { std.text.show(x.as_f64() ?? 0.0) } else { "0.0" } }
+fn float(v: std.json.Value, key: str, other: f64 = 0.0) -> str { std.text.show(if v.get_view(key) is .Some(x) { x.as_f64() ?? other } else { other }) }
 
 fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
 

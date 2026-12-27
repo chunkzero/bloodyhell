@@ -1,0 +1,75 @@
+namespace bloodyhell.tests
+
+/// What a player was sent of boards, bars and teams this turn.
+priv fn shown(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<str> {
+    let .Some(p) = s.players.get_view(id) else { return [] }
+    let out: Vec<str> = []
+    for i in p.mail {
+        if s.updates[i] is .Display(d) {
+            match d {
+                .Bar { part, .. } => out.push(match part { .Show(_) => "bar", .Hide => "no bar", .Title(t) => t.to_plain(), .Health(_) => "health", .Style(_) => "style" }),
+                .Board { part, .. } => out.push(match part { .Show { .. } => "board", .Hide => "no board", .Look { .. } => "look", .Line { owner, .. } => "line $owner", .DropLine { owner } => "drop $owner" }),
+                .Team { part, names, .. } => out.push("${match part { .Show(_) => "team", .Hide => "no team", .Look(_) => "look", .Join => "join", .Leave => "leave" }} ${std.text.join(names, ",")}"),
+                .Weather { rain, .. } => out.push("rain ${(rain * 100.0).round().to_i32()}"),
+                _ => (),
+            }
+        }
+    }
+    out
+}
+
+test "bars, boards and teams send what changed to those who see them" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", mc.name_uuid("a")) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", mc.name_uuid("b")) ?? NOBODY
+    s.clear()
+    let bar = s.add_bar(bloodyhell.BossBar { title: mc.Text.of("one") })
+    s.show_bar(bar, [a, NOBODY])
+    s.show_bar(bar, [a])
+    let _ = s.edit_bar(bar) { x => x.health = 0.5 }
+    let _ = s.edit_bar(bar) { x => x.title = mc.Text.of("two") }
+    let _ = s.edit_bar(bar) { x => () }
+    s.remove_bar(bar)
+    assert shown(s, a) == ["bar", "health", "two", "no bar"] && shown(s, b).is_empty()
+    s.clear()
+    let board = s.add_board(bloodyhell.Board { title: mc.Text.of("points") })
+    let _ = s.set_lines(board, [mc.Text.of("x"), mc.Text.of("y")])
+    s.show_board(board, [a, b])
+    let _ = s.set_lines(board, [mc.Text.of("x"), mc.Text.of("z")])
+    let _ = s.set_lines(board, [mc.Text.of("x")])
+    let other = s.add_board(bloodyhell.Board { title: mc.Text.of("other") })
+    s.show_board(other, [b])
+    assert shown(s, a) == ["board", "line 1", "drop 1"]
+    assert shown(s, b) == ["board", "line 1", "drop 1", "no board", "board"]
+    s.clear()
+    let team = s.add_team(bloodyhell.Team { members: [a] })
+    s.show_team(team, [a, b])
+    let _ = s.edit_team(team) { t => t.members.push(b) }
+    let _ = s.edit_team(team) { t => t.color = .Some(0xff0000) }
+    s.leave(mut g, b)
+    assert shown(s, a) == ["team a", "join b", "look a,b", "leave b"]
+}
+
+test "the border holds players in, weather changes over time and time passes at its rate" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Bedrock, "a", mc.name_uuid("a")) ?? NOBODY
+    load(mut s, mut g)
+    s.set_border(g.world, .Some(bloodyhell.Border { size: 10.0 }))
+    s.resize_border(g.world, 20.0, 10)
+    s.moved(a, mc.Pos.new(6.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    assert seen(s, a) == ["other", "other", "teleport"]
+    for _ in 0..9u64 { s.tick(mut g) }
+    s.clear()
+    s.moved(a, mc.Pos.new(9.9, 1.0, 0.5), true)
+    s.set_weather(g.world, 1.0, 0.0, 4)
+    s.set_time(g.world, 100, 0.25)
+    for _ in 0..8u64 { s.tick(mut g) }
+    assert shown(s, a) == ["rain 25", "rain 50", "rain 75", "rain 100"]
+    let w = s.worlds.get(g.world)?
+    assert w.time == 102
+    let e = s.entities.get(a)?
+    assert e.pos.at.x == 9.9
+}

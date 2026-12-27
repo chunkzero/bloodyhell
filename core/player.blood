@@ -17,6 +17,8 @@ pub struct Player {
     pub held: u32 = 0
     /// The inventory they look at.
     pub open: Option<InventoryId> = .None
+    pub listing: Listing = Listing {}
+    pub skin: Skin = Skin {}
     /// Whether they are in a world. Nothing is sent to them before.
     pub entered: bool = false
     /// The words in commands' `needs` they may use.
@@ -80,6 +82,7 @@ pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
         s.remove_entity(id)
         s.post(s.everyone(), .ListRemove { player: id, uuid })
     }
+    s.forget_boards(id)
     let _ = s.players.remove(id)
 }
 
@@ -103,6 +106,7 @@ pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
         for other in s.everyone() { if other != id && s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
         s.post(s.everyone(), .ListAdd { player: id })
     }
+    s.show_sky(id, world)
     s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at, epoch })
     s.look_from(id, at.at.block().chunk())
 }
