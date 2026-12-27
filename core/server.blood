@@ -118,7 +118,7 @@ pub enum Update {
     /// A slot of the inventory they have open.
     Item { inventory: InventoryId, index: u32 }
     Status { inventory: InventoryId }
-    Mode { mode: GameMode }
+    Mode { player: EntityId, mode: GameMode }
     Say { text: mc.Text }
     ActionBar { text: mc.Text }
     Display(Display)

@@ -105,7 +105,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
             l.send(java.wire.server.GameEvent { event: .LevelChunksLoadStart })
         }
         .Teleport { at } => l.teleport(at),
-        .Mode { mode: m } => {
+        .Mode { player, mode: m } => if player == id {
             l.send(java.wire.server.GameEvent { event: .ChangeGameMode, value: mode_id(m) })
             l.send(abilities(s, id))
         }
@@ -152,6 +152,7 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .DropChunk { at } => put(mut o, java.wire.server.ForgetLevelChunk { z: at.z, x: at.x }),
         .Block { at, block } => put(mut o, java.wire.server.BlockUpdate { pos: wire_pos(at), state: block.id.to_i32() }),
         .ListAdd { player } => put_listed(mut o, s, player),
+        .Mode { player, .. } => if s.players.get_view(player) is .Some(p) { put_info(mut o, java.wire.PlayerParts { game_mode: true }, p.uuid, p.name, p.mode, p.skin, p.listing) },
         .ListRemove { uuid, .. } => put(mut o, java.wire.server.PlayerInfoRemove { players: [uuid] }),
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
@@ -196,7 +197,7 @@ priv fn encode(mut o: std.bytes.Bytes, s: bloodyhell.Server, u: bloodyhell.Updat
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, .None) },
         .Message { channel, data } => put(mut o, java.wire.server.CustomPayload { channel: channel.clone(), data: data.clone() }),
-        .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } | .Correct { .. }
+        .Enter { .. } | .Teleport { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } | .Correct { .. }
             | .Abilities | .Permission | .Experience => (),
     }
 }

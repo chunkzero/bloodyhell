@@ -223,12 +223,15 @@ pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) {
 }
 
 pub fn Server.set_mode(mut s: Server, id: EntityId, mode: GameMode) {
+    let watches = false
     let _ = s.players.modify(id) { p =>
+        watches = p.camera.is_some() && !(mode is .Spectator)
         p.mode = mode
         p.abilities = Abilities { fly_speed: p.abilities.fly_speed, view_scale: p.abilities.view_scale, ..mode.abilities() }
         p.flying = mode is .Spectator || (p.flying && p.abilities.may_fly)
     }
-    s.post([id], .Mode { mode })
+    if watches { s.spectate(id, .None) }
+    s.post(s.everyone(), .Mode { player: id, mode })
 }
 
 pub fn Server.set_abilities(mut s: Server, id: EntityId, abilities: Abilities) {

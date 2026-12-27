@@ -124,3 +124,14 @@ test "a client that is away gets nothing, not even moves" {
     k.turn()
     assert k.got(a).is_empty() && k.got(b).any { u => u is .Move { entity, .. } && entity == one }
 }
+
+test "everyone hears of a new mode, and only spectators look through others" {
+    let (k, a, b) = hall()
+    k.server.set_mode(a, .Spectator)
+    k.server.spectate(a, .Some(b))
+    k.turn()
+    let _ = k.got(a)
+    k.server.set_mode(a, .Survival)
+    assert k.server.players.get(a)?.camera.is_none() && k.got(a).any { u => u is .Camera { entity } && entity == a }
+    assert k.got(b).any { u => u is .Mode { .. } }
+}
