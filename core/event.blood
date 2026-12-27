@@ -26,6 +26,8 @@ pub enum Event {
     /// A player is typing a value marked `ask`. Answer with `Server.suggest`. `line` is what they typed so far; for
     /// Bedrock players, who are asked for ahead of time, it ends before the value.
     Suggest { player: EntityId, field: str, line: str }
+    /// A form was answered with `line`. Read it like a command's; unlike one, they can't type it themselves.
+    Form { player: EntityId, line: str }
     /// Once a tick at most. `Deny` puts them back.
     Move { player: EntityId, from: mc.Pos, to: mc.Pos }
     Break { player: EntityId, at: mc.BlockPos, block: mc.Block }

@@ -60,6 +60,9 @@ pub enum Update {
     Commands { words: Vec<Word> }
     /// What came of their command.
     Answer { text: mc.Text, ok: bool }
+    /// `number` tells its answer from those to earlier ones.
+    Form { number: u32, form: Form }
+    CloseForm
     Kick { why: mc.Text }
     /// A packet of one edition, already encoded. The other edition skips it.
     Raw { edition: Edition, bytes: Vec<u8> }
@@ -78,6 +81,7 @@ pub fn Server.clear(mut s: Server) {
     s.updates.clear()
     let ps = s.players.values_view_mut()
     for p in mut ps { p.mail.clear() }
+    s.outcome = Outcome { ok: true, answers: [] }
 }
 
 pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }

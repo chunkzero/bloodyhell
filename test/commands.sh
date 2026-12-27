@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Types commands in examples/commands with a Java and a Bedrock client at once. Both are independent of our own
+# Types commands and fills in forms in examples/commands with a Java and a Bedrock client at once. Both are independent of our own
 # packet code, and the Java one checks lines with Mojang's own command parser. Needs ports 25630 and 25631.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -75,6 +75,26 @@ act java 'command warp go shop';                expect java '"teleported".*"x":3
 act java 'command sudo give @a dirt';           expect java 'The server did it: 1'
 act java 'command sudo nothing';                expect java 'The server failed: 1'
 act bedrock 'command countdown 2s';             expect bedrock '2\.\.\.'; expect bedrock '1\.\.\.'; expect bedrock 'Go!'
+
+# The same form in both editions; what it says is read like a command.
+act java 'command shop';                        expect java '"dialog","title":"Shop","inputs":\["i0=.*1.*","i1=5.0f","i2=1b","i3=.*for you.*"\],"buttons":\["Buy","Sell","Leave"\]'
+act java 'press 0 {i1:7f,i3:"a \"b\" \\\\"}';      expect java 'Bought 7 diamond, wrapped: true, note: a .*b.* '
+act java 'command shop';                        expect java '"dialog"'
+act java 'press 2';                             expect java 'Come back soon'
+act java 'command shop';                        expect java '"dialog"'
+act java 'press 1 {i1:65f}'; act java 'press 0'; act java 'command warp go nowhere'; expect java 'There is no warp nowhere'
+act bedrock 'command shop';                     expect bedrock '"type":"custom_form".*"event":"form","id":1'
+act bedrock 'form 1 busy';                      expect bedrock '"event":"form","id":2'
+act bedrock 'form 2 [null,0,12,false,"hi there",0]'; expect bedrock 'Bought 12 stone, wrapped: false, note: hi there'
+act bedrock 'command shop';                     expect bedrock '"event":"form","id":3'
+act bedrock 'form 3 close';                     expect bedrock 'Come back soon'
+act java 'command menu';                        expect java '"title":"Warps","inputs":\[\],"buttons":\["spawn","shop"\]'
+act java 'press 0';                             expect java '"teleported".*"x":0.5'
+act bedrock 'command menu';                     expect bedrock '"type":"form".*"event":"form","id":4'
+act bedrock 'form 4 1';                         expect bedrock '"teleported"'
+act bedrock 'command shop';                     expect bedrock '"event":"form","id":5'
+act java 'command close';                       expect bedrock '"form_closed"'; expect java '"dialog_closed"'
+if grep -hE 'Sold|Bought 5' "$work"/*.log; then die 'an answer that is out of range or late was taken'; fi
 
 act bedrock 'quit'; act java 'quit';            expect java '"reason":"quit"'
 cat "$work/host.log"

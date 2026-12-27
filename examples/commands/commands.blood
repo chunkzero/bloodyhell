@@ -1,4 +1,4 @@
-/// Commands and timers. `test/commands.sh` plays it with both editions.
+/// Commands, timers and forms. `test/commands.sh` plays it with both editions.
 namespace commands
 
 @derive(bloodyhell.Arg)
@@ -19,6 +19,12 @@ enum Cmd {
     Countdown { from: bloodyhell.Ticks }
     /// Picks one of some items.
     Pick { items: Vec<mc.Item> }
+    /// Opens a form that gives items.
+    Shop
+    /// Lists the warps as buttons.
+    Menu
+    /// Closes everyone's form.
+    Close
     /// Runs a command as the server.
     Sudo { @bloodyhell.Arg(rest: true) line: str }
 }
@@ -29,6 +35,15 @@ enum Warp {
     Go { @bloodyhell.Arg(ask: true) name: str }
     @bloodyhell.Arg(alias: "delete")
     Remove { @bloodyhell.Arg(ask: true) name: str }
+}
+
+/// What the forms say.
+@derive(bloodyhell.Arg)
+enum Picked {
+    Buy { item: mc.Item, count: u32, wrapped: bool, note: str }
+    Sell { item: mc.Item, count: u32, wrapped: bool, note: str }
+    Leave
+    Go { name: str }
 }
 
 enum Later { Count { player: bloodyhell.EntityId, left: u64 } }
@@ -59,6 +74,7 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             if s.parse<Cmd>(player, line) is .Some(c) { g.run(mut s, player, c) }
             return .Deny
         }
+        .Form { player, line } => if s.parse<Picked>(player, line) is .Some(p) { g.picked(mut s, player, p) },
         .Suggest { .. } => s.suggest(g.warps.keys()),
         _ => (),
     }
@@ -80,6 +96,11 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
         .Trust { who: p, on } => if on { s.allow(p.id, "builder") } else { s.disallow(p.id, "builder") },
         .Countdown { from } => g.count(mut s, who, from.count.to_u64() / 20),
         .Pick { items } => s.answer(who, mc.Text.of("Picked ${items[s.ticks % items.len()].name()} of ${items.len()}")),
+        .Shop => s.show_form(who, shop()),
+        .Menu => s.show_form(who, bloodyhell.Form {
+            title: mc.Text.of("Warps"), body: [mc.Text.of("Where to?")], buttons: [bloodyhell.Button.of(w, "go $w") for w in g.warps.keys()],
+        }),
+        .Close => for id in s.everyone() { s.close_form(id) },
         .Sudo { line } => {
             let out = s.command(mut g, bloodyhell.CONSOLE, line)
             s.answer(who, mc.Text.of(if out.ok { "The server did it: ${out.answers.len()}" } else { "The server failed: ${out.answers.len()}" }))
@@ -104,6 +125,30 @@ fn Game.warp(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, w:
             let _ = g.warps.remove(name)
             s.refresh_commands(s.everyone())
         }
+    }
+}
+
+fn shop() -> bloodyhell.Form {
+    bloodyhell.Form {
+        title: mc.Text.of("Shop").colored(0x55ff55),
+        body: [mc.Text.of("What will it be?")],
+        inputs: [
+            bloodyhell.Input.of("Item", .Choice { options: [bloodyhell.Button.of("A stone", "stone"), bloodyhell.Button.of("A diamond", "diamond")], chosen: 1 }),
+            bloodyhell.Input.of("Count", .Slider { min: 1.0, max: 64.0, value: .Some(5.0) }),
+            bloodyhell.Input.of("Wrapped", .Toggle { on: true }),
+            bloodyhell.Input.of("Note", .Text { value: "for you", limit: 20 }),
+        ],
+        buttons: [bloodyhell.Button.of("Buy", "buy"), bloodyhell.Button.of("Sell", "sell")],
+        leave: .Some(bloodyhell.Button.of("Leave", "leave")),
+    }
+}
+
+fn Game.picked(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, p: Picked) {
+    match p {
+        .Go { name } => g.warp(mut s, who, .Go { name: name.clone() }),
+        .Buy { item, count, wrapped, note } => s.answer(who, mc.Text.of("Bought $count ${item.name()}, wrapped: $wrapped, note: $note")),
+        .Sell { item, count, .. } => s.answer(who, mc.Text.of("Sold $count ${item.name()}")),
+        .Leave => s.answer(who, mc.Text.of("Come back soon")),
     }
 }
 

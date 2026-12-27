@@ -104,6 +104,8 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .Swing { entity } => add(mut o, bedrock.wire.packet.Animate { runtime_id: entity.raw.to_u64() }),
         .Say { text } => add(mut o, bedrock.wire.packet.Text { body: .Message { message: text.to_legacy() } }),
         .ActionBar { text } => add(mut o, bedrock.wire.packet.Text { body: .Message { kind: .Tip, message: text.to_legacy() } }),
+        .Form { number, form } => add(mut o, bedrock.wire.packet.ModalFormRequest { id: number, json: std.bytes.of_str(form_json(form)).clone() }),
+        .CloseForm => add(mut o, bedrock.wire.packet.ClientboundCloseForm {}),
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
         .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } => (),

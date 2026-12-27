@@ -20,6 +20,9 @@ pub struct Player {
     allowed: Vec<str> = []
     /// Whether they were sent the commands they have now.
     listed: bool = false
+    /// The form they have yet to answer, and how many they were shown.
+    pub form: Option<Form> = .None
+    pub forms: u32 = 0
     /// Why they can't join, if someone kicked them before they were in.
     refused: mc.Text = mc.Text { text: "Disconnected" }
     /// How far they see, in chunks.

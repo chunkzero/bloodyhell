@@ -27,7 +27,7 @@ enum Cmd {
     Small { @bloodyhell.Arg(max: 10) n: i32, x: f64 = 0.5, effect: mc.Effect = mc.effect.SPEED }
 }
 
-struct Game { world: bloodyhell.WorldId, ran: Vec<Cmd> = [] }
+struct Game { world: bloodyhell.WorldId, ran: Vec<Cmd> = [], filled: str = "" }
 
 impl bloodyhell.Game for Game {
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
@@ -40,6 +40,7 @@ impl bloodyhell.Game for Game {
                 }
                 return .Deny
             }
+            .Form { line, .. } => g.filled = line.clone(),
             .Suggest { field, line, .. } => s.suggest(["spawn", "shop", "${field}:$line"]),
             _ => (),
         }
@@ -197,4 +198,40 @@ test "any line is survived" {
         s.clear()
     }
     assert s.players.len() == 2
+}
+
+test "a form is answered once, with what it offers" {
+    let (s, g) = start()
+    let form = bloodyhell.Form {
+        title: mc.Text.of("Warps"),
+        inputs: [
+            bloodyhell.Input.of("Name", .Text { limit: 9 }), bloodyhell.Input.of("Far", .Toggle {}),
+            bloodyhell.Input.of("Steps", .Slider { min: 0.5, max: 4.0, step: 0.5 }),
+            bloodyhell.Input.of("Where", .Choice { options: [bloodyhell.Button.of("Here", "~ ~ ~"), bloodyhell.Button.of("There", "1 2 3")] }),
+        ],
+        buttons: [bloodyhell.Button.of("Set", "set")], leave: .Some(bloodyhell.Button.of("Leave", "leave")),
+    }
+    let number: u32 = 0
+    for (button, values, want) in [
+        (0u64, ["a \"b\\", "true", "2", "1"], "set \"a \\\"b\\\\\" true 2 1 2 3"), (0, ["", "false", "0.5", "0"], "set \"\" false 0.5 ~ ~ ~"),
+        (1, ["", "", "", ""], "leave"), (2, ["", "false", "1", "0"], ""), (0, ["1234567890", "false", "1", "0"], ""), (0, ["", "yes", "1", "0"], ""),
+        (0, ["", "false", "4.5", "0"], ""), (0, ["", "false", "NaN", "0"], ""), (0, ["", "false", "1", "2"], ""),
+    ] {
+        s.show_form(ANN, form)
+        number += 1
+        g.filled = ""
+        s.fill_form(mut g, ANN, number - 1, 1, [])
+        assert g.filled == ""
+        s.fill_form(mut g, ANN, number, button, [v.clone() for v in values])
+        assert g.filled == want
+        g.filled = ""
+        s.fill_form(mut g, ANN, number, 1, [])
+        assert g.filled == ""
+    }
+    s.show_form(ANN, form)
+    s.fill_form(mut g, ANN, number + 1, 0, ["", "true"])
+    s.show_form(ANN, form)
+    s.close_form(ANN)
+    s.fill_form(mut g, ANN, number + 2, 1, [])
+    assert g.filled == ""
 }

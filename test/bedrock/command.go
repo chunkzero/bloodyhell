@@ -118,10 +118,12 @@ func (b *bot) command(verb, rest string) error {
 		response := &packet.ModalFormResponse{FormID: uint32(form)}
 		if answer == "close" {
 			response.CancelReason = protocol.Option[uint8](packet.ModalFormCancelReasonUserClosed)
+		} else if answer == "busy" {
+			response.CancelReason = protocol.Option[uint8](packet.ModalFormCancelReasonUserBusy)
 		} else if json.Valid([]byte(answer)) {
 			response.ResponseData = protocol.Option([]byte(answer))
 		} else {
-			return errors.New("expected JSON or close")
+			return errors.New("expected JSON, close or busy")
 		}
 		b.send(response)
 	default:

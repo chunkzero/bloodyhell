@@ -34,6 +34,7 @@ Commands on stdin, one per line. Those that act in the world wait until the bot 
 | `chat text`, `command text` | command without the slash |
 | `suggest text` | asks the server to complete a command, like Tab |
 | `check text` | whether the client's own parser takes a command, or shows it in red |
+| `press button {i0:1b}` | presses a button of the open dialog, by its place, the one of Escape last. Inputs keep what they start with unless given |
 | `break x y z` | waits for the bare-hand time in survival |
 | `place x y z face` | uses the held item on that face of the block |
 | `hold slot` | 0 to 8 |
@@ -58,7 +59,8 @@ Events on stdout, one JSON object per line with an `event` field:
 | `entity_data` | `id data` |
 | `commands` | `usage`: every way to write the commands the server sent |
 | `suggestions` | `start length texts`; the slash is at 0 |
-| `checked` | `line result`; `NO_ISSUES` if the client takes it |
+| `dialog`, `dialog_closed` | `title inputs buttons` |
+| `checked` | `line result why`; `NO_ISSUES` if the client takes it |
 | `chunk`, `chunk_unloaded` | `x z` |
 | `block_change` | `x y z state` |
 | `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |

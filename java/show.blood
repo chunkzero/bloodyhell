@@ -109,6 +109,8 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
         .Commands { words } => put(mut o, command_tree(words)),
         .Answer { text, .. } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
+        .Form { number, form } => put(mut o, java.wire.server.ShowDialog { dialog: .Inline(dialog(number, form)) }),
+        .CloseForm => put(mut o, java.wire.server.ClearDialog {}),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
         .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } => (),

@@ -23,13 +23,18 @@ import net.minecraft.network.protocol.configuration.*;
 import net.minecraft.network.protocol.cookie.*;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.network.protocol.login.*;
+import net.minecraft.nbt.*;
 import net.minecraft.resources.*;
+import net.minecraft.server.dialog.*;
+import net.minecraft.server.dialog.action.Action;
+import net.minecraft.server.dialog.input.*;
 import net.minecraft.server.level.*;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.util.crypto.*;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.*;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -66,6 +71,7 @@ final class Bot extends Link {
     private PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, -180, 0);
     private final Queue<PositionMoveRotation> moves = new ArrayDeque<>();
     private int ticksSinceMove, sequence;
+    private Dialog dialog;
     private boolean loaded, chunksStarted;
     private int loadingTicks;
     private BlockPos breaking;
@@ -138,6 +144,15 @@ final class Bot extends Link {
             }
             case ClientboundCommandSuggestionsPacket p -> Peer.emit("suggestions", "start", p.start(), "length", p.length(),
                     "texts", p.suggestions().stream().map(ClientboundCommandSuggestionsPacket.Entry::text).toList());
+            case ClientboundShowDialogPacket p -> {
+                dialog = p.dialog().value();
+                Peer.emit("dialog", "title", dialog.common().title().getString(), "inputs", dialog.common().inputs().stream().map(i -> i.key() + "=" + initial(i.control())).toList(),
+                        "buttons", buttons().stream().map(b -> b.button().label().getString()).toList());
+            }
+            case ClientboundClearDialogPacket _ -> {
+                dialog = null;
+                Peer.emit("dialog_closed");
+            }
             case ClientboundResourcePackPushPacket p -> {
                 // Nothing is downloaded; the answers are those of a player who accepts.
                 for (var action : List.of(ServerboundResourcePackPacket.Action.ACCEPTED, ServerboundResourcePackPacket.Action.DOWNLOADED, ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED))
@@ -439,6 +454,41 @@ final class Bot extends Link {
         }
     }
 
+    /** The buttons of the open dialog, the one Escape presses last. */
+    private List<ActionButton> buttons() {
+        var all = new ArrayList<ActionButton>();
+        if (dialog instanceof MultiActionDialog d) {
+            all.addAll(d.actions());
+            d.exitAction().ifPresent(all::add);
+        } else if (dialog instanceof NoticeDialog d) all.add(d.action());
+        return all;
+    }
+
+    private static Tag initial(InputControl control) {
+        return switch (control) {
+            case BooleanInput i -> ByteTag.valueOf(i.initial());
+            case NumberRangeInput i -> FloatTag.valueOf(i.rangeInfo().initial().orElse(i.rangeInfo().start()));
+            case SingleOptionInput i -> StringTag.valueOf(i.initial().orElse(i.entries().getFirst()).id());
+            case TextInput i -> StringTag.valueOf(i.initial());
+            default -> throw new IllegalArgumentException("Unknown input " + control);
+        };
+    }
+
+    /** Presses a button of the dialog with its inputs as they are, but for those in {@code changes}, a compound. */
+    private void press(int button, String changes) throws Exception {
+        var changed = changes.isEmpty() ? new CompoundTag() : TagParser.parseCompoundFully(changes);
+        var values = new HashMap<String, Action.ValueGetter>();
+        for (net.minecraft.server.dialog.Input input : dialog.common().inputs()) {
+            Tag value = changed.contains(input.key()) ? changed.get(input.key()) : initial(input.control());
+            values.put(input.key(), new Action.ValueGetter() {
+                @Override public String asTemplateSubstitution() { return value.toString(); }
+                @Override public Tag asTag() { return value; }
+            });
+        }
+        var event = buttons().get(button).action().flatMap(a -> a.createAction(values));
+        if (event.orElse(null) instanceof ClickEvent.Custom c) send(new ServerboundCustomClickActionPacket(c.id(), c.payload()));
+    }
+
     private void quit() {
         channel.eventLoop().execute(() -> {
             quitting = true;
@@ -459,6 +509,7 @@ final class Bot extends Link {
                 case "suggest" -> send(new ServerboundCommandSuggestionPacket(++sequence, "/" + rest));
                 case "check" -> Peer.emit("checked", "line", rest, "result", commands.verifyCommand(rest, suggestionContext(), suggestionContext()).name(),
                         "why", commands.parse(rest, suggestionContext()).parseResults().getExceptions().values().stream().map(Peer::causes).toList());
+                case "press" -> press(Integer.parseInt(args[0]), rest.substring(args[0].length()).strip());
                 case "break" -> startBreaking(position(args));
                 case "place" -> {
                     Direction face = Objects.requireNonNull(Direction.byName(args[3]), "face must be up, down, north, south, east or west");

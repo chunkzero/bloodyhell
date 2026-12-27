@@ -347,6 +347,8 @@ func (b *bot) handle(pk packet.Packet) error {
 			messages = append(messages, fields{"success": m.Success, "message": m.Message, "parameters": m.Parameters})
 		}
 		emit("command_output", fields{"successCount": pk.SuccessCount, "messages": messages})
+	case *packet.ClientBoundCloseForm:
+		emit("form_closed", nil)
 	case *packet.ModalFormRequest:
 		if !json.Valid(pk.FormData) {
 			return fmt.Errorf("ModalFormRequest: form %d is not valid JSON", pk.FormID)

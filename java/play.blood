@@ -15,6 +15,7 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .Chat(c) => s.chat(mut g, id, c.message),
         .ChatCommand(c) => { let _ = s.command(mut g, id, c.command) }
         .ChatCommandSigned(c) => { let _ = s.command(mut g, id, c.command) }
+        .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
         .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
             // Creative players break at once and never say they finished.
