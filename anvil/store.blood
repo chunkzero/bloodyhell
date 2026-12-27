@@ -1,0 +1,73 @@
+/// A world's chunks between its game and its files. `Game.on` can't wait for a disk, so it notes what is needed and what
+/// leaves, and `Store.sync` does the work once a turn.
+namespace anvil
+
+pub struct Store {
+    pub world: bloodyhell.WorldId
+    /// The folder with the region files.
+    pub dir: str
+    wanted: Vec<mc.ChunkPos> = []
+    /// Until they are safely written.
+    leaving: Map<mc.ChunkPos, mc.Nbt> = Map.new()
+    /// The tick in which to try again after an error.
+    pause: u64 = 0
+}
+
+/// For `Event.NeedChunk`.
+pub fn Store.want(mut t: Store, at: mc.ChunkPos) { t.wanted.push(at) }
+
+/// For `Event.Unload`, in a world with `keep_edited` off: keeps a chunk to write if anything was built in it.
+pub fn Store.keep(mut t: Store, s: bloodyhell.Server, at: mc.ChunkPos) {
+    if s.chunk(t.world, at) is .Some(c) && c.is_edited() {
+        let lit = if s.worlds.get_view(s.source(t.world)) is .Some(w) { w.is_lit() } else { false }
+        t.leaving.insert(at, from_chunk(c, at, Shape.of(s, t.world), lit))
+    }
+}
+
+/// Keeps all loaded chunks in which anything was built. Call it now and then and before the server stops, and `sync` after.
+pub fn Store.keep_all(mut t: Store, s: bloodyhell.Server) {
+    let .Some(w) = s.worlds.get_view(s.source(t.world)) else { return }
+    for at in w.loaded() { t.keep(s, at) }
+}
+
+/// Writes what was kept, then gives the world the chunks it waits for. Where there is no chunk it gives what `blank` makes.
+/// Returns what went wrong: chunks that couldn't be written are kept and tried again, and those that couldn't be read are
+/// left out, so that nobody builds over them.
+pub fn Store.sync(mut t: Store, mut s: bloodyhell.Server, rename: fn(str) -> str, blank: mc.ChunkPos -> bloodyhell.Chunk) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let wrong: Vec<str> = []
+    if !t.leaving.is_empty() && s.ticks >= t.pause {
+        let all: Vec<(mc.ChunkPos, mc.Nbt)> = []
+        t.leaving.for_each { at, n => all.push((at, n.clone())) }
+        try {
+            write(t.dir, all)?
+            t.leaving.clear()
+        } catch { std.sys.IoError { path, kind } => {
+            wrong.push("$path: ${kind.message()}")
+            t.pause = s.ticks + 100
+        } }
+    }
+    let wanted = std.mem.take(mut t.wanted)
+    if wanted.is_empty() { return wrong }
+    let shape = Shape.of(s, t.world)
+    let (dir, leaving) = (t.dir.clone(), t.leaving.clone())
+    let got = std.tasks.par_map(wanted, { at => load(dir, at, leaving.get_cloned(at), shape, same) })
+    for i in 0..wanted.len() {
+        let at = wanted[i]
+        // Functions can't be handed to the workers, so what may need `rename` is done again here.
+        match if got[i].is_ok() { got[i].clone() } else { load(dir, at, leaving.get_cloned(at), shape, rename) } {
+            .Ok(c) => s.set_chunk(t.world, at, c ?? blank(at)),
+            .Err(why) => wrong.push("chunk ${at.x} ${at.z}: $why"),
+        }
+    }
+    wrong
+}
+
+priv fn load(dir: str, at: mc.ChunkPos, kept: Option<mc.Nbt>, shape: Shape, rename: fn(str) -> str) -> std.Result<Option<bloodyhell.Chunk>, str> needs { std.sys.Fs } {
+    try {
+        let n = kept ?? (read(dir, at)?) ?? return .Ok(.None)
+        .Ok(.Some(to_chunk(n, shape, rename)?))
+    } catch {
+        std.sys.IoError { path, kind } => .Err("$path: ${kind.message()}"),
+        e => .Err("$e"),
+    }
+}

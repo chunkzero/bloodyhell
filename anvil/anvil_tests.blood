@@ -1,0 +1,265 @@
+/// Our own files, and damaged ones. `test/anvil.sh` compares with vanilla.
+namespace anvil
+
+fn next(mut seed: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    seed >> 33
+}
+
+/// A chunk with a bit of all there is. The more `kinds` of blocks, the bigger it gets.
+fn sample(at: mc.ChunkPos, kinds: u64, seed: u64) -> mc.Nbt {
+    let r = seed
+    let c = bloodyhell.Chunk.blank()
+    c.fill(0, 40, mc.block.STONE)
+    c.sections[3] = bloodyhell.Section.of(Vec.from_fn(4096) { _ => (next(mut r) % kinds + 1).to_u16() })
+    c.sections[3].set_biomes(Vec.from_fn(4096) { _ => (next(mut r) % 3).to_u16() })
+    c.set(1, 70, 2, mc.block.CHEST)
+    c.nbt.insert(bloodyhell.Chunk.place(1, 70, 2), .Compound([("CustomName", .Str("full of $seed"))]))
+    c.light = [bloodyhell.Light { sky: bloodyhell.Glow.of(Vec.filled(2048, if i > 6 { 255 } else { i.to_u8() })), block: bloodyhell.Glow.of(Vec.filled(2048, 3)) } for i in 0..24u64]
+    c.data = .Compound([("InhabitedTime", .Long(seed.cast_signed()))])
+    from_chunk(c, at, Shape {}, true)
+}
+
+/// Whether the folder has just this.
+fn has(dir: str, at: mc.ChunkPos, want: mc.Nbt) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Error } { read(dir, at)? == .Some(want.clone()) }
+
+test "chunks come back as they were, whatever packs them" {
+    let shape = Shape {}
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        for how in [Compression.Gzip, .Zlib, .Plain, .Lz4] {
+            let all: Vec<(mc.ChunkPos, mc.Nbt)> = []
+            for (x, z) in [(0i32, 0i32), (31, 31), (-1, -1), (-33, 40)] { all.push((mc.ChunkPos { x, z }, sample(mc.ChunkPos { x, z }, 300, x.to_i64().cast_unsigned()))) }
+            write("/w", all, how)?
+            for (at, n) in all {
+                assert has("/w", at, n)?
+                // The first time palettes may get another order.
+                let again = from_chunk(to_chunk(n, shape, same)?, at, shape, true)
+                assert from_chunk(to_chunk(again, shape, same)?, at, shape, true) == again
+                assert again.get_view("InhabitedTime") == n.get_view("InhabitedTime") && again.get_view("block_entities") == n.get_view("block_entities")
+            }
+            assert list("/w")?.len() == 4
+        }
+        assert read("/w", mc.ChunkPos { x: 5, z: 5 })? == .None && read("/w", mc.ChunkPos { x: 500, z: 5 })? == .None
+    }
+}
+
+test "chunks grow, shrink and move out without harm to others, and the file doesn't grow forever" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let now: Map<mc.ChunkPos, mc.Nbt> = Map.new()
+        let seed: u64 = 1
+        for round in 0..60u64 {
+            let batch: Vec<(mc.ChunkPos, mc.Nbt)> = []
+            for i in 0..3i32 {
+                let at = mc.ChunkPos { x: ((next(mut seed) % 4).to_i32() * 3 + i), z: 7 }
+                let n = sample(at, 1 + next(mut seed) % 2000, seed)
+                now.insert(at, n.clone())
+                batch.push((at, n))
+            }
+            write("/w", batch, .Plain)?
+            for (at, n) in now.entries() { assert has("/w", at, n)? }
+        }
+        assert std.sys.Fs.stat("/w/r.0.0.mca")?.len < 4_000_000
+        // Over 1 MiB it gets a file of its own, until it is small again.
+        let at = mc.ChunkPos { x: 3, z: 7 }
+        let big: mc.Nbt = .Compound([("noise", .Bytes(Vec.from_fn(1_100_000) { _ => (next(mut seed) & 255).to_u8() }))])
+        write("/w", [(at, big.clone())])?
+        assert std.sys.Fs.exists("/w/c.3.7.mcc")? && has("/w", at, big)?
+        write("/w", [(at, sample(at, 9, 9))])?
+        assert !std.sys.Fs.exists("/w/c.3.7.mcc")? && has("/w", at, sample(at, 9, 9))?
+    }
+}
+
+const HERE: mc.ChunkPos = mc.ChunkPos { x: 1, z: 1 }
+const THERE: mc.ChunkPos = mc.ChunkPos { x: 2, z: 1 }
+
+/// Two chunks, of which one is written again, bigger.
+layer Overwrite: std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    fn setup() fails { std.sys.IoError } { write("/w", [(HERE, sample(HERE, 5, 1)), (THERE, sample(THERE, 5, 2))])? }
+    fn run() fails { std.sys.IoError } { write("/w", [(HERE, sample(HERE, 900, 3))])? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        try { (has("/w", HERE, sample(HERE, 5, 1))? || has("/w", HERE, sample(HERE, 900, 3))?) && has("/w", THERE, sample(THERE, 5, 2))? } catch { std.sys.IoError { .. } => false, _ => false }
+    }
+}
+
+test "a power loss at any moment leaves the old or the new chunk, and all others" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, Overwrite } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline() && sweep.edges() >= 4 && sweep.passed()
+}
+
+/// What reading a damaged file comes to. All that counts is that it comes back.
+fn survives(dir: str, at: mc.ChunkPos) -> bool needs { std.sys.Fs } {
+    try {
+        let .Some(n) = read(dir, at)? else { return false }
+        let _ = to_chunk(n, Shape {}, same)?
+        true
+    } catch { std.sys.IoError { .. } => false, _ => false }
+}
+
+test "damaged files end in an error, not in a trap" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let seed: u64 = 77
+        let fine: u64 = 0
+        for how in [Compression.Gzip, .Zlib, .Plain, .Lz4] {
+            write("/w", [(HERE, sample(HERE, 40, 1))], how)?
+            let good = std.sys.Fs.read("/w/r.0.0.mca")?
+            std.sys.Fs.remove("/w/r.0.0.mca")?
+            for round in 0..250u64 {
+                let bad = good.clone()
+                match round % 3 {
+                    // Anywhere, in the chunk's first bytes, and in the table.
+                    0 => for _ in 0..1 + round % 5 { bad[next(mut seed) % bad.len()] = (next(mut seed) & 255).to_u8() },
+                    1 => bad[8192 + next(mut seed) % 64] = (next(mut seed) & 255).to_u8(),
+                    _ => bad[33 * 4 + next(mut seed) % 4] = (next(mut seed) & 255).to_u8(),
+                }
+                if round % 7 == 0 { bad.truncate(next(mut seed) % bad.len()) }
+                std.sys.Fs.write("/w/r.0.0.mca", bad)?
+                if survives("/w", HERE) { fine += 1 }
+                let _ = list("/w")?
+                // Others can still be written, and what is damaged replaced.
+                if round % 10 == 0 {
+                    write("/w", [(HERE, sample(HERE, 3, 3))], how)?
+                    assert has("/w", HERE, sample(HERE, 3, 3))?
+                }
+            }
+        }
+        assert fine < 900
+    }
+}
+
+test "bombs and lies" {
+    let zeros = Vec.filled(40_000_000, 0u8)
+    for (kind, how) in [(1u8, Compression.Gzip), (2, .Zlib), (4, .Lz4)] {
+        let raw = pack(zeros, how)
+        let got: Option<Error> = try {
+            let _ = unpack(kind, raw)?
+            .None
+        } catch { e => .Some(e) }
+        assert got is .Some(.Broken(_))
+    }
+    // Lists in lists, and one that says it is long.
+    let deep = std.bytes.Bytes.new()
+    deep.push_bytes([10, 0, 0, 9, 0, 0])
+    for _ in 0..100_000 { deep.push_bytes([9, 0, 0, 0, 1]) }
+    let r = std.bytes.Reader.new(deep)
+    assert mc.get_named_nbt(mut r, .Big) == .None
+    for tag in 0..13u8 {
+        let r = std.bytes.Reader.new([10u8, 0, 0, 9, 0, 0, tag, 127, 255, 255, 255, 0])
+        assert mc.get_named_nbt(mut r, .Big) == .None || tag == 0
+    }
+}
+
+/// Why `to_chunk` refuses a chunk with one entry changed.
+fn refused(key: str, value: mc.Nbt) -> Option<Error> {
+    let .Compound(es) = sample(HERE, 9, 1) else { return .None }
+    let changed: Vec<(str, mc.Nbt)> = [if k == key { (k.clone(), value.clone()) } else { (k.clone(), v.clone()) } for (k, v) in es]
+    try {
+        let _ = to_chunk(.Compound(changed), Shape {}, { n => if n == "minecraft:grass" { "minecraft:short_grass" } else { n.clone() } })?
+        .None
+    } catch { e => .Some(e) }
+}
+
+test "what isn't supported says so" {
+    assert refused("DataVersion", .Int(2730)) is .Some(.Version(2730)) && refused("DataVersion", .Int(9999)) is .Some(.Version(9999))
+    assert refused("DataVersion", .Int(3837)) is .None
+    assert refused("status", .Str("minecraft:features")) is .Some(.Unfinished)
+    for (name, known) in [("minecraft:grass", true), ("minecraft:oak_log[axis=x]", true), ("minecraft:oak_log[axis=w]", false), ("minecraft:no_such_block", false)] {
+        let why = refused("sections", .List([.Compound([("Y", .Byte(0)), ("block_states", .Compound([("palette", .List([.Str(name.clone())]))]))])]))
+        assert if known { why is .None } else { why is .Some(.Unknown(_)) }
+    }
+}
+
+/// Ticks until chunks nobody sees are gone, and saves them.
+fn leave(mut s: bloodyhell.Server, mut store: Store) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let g = Keeper { store: store.clone() }
+    for _ in 0..60 {
+        s.tick(mut g)
+        s.clear()
+    }
+    store = g.store
+}
+
+struct Keeper { store: Store }
+
+impl bloodyhell.Game for Keeper {
+    fn on(mut g: Keeper, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        if e is .Unload { at, .. } { g.store.keep(s, at) }
+        .Allow
+    }
+}
+
+test "a store loads, saves and tries again" {
+    let s = bloodyhell.Server.new()
+    let w = s.add_world(bloodyhell.World { unload_after: 20, keep_edited: false })
+    let store = Store { world: w, dir: "/w" }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        write("/w", [(HERE, sample(HERE, 9, 1))])?
+        store.want(HERE)
+        store.want(THERE)
+        assert store.sync(mut s, same, { _ => bloodyhell.Chunk.blank() }).is_empty()
+        let block = mc.BlockPos.new(17, 6, 18)
+        assert s.block(w, block) == mc.block.CHEST && s.block(w, mc.BlockPos.new(33, 6, 18)) == mc.block.AIR
+        assert s.set_block(w, block, mc.block.GLOWSTONE)
+        leave(mut s, mut store)
+        assert s.chunk(w, HERE) is .None && s.chunk(w, THERE) is .None
+        // The disk fails, and the chunk is still there for who comes back.
+        std.sys.Fs.write("/file", [1u8])?
+        store.dir = "/file/w"
+        assert store.sync(mut s, same, { _ => bloodyhell.Chunk.blank() }).len() == 1
+        store.want(HERE)
+        let _ = store.sync(mut s, same, { _ => bloodyhell.Chunk.blank() })
+        assert s.block(w, block) == mc.block.GLOWSTONE
+        store.dir = "/w"
+        leave(mut s, mut store)
+        leave(mut s, mut store)
+        assert store.sync(mut s, same, { _ => bloodyhell.Chunk.blank() }).is_empty()
+        let .Some(n) = read("/w", HERE)? else { assert false }
+        assert to_chunk(n, Shape {}, same)?.get(1, 70, 2) == mc.block.GLOWSTONE
+        // Only what was built on is written.
+        assert list("/w")?.len() == 1
+    }
+}
+
+/// A world of one section with two blocks, a sign's text and light.
+fn small_polar() -> Vec<u8> {
+    let o = std.bytes.Bytes.new()
+    o.push_bytes([0x50, 0x6f, 0x6c, 0x72, 0, 8, 0x95, 0x28, 0])
+    let p = std.bytes.Bytes.new()
+    p.push_bytes([0, 0, 0, 1, 3, 4, 0, 2])
+    mc.put_string(mut p, "minecraft:stone")
+    mc.put_string(mut p, "oak_log[axis=x]")
+    p.push_byte(64)
+    for _ in 0..64 { p.push_u64_be(0xf0) }
+    p.push_byte(1)
+    mc.put_string(mut p, "minecraft:desert")
+    p.push_bytes([1, 3])
+    for _ in 0..2048 { p.push_byte(0x5a) }
+    p.push_bytes([1, 0x30, 0, 0, 0x21, 0, 1])
+    mc.put_nbt(mut p, .Compound([("Text", .Str("hi"))]))
+    p.push_bytes([0, 0, 0, 0, 1, 9])
+    mc.put_varint(mut o, p.len().to_i32())
+    o.push_bytes(p)
+    o.into_vec()
+}
+
+test "Polar files, whole and damaged" {
+    let good = small_polar()
+    let w = read_polar(good, same)?
+    assert w.chunks.len() == 1 && w.min_y == 0 && w.sections == 1
+    let (at, c) = w.chunks[0].clone()
+    assert at == mc.ChunkPos { x: 3, z: 4 } && c.get(4, 0, 0).get("axis") == .Some("x") && c.get(0, 0, 0) == mc.block.STONE
+    assert c.sections[0].biome_at(9, 9, 9).name() == "desert" && c.light[0].sky.get(0, 0, 0) == 10 && c.data == .Bytes([9])
+    assert c.nbt.get_cloned(bloodyhell.Chunk.place(1, 2, 3)) == .Some(.Compound([("Text", .Str("hi"))]))
+    let seed: u64 = 5
+    let fine: u64 = 0
+    for round in 0..3000u64 {
+        let bad = good.clone()
+        for _ in 0..1 + round % 3 { bad[next(mut seed) % (if round % 2 == 0 { 90 } else { bad.len() })] = (next(mut seed) & 255).to_u8() }
+        if round % 5 == 0 { bad.truncate(next(mut seed) % bad.len()) }
+        let read = try {
+            let _ = read_polar(bad, same)?
+            true
+        } catch { _ => false }
+        if read { fine += 1 }
+    }
+    assert fine < 2500
+}

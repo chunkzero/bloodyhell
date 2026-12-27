@@ -37,9 +37,10 @@ public final class Peer {
         int code = switch (mode + args.length) {
             case "decode1" -> decode();
             case "bot3" -> new Bot(host(args[1]), port(args[1]), args[2]).run();
+            case "anvil3", "anvil5" -> Anvil.run(args);
             case "status2" -> new StatusLink(host(args[1]), port(args[1]), true).run();
             default -> {
-                System.err.println("usage: run.sh decode | bot <host:port> <name> | status <host:port>");
+                System.err.println("usage: run.sh decode | bot <host:port> <name> | status <host:port> | anvil <folder> entities|<lowest section> <sections> <sky>");
                 yield 2;
             }
         };

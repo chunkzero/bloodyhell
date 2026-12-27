@@ -1,0 +1,106 @@
+/// Reads Polar worlds, one file that is small and quick to load. https://github.com/hollow-cube/polar
+namespace anvil
+
+pub struct Polar {
+    pub min_y: i32
+    pub sections: u32
+    pub chunks: Vec<(mc.ChunkPos, bloodyhell.Chunk)>
+    /// What the program that wrote it kept with the world. The same of a chunk is in its `data`.
+    pub data: Vec<u8>
+}
+
+/// Version 7 and 8, which differ in how fine biomes are. `rename` and `biomes` are those of `to_chunk` and `Shape`; `most`
+/// is how many bytes it may unpack to.
+pub fn read_polar(file: [u8], rename: fn(str) -> str, biomes: Vec<str> = [], most: u64 = 268_435_456) -> Polar fails { Error } {
+    let r = std.bytes.Reader.new(file)
+    if r.u32_be() != .Some(0x506f6c72) { fail .Broken("not a Polar file") }
+    let version = (r.u16_be() ?? 0).to_i32()
+    if version != 7 && version != 8 { fail .Version(version) }
+    let made = mc.get_varint(mut r) ?? 0
+    if made > VERSION { fail .Version(made) }
+    let how = r.u8() ?? 255
+    let size = (mc.get_varint(mut r) ?? -1).to_i64()
+    if size < 0 || size.to_u64() > most { fail .Broken("too long") }
+    let rest = r.take(r.remaining()) ?? []
+    let plain = match how {
+        0 => std.slice.to_vec(rest),
+        1 => std.compress.zstd.decompress(rest, size.to_u64()) catch { _ => fail .Broken("bad zstd data") },
+        _ => fail .Compression(how),
+    }
+    let r = std.bytes.Reader.new(plain)
+    (world(mut r, most / 64, Names { shape: Shape { biomes: biomes.clone() }, rename })?) ?? fail .Broken("cut off or damaged")
+}
+
+/// An empty section is a byte in the file and much more in memory, so there can only be so many.
+priv fn world(mut r: std.bytes.Reader, sections: u64, move names: Names) -> Option<Polar> fails { Error } {
+    let (low, high) = (r.i8()?.to_i32(), r.i8()?.to_i32())
+    if low > high { return .None }
+    let w = Polar { min_y: low * 16, sections: (high - low + 1).to_u32(), chunks: [], data: mc.get_bytes(mut r)? }
+    let n = mc.get_varint(mut r)?
+    if n.to_i64() * w.sections.to_i64() > sections.to_i64() { return .None }
+    for _ in 0..mc.get_count(r, n.to_i64())? {
+        let at = mc.ChunkPos { x: mc.get_varint(mut r)?, z: mc.get_varint(mut r)? }
+        w.chunks.push((at, (column(mut r, mut names, w.min_y, w.sections)?)?))
+    }
+    .Some(w)
+}
+
+priv fn strings(mut r: std.bytes.Reader) -> Option<Vec<str>> {
+    let n = mc.get_varint(mut r)?
+    let out: Vec<str> = []
+    for _ in 0..mc.get_count(r, n.to_i64())? { out.push(mc.get_string(mut r)?) }
+    .Some(out)
+}
+
+priv fn longs(mut r: std.bytes.Reader) -> Option<Vec<i64>> {
+    let n = mc.get_varint(mut r)?
+    let out: Vec<i64> = []
+    for _ in 0..mc.get_count(r, n.to_i64())? { out.push(r.i64_be()?) }
+    .Some(out)
+}
+
+/// 0: unknown, 1: dark, 2: as bright as can be, 3: it follows.
+priv fn cells(mut r: std.bytes.Reader) -> Option<Option<Vec<u8>>> {
+    .Some(match r.u8()? { 0 => .None, 1 => .Some(Vec.filled(2048, 0)), 2 => .Some(Vec.filled(2048, 255)), 3 => .Some(std.slice.to_vec(r.take(2048)?)), _ => return .None })
+}
+
+priv fn column(mut r: std.bytes.Reader, mut names: Names, min_y: i32, sections: u32) -> Option<bloodyhell.Chunk> fails { Error } {
+    let c = bloodyhell.Chunk.blank(sections)
+    let sky: Vec<Option<Vec<u8>>> = []
+    let glow: Vec<Option<Vec<u8>>> = []
+    for i in 0..sections.to_u64() {
+        if mc.get_bool(mut r)? {
+            sky.push(.None)
+            glow.push(.None)
+            continue
+        }
+        let ids: Vec<u16> = []
+        for name in strings(mut r)? { ids.push(names.block(name)?) }
+        let data = if ids.len() > 1 { longs(mut r)? } else { [] }
+        c.sections[i] = bloodyhell.Section.of(spread(ids, data, 1)?)
+        let ids: Vec<u16> = []
+        for name in strings(mut r)? { ids.push(names.biome(name)?) }
+        let data = if ids.len() > 1 { longs(mut r)? } else { [] }
+        c.sections[i].set_biomes(spread(ids, data, 1)?)
+        glow.push(cells(mut r)?)
+        sky.push(cells(mut r)?)
+    }
+    if sky.any({ l => l.is_some() }) { c.light = light(c, sky, glow, true) }
+    let n = mc.get_varint(mut r)?
+    for _ in 0..mc.get_count(r, n.to_i64())? {
+        // 4 bits of x, 23 of y, its sign, 4 of z.
+        let at = r.u32_be()?
+        if mc.get_bool(mut r)? { let _ = mc.get_string(mut r)? }
+        let nbt: mc.Nbt = if mc.get_bool(mut r)? { mc.get_nbt(mut r)? } else { .End }
+        let y = (at >> 4 & 0x7fffff).to_i32()
+        let layer = (if at >> 27 & 1 != 0 { -y } else { y }) - min_y
+        if layer >= 0 && layer < sections.to_i32() * 16 && nbt is .Compound(es) && !es.is_empty() {
+            c.nbt.insert(bloodyhell.Chunk.place((at & 15).to_i32(), layer, (at >> 28).to_i32()), nbt)
+        }
+    }
+    let maps = r.u32_be()?
+    for i in 0..32u32 { if maps >> i & 1 != 0 { let _ = longs(mut r)? } }
+    let data = mc.get_bytes(mut r)?
+    if !data.is_empty() { c.data = .Bytes(data) }
+    .Some(c)
+}

@@ -1,0 +1,65 @@
+/// What `level.dat` and the files next to it say that is of use without vanilla's rules.
+namespace anvil
+
+pub struct Level {
+    pub name: str
+    pub version: i32
+    /// Where players start, in the dimension of this name.
+    pub spawn: mc.Pos
+    pub dimension: str
+    /// 0 is sunrise, 6000 noon.
+    pub time: i64
+    pub raining: bool
+    pub thundering: bool
+}
+
+priv fn file(path: str) -> mc.Nbt needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let raw = std.sys.Fs.read_regular_bounded(path, MAX_CHUNK)?
+    let r = std.bytes.Reader.new(unpack(1, raw)?)
+    mc.get_named_nbt(mut r, .Big) ?? fail .Broken("$path is not NBT")
+}
+
+/// Follows keys into compounds.
+priv fn under(n: mc.Nbt, keys: Vec<str>) -> mc.Nbt {
+    let at = n.clone()
+    for k in keys {
+        let next: mc.Nbt = if at.get_view(k) is .Some(x) { x.to_owned() } else { .End }
+        at = next
+    }
+    at
+}
+
+priv fn number(n: mc.Nbt) -> Option<f64> {
+    match n { .Byte(v) => .Some(v.to_f64()), .Int(v) => .Some(v.to_f64()), .Long(v) => .Some(v.to_f64()), .Float(v) => .Some(v.to_f64()), .Double(v) => .Some(v), _ => .None }
+}
+
+/// `world` is the folder with `level.dat` in it.
+pub fn read_level(world: str) -> Level needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let d = under(file("$world/level.dat")?, ["Data"])
+    let version = int(d, "DataVersion") ?? 0
+    if version < OLDEST || version > VERSION { fail .Version(version) }
+    let spawn = under(d, ["spawn"])
+    let at: Vec<f64> = [(int(d, "SpawnX") ?? 0).to_f64(), (int(d, "SpawnY") ?? 64).to_f64(), (int(d, "SpawnZ") ?? 0).to_f64()]
+    match under(spawn, ["pos"]) {
+        .Ints(xs) => if xs.len() == 3 { at = [x.to_f64() for x in xs] },
+        .List(xs) => if xs.len() == 3 { at = [number(x) ?? 0.0 for x in xs] },
+        _ => (),
+    }
+    // Since 26.1 these are in files of their own.
+    let extra = "$world/data/minecraft"
+    let clock = if std.sys.Fs.exists("$extra/world_clocks.dat")? { under(file("$extra/world_clocks.dat")?, ["data", "minecraft:overworld", "total_ticks"]) } else { under(d, ["DayTime"]) }
+    let sky = if std.sys.Fs.exists("$extra/weather.dat")? { under(file("$extra/weather.dat")?, ["data"]) } else { d }
+    Level {
+        name: text(d, "LevelName") ?? "", version, dimension: text(spawn, "dimension") ?? "minecraft:overworld",
+        spawn: mc.Pos.new(at[0] + 0.5, at[1], at[2] + 0.5, (number(under(spawn, ["yaw"])) ?? 0.0).to_f32(), (number(under(spawn, ["pitch"])) ?? 0.0).to_f32()),
+        time: match clock { .Long(t) => t, .Int(t) => t.to_i64(), _ => 6000 },
+        raining: int(sky, "raining") == .Some(1), thundering: int(sky, "thundering") == .Some(1),
+    }
+}
+
+/// The folder of a dimension such as `the_nether`, which holds `region` and `entities`. Before 26.1 it was another one.
+pub fn folder(world: str, dimension: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let new = "$world/dimensions/minecraft/$dimension"
+    if std.sys.Fs.exists(new)? { return new }
+    match dimension { "overworld" => world.clone(), "the_nether" => "$world/DIM-1", "the_end" => "$world/DIM1", _ => new }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "saved",
+    entry: "saved.main",
+    deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "anvil", caps: [.Fs, .Clock] }, Dep { name: "java", caps: [.Net] }, Dep { name: "bedrock", caps: [.Net, .Clock, .Random, .Fs] }],
+    ffi: Ffi { symbols: ["bloodyhell_turn"] },
+}

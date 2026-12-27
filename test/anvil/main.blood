@@ -1,0 +1,147 @@
+/// Prints what our reader makes of a world the way `test/java/Anvil.java` prints what vanilla's makes of it, and copies
+/// worlds. `dump FOLDER LOWEST_SECTION SECTIONS SKY`, `polar FILE`, `level WORLD`,
+/// `every TO` writes two chunks with every block state and
+/// biome, `copy FROM TO LOWEST_SECTION SECTIONS SKY gzip|zlib|plain|lz4`, which also copies entities if FROM ends in `entities`,
+/// and `time FOLDER`.
+namespace anvil_test
+
+/// What was renamed since 1.18.
+fn renamed(name: str) -> str {
+    let at = name.find("[") ?? name.len()
+    let (id, rest) = (name[..at].clone(), name[at..].clone())
+    match id { "minecraft:grass" => "minecraft:short_grass$rest", "minecraft:chain" => "minecraft:iron_chain$rest", _ => name.clone() }
+}
+
+priv fn hex(o: std.bytes.Bytes) -> str { std.enc.hex_str(std.crypto.md5(o)) }
+
+priv fn line(at: mc.ChunkPos, c: bloodyhell.Chunk, shape: anvil.Shape) -> str {
+    let (blocks, biomes, sky, glow) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    for s in c.sections {
+        for id in s.ids() { blocks.push_u16_le(id) }
+        for id in s.biome_ids() { biomes.push_u16_le(id) }
+    }
+    for l in c.light { for i in 0..4096i32 {
+        sky.push_byte(l.sky.get(i & 15, i >> 8, i >> 4 & 15))
+        glow.push_byte(l.block.get(i & 15, i >> 8, i >> 4 & 15))
+    } }
+    let out = "${at.x} ${at.z} blocks=${hex(blocks)} biomes=${hex(biomes)} lit=${!c.light.is_empty()} sky=${hex(sky)} glow=${hex(glow)}"
+    let n = anvil.from_chunk(c, at, shape, false)
+    for kind in ["WORLD_SURFACE", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES", "OCEAN_FLOOR"] {
+        let o = std.bytes.Bytes.new()
+        if n.get_view("Heightmaps") is .Some(maps) && maps.get_view(kind) is .Some(.Longs(xs)) { for x in xs { o.push_u64_le(x.cast_unsigned()) } }
+        out.push(" $kind=${hex(o)}")
+    }
+    out
+}
+
+priv fn words(w: u64 -> str) -> str {
+    let o = std.bytes.Bytes.new()
+    for i in 0..4096u64 { o.push_str("${w(i)} ") }
+    hex(o)
+}
+
+/// As `polar/Polar.java` does.
+fn polar_lines(at: mc.ChunkPos, c: bloodyhell.Chunk, min_y: i32) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.sections.len() {
+        let (blocks, biomes) = (c.sections[i].ids(), c.sections[i].biome_ids())
+        let light = if c.light.is_empty() { "- -" } else {
+            let (sky, glow) = (c.light[i].sky.bytes(), c.light[i].block.bytes())
+            "${words({ b => "${sky[b >> 1] >> ((b & 1) * 4).to_u8() & 15}" })} ${words({ b => "${glow[b >> 1] >> ((b & 1) * 4).to_u8() & 15}" })}"
+        }
+        std.sys.Stdio.write_out("${at.x} ${at.z} $i ${words({ b => "${blocks[b]}" })} ${words({ b => "minecraft:${mc.biome.NAMES[biomes[b]]}" })} $light\n")?
+    }
+    let entities: Vec<str> = []
+    for (p, _, nbt) in c.block_entities() {
+        let .Compound(es) = nbt else { continue }
+        let keys: Vec<str> = [k.clone() for (k, _) in es]
+        keys.sort()
+        entities.push("${p.x}/${p.y + min_y}/${p.z}=${std.text.join(keys, ",")}")
+    }
+    entities.sort()
+    std.sys.Stdio.write_out("${at.x} ${at.z} ${std.text.join(entities, ",")}\n")?
+}
+
+fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, anvil.Error, std.Malformed, std.Overflow } {
+    let shape = if args.len() > 4 {
+        let i = if args[0] == "copy" { 3u64 } else { 2 }
+        anvil.Shape { min_y: std.num.parse_i64(args[i])?.to_i32() * 16, sections: std.num.parse_u64(args[i + 1])?.to_u32(), sky: args[i + 2] == "true" }
+    } else { anvil.Shape {} }
+    match args[0] {
+        "dump" => {
+            for at in anvil.list(args[1])? {
+                try {
+                    let .Some(n) = anvil.read(args[1], at)? else { continue }
+                    std.sys.Stdio.write_out("${line(at, anvil.to_chunk(n, shape, renamed)?, shape)}\n")?
+                } catch {
+                    std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("$path: ${kind.message()}"),
+                    e => if !(e is .Unfinished) { std.sys.Stdio.eprintln("${at.x} ${at.z}: $e") },
+                }
+            }
+        }
+        "copy" => {
+            let all: Vec<(mc.ChunkPos, mc.Nbt)> = []
+            for at in anvil.list(args[1])? {
+                if args[1].ends_with("entities") { all.push((at, anvil.from_entities(anvil.read_entities(args[1], at)?, at))) } else {
+                    let .Some(n) = anvil.read(args[1], at)? else { continue }
+                    let c = anvil.to_chunk(n, shape, renamed) catch { _ => continue }
+                    all.push((at, anvil.from_chunk(c, at, shape, !c.light.is_empty())))
+                }
+            }
+            anvil.write(args[2], all, match args[6] { "gzip" => .Gzip, "plain" => .Plain, "lz4" => .Lz4, _ => .Zlib })?
+        }
+        "every" => {
+            // Two chunks with each block state in each section's mix, too big for their region file.
+            let states = mc.data.KIND.len()
+            let all: Vec<(mc.ChunkPos, mc.Nbt)> = []
+            for n in 0..2u64 {
+                let c = bloodyhell.Chunk.blank(shape.sections)
+                for i in 0..c.sections.len() {
+                    c.sections[i] = bloodyhell.Section.of(Vec.from_fn(4096) { b => (((n * 24 + i) * 4096 + b) * 7 % states).to_u16() })
+                    c.sections[i].set_biomes(Vec.from_fn(4096) { b => ((b * 31 + i) % mc.biome.NAMES.len()).to_u16() })
+                }
+                let at = mc.ChunkPos { x: n.to_i32() * 40, z: -1 }
+                all.push((at, anvil.from_chunk(c, at, shape, false)))
+            }
+            anvil.write(args[1], all, .Plain)?
+        }
+        "polar" => {
+            let p = anvil.read_polar(std.sys.Fs.read(args[1])?, renamed)?
+            for (at, c) in p.chunks { polar_lines(at, c, p.min_y)? }
+        }
+        "level" => {
+            let l = anvil.read_level(args[1])?
+            std.sys.Stdio.write_out("${l.name} ${l.version} ${l.dimension} ${l.spawn.at.x} ${l.spawn.at.y} ${l.spawn.at.z} time=${l.time} rain=${l.raining}\n")?
+        }
+        "time" => time(args[1])?,
+        _ => fail .Broken("unknown command"),
+    }
+}
+
+/// How long one core takes for a chunk, step by step, over all finished chunks.
+fn time(dir: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, anvil.Error } {
+    let shape = anvil.Shape {}
+    let spent: Vec<u64> = Vec.filled(3, 0)
+    let all: Vec<(mc.ChunkPos, mc.Nbt)> = []
+    for at in anvil.list(dir)? {
+        let a = std.sys.Clock.now()
+        let .Some(n) = anvil.read(dir, at)? else { continue }
+        let b = std.sys.Clock.now()
+        let c = anvil.to_chunk(n, shape, renamed) catch { _ => continue }
+        let d = std.sys.Clock.now()
+        all.push((at, anvil.from_chunk(c, at, shape, !c.light.is_empty())))
+        spent[0] += b - a
+        spent[1] += d - b
+        spent[2] += std.sys.Clock.now() - d
+    }
+    let n = all.len()
+    std.sys.Stdio.write_out("$n chunks, in microseconds each: read and unpack ${spent[0] / n / 1000}, to_chunk ${spent[1] / n / 1000}, from_chunk ${spent[2] / n / 1000}\n")?
+    for (name, how) in [("zlib", anvil.Compression.Zlib), ("lz4", .Lz4), ("plain", .Plain)] {
+        let a = std.sys.Clock.now()
+        anvil.write("$dir/../time-$name", all, how)?
+        std.sys.Stdio.write_out("write as $name, on all cores and with the disk: ${(std.sys.Clock.now() - a) / n / 1000}\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, anvil.Error, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { run(std.os.args())? }
+}
