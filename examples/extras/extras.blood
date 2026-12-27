@@ -34,10 +34,12 @@ enum Cmd {
     /// Animals from the cold.
     Herd
     Zap
+    /// A picture of the game's own, and a cloud of flames.
+    Art
     Horse { @bloodyhell.Arg(ask: true) name: str }
 }
 
-struct Game { world: bloodyhell.WorldId, board: bloodyhell.BoardId, frost: mc.Enchantment, zap: mc.DamageType, horn: mc.Instrument, trim: bloodyhell.Trim, banner: mc.BannerPattern, song: mc.Song, recipes: Vec<u32> }
+struct Game { world: bloodyhell.WorldId, board: bloodyhell.BoardId, frost: mc.Enchantment, zap: mc.DamageType, horn: mc.Instrument, trim: bloodyhell.Trim, banner: mc.BannerPattern, song: mc.Song, poster: mc.PaintingVariant, recipes: Vec<u32> }
 
 const SIGN: mc.BlockPos = mc.BlockPos { x: 2, y: -60, z: 0 }
 
@@ -145,6 +147,12 @@ fn Game.run(mut g: Game, mut s: bloodyhell.Server, who: bloodyhell.EntityId, c: 
             let _ = s.set_detail(id, detail)
         },
         .Zap => { let _ = s.damage(mut g, who, bloodyhell.Damage { kind: g.zap, amount: 1.0 }) }
+        .Art => {
+            let id = s.add_entity(mc.entity.PAINTING, g.world, mc.Pos.new(3.5, -58.0, 3.5))
+            let _ = s.set_detail(id, .Painting(g.poster))
+            let id = s.add_entity(mc.entity.AREA_EFFECT_CLOUD, g.world, mc.Pos.new(3.5, -60.0, 3.5))
+            let _ = s.set_detail(id, .Cloud(bloodyhell.Particles { kind: mc.particle.FLAME }))
+        }
         .Horse { name } => tell(mut s, who, "Horse $name"),
     }
 }
@@ -172,7 +180,7 @@ pub fn main() fails { std.sys.IoError } {
         })?
         let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25681), identity: [1; 48] })?
         let s = bloodyhell.Server.new()
-        s.add_timeline("extras:blink", .Compound([("clock", .Str("minecraft:overworld")), ("period_ticks", .Int(100)), ("tracks", .Compound([]))]))
+        let _ = s.add_entry("timeline", "extras:blink", .Compound([("clock", .Str("minecraft:overworld")), ("period_ticks", .Int(100)), ("tracks", .Compound([]))]))
         let dimension = s.add_dimension(bloodyhell.DimensionType { name: "extras:place", timelines: ["extras:blink"] })
         let g = Game {
             world: s.add_world(bloodyhell.World { dimension }),
@@ -186,6 +194,9 @@ pub fn main() fails { std.sys.IoError } {
             },
             banner: s.add_banner_pattern(bloodyhell.BannerPatternType { name: "extras:heart", texture: "extras:heart", key: "extras.heart" }),
             song: s.add_song(bloodyhell.SongType { name: "extras:tune", label: mc.Text.of("Tune"), sound: "minecraft:music_disc.cat", seconds: 30.0 }),
+            poster: mc.PaintingVariant { id: mc.painting_variant.NAMES.len().to_u16() + s.add_entry("painting_variant", "extras:poster", .Compound([
+                ("asset_id", .Str("extras:poster")), ("width", .Int(2)), ("height", .Int(1)),
+            ])) },
             recipes: [
                 s.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG, mc.item.BIRCH_LOG]], bloodyhell.Stack.of(mc.item.OAK_PLANKS, 4))),
                 s.add_recipe(bloodyhell.Recipe.shaped(["##", "#|", " |"], [('#', [mc.item.OAK_LOG]), ('|', [mc.item.STICK])], bloodyhell.Stack.of(mc.item.WOODEN_AXE))),

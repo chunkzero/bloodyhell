@@ -395,7 +395,8 @@ final class Bot extends Link {
                 if (entity == null && p.id() != entityId) return false;
                 Entities.checkData(entity == null ? EntityTypes.PLAYER : entity.type, p.packedItems());
                 Map<String, String> data = new LinkedHashMap<>();
-                p.packedItems().forEach(item -> data.put(String.valueOf(item.id()), String.valueOf(item.value())));
+                p.packedItems().forEach(item -> data.put(String.valueOf(item.id()), item.value() instanceof net.minecraft.core.particles.ParticleOptions particle
+                        ? net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE.getKey(particle.getType()).toString() : String.valueOf(item.value())));
                 Peer.emit("entity_data", "id", p.id(), "data", data);
             }
 
