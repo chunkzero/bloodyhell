@@ -318,6 +318,7 @@ priv fn Link.act<G: bloodyhell.Game>(
         guess.insert(at, look(s, id, at))
         if !known { return false }
     }
+    if spots.is_empty() { return false }
     let at = spots[0]
     let there = guess.get_cloned(at) ?? bloodyhell.Stack {}
     if made {

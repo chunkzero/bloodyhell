@@ -1,0 +1,44 @@
+/// What clients that aren't Minecraft may send.
+namespace bedrock
+
+struct Lobby { world: bloodyhell.WorldId }
+
+impl Tap for Lobby {}
+
+impl bloodyhell.Game for Lobby {
+    fn on(mut g: Lobby, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 64.0, 0.5)),
+            .NeedChunk { world, at } => s.set_chunk(world, at, bloodyhell.Chunk.blank()),
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+priv fn seat() -> (bloodyhell.Server, Lobby, Link, bloodyhell.EntityId) {
+    let s = bloodyhell.Server.new()
+    let g = Lobby { world: s.add_world(bloodyhell.World {}) }
+    let id = s.join(mut g, .Bedrock, "Eve", std.Uuid.nil()) catch { _ => bloodyhell.EntityId { raw: 0 } }
+    let l = Link.new()
+    l.stage = .Play
+    l.settled = true
+    l.entered = true
+    l.player = .Some(id)
+    (s, g, l, id)
+}
+
+priv fn spot(container: bedrock.wire.ContainerSlot, slot: u8, stack_id: i32 = 0) -> bedrock.wire.StackSlot {
+    bedrock.wire.StackSlot { container: bedrock.wire.ContainerName { slot: container }, slot, stack_id }
+}
+
+priv fn ask(move actions: Vec<bedrock.wire.StackAction>) -> bedrock.wire.packet.Any { .ItemStackRequest(bedrock.wire.packet.ItemStackRequest { requests: [bedrock.wire.StackRequest { id: -1, actions }] }) }
+
+test "what was never made can't be thrown away" {
+    let (s, g, l, id) = seat()
+    let nowhere = spot(.CreatedOutput, 50)
+    for a in [bedrock.wire.StackAction.Drop { count: 1, from: nowhere }, .Destroy { count: 1, from: nowhere }, .Take { count: 1, from: nowhere, to: nowhere }] {
+        play(mut l, mut s, mut g, id, ask([a.clone()]))
+    }
+    assert l.out.len() == 3 && s.players.contains(id)
+}
