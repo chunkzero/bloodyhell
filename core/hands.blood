@@ -143,8 +143,6 @@ pub fn Server.wake(mut s: Server, id: EntityId) {
     let .Some(e) = s.entities.get_view(id) else { return }
     if e.bed.is_none() { return }
     let pos = e.pos
-    let _ = s.edit_entity(id) { e => e.bed = .None }
-    s.post(s.viewers(id, true), .Wake { entity: id })
     s.teleport(id, pos)
 }
 

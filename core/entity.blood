@@ -132,6 +132,10 @@ pub fn Server.edit_entity(mut s: Server, id: EntityId, f: (mut Entity) -> ()) ->
 /// Moves anything, players included, within its world. Takes it off what it rides.
 pub fn Server.teleport(mut s: Server, id: EntityId, to: mc.Pos) {
     s.dismount(id)
+    if s.entities.get_view(id) is .Some(e) && e.bed.is_some() {
+        let _ = s.edit_entity(id) { e => e.bed = .None }
+        s.post(s.viewers(id, true), .Wake { entity: id })
+    }
     s.put_back(id, to)
     if s.entities.get_view(id) is .Some(e) && !e.passengers.is_empty() { s.post([e.passengers[0]], .Correct { vehicle: id }) }
 }

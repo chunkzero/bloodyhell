@@ -133,6 +133,14 @@ test "haste and fatigue change how long digging takes" {
     assert s.break_ticks(a, stone) == .Some(417)
 }
 
+test "whoever is taken out of bed is awake" {
+    let s = bloodyhell.Server.new()
+    let (_, a, _) = arena(mut s)
+    s.sleep(a, mc.BlockPos.new(2, 1, 2))
+    s.teleport(a, mc.Pos.new(4.5, 1.0, 4.5))
+    assert s.entities.get_view(a) is .Some(e) && e.bed.is_none() && e.pos.at.x == 4.5
+}
+
 test "players only touch what is near and shown to them" {
     let s = bloodyhell.Server.new()
     let (g, a, b) = arena(mut s)

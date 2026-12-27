@@ -50,7 +50,7 @@ pub fn Server.blast(s: Server, world: WorldId, at: mc.Vec3, power: f32 = 4.0) ->
 ///     s.explode(w, at, b.blocks.filter { p => !is_wall(p) })
 ///     for (id, how) in b.hit { hurt(mut s, id, how * 20.0) }
 pub fn Server.explode(mut s: Server, world: WorldId, at: mc.Vec3, blocks: Vec<mc.BlockPos> = [], sound: mc.Sound = mc.sound.ENTITY_GENERIC_EXPLODE) {
-    let to = s.watchers(world, at.block())
+    let to = s.onlookers(world, at.block().chunk())
     let _ = s.set_blocks(world, [BlockChange { at: p, block: mc.block.AIR } for p in blocks])
     s.show_particles(to, Particles { kind: if blocks.len() > 8 { mc.particle.EXPLOSION_EMITTER } else { mc.particle.EXPLOSION }, far: true }, at)
     s.play_sound(to, Sound { volume: 4.0, source: .Blocks, ..Sound.of(sound) }, at)

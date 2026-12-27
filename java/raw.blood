@@ -26,6 +26,7 @@ pub fn send<P: java.wire.server.Packet>(mut s: bloodyhell.Server, to: [Player], 
 
 /// Puts a player back into the configuration phase, where the client learns again what exists, and then shows
 /// them their world from the beginning. For everyone else they stay where they are.
+/// Bars, boards and teams come back by themselves. Send game rules, waypoints, recipes, advancements and post effects again.
 pub fn reconfigure(mut s: bloodyhell.Server, to: Player) {
     if s.players.get_view(to.id) is .Some(p) && !p.suspended {
         send(mut s, [to], java.wire.server.StartConfiguration {})
