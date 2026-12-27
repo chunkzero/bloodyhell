@@ -13,3 +13,8 @@ A game chooses how players log in: unchecked, with their Mojang or Microsoft acc
 Encryption and account checks, for both editions, use Blood's own TLS and crypto packages and a small AES of ours for Java, which isn't constant-time. Nobody has audited any of it.
 
 `just gen` once, then `just dev room` starts [an example](examples/room/room.blood) on ports 25570 (Java) and 25571 (Bedrock).
+
+## Running a public Bedrock server
+
+- Raise `net.core.rmem_default` (a few megabytes), or the system drops datagrams when many players send at once. Blood can't set it for one socket.
+- Limit new connections per address to the TCP port in the firewall. Blood can't tell who connects, so all addresses share the limit of new players per second, and one machine could use it up.
