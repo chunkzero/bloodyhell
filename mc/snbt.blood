@@ -1,0 +1,151 @@
+namespace mc
+
+struct Snbt { text: str, at: u64 = 0 }
+
+/// Reads NBT the way commands write it: `{id:"minecraft:stone",Count:3b,tags:[a,b]}`.
+pub fn parse_snbt(text: str) -> Option<Nbt> {
+    let r = Snbt { text: text.clone() }
+    let n = r.value(0)?
+    if r.peek() == 0 { .Some(n) } else { .None }
+}
+
+/// The text of a word that may be in quotes. `None` if they don't close or something follows them.
+pub fn unquote(text: str) -> Option<str> {
+    if !(text.starts_with("\"") || text.starts_with("'")) { return .Some(text.clone()) }
+    let r = Snbt { text: text.clone() }
+    let s = r.quoted()?
+    if r.at == text.len() { .Some(s) } else { .None }
+}
+
+/// The next byte that isn't a space, or 0 at the end.
+priv fn Snbt.peek(mut r: Snbt) -> u8 {
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        if c != ' ' && c != '\n' && c != '\t' { return c }
+        r.at += 1
+    }
+    0
+}
+
+priv fn Snbt.eat(mut r: Snbt, c: u8) -> bool {
+    if r.peek() != c { return false }
+    r.at += 1
+    true
+}
+
+priv fn Snbt.value(mut r: Snbt, depth: u32) -> Option<Nbt> {
+    if depth > NBT_DEPTH { return .None }
+    match r.peek() {
+        '{' => {
+            r.at += 1
+            let es: Vec<(str, Nbt)> = []
+            while !r.eat('}') {
+                if !es.is_empty() && !r.eat(',') { return .None }
+                let key = r.string()?
+                if key.is_empty() || !r.eat(':') { return .None }
+                es.push((key, r.value(depth + 1)?))
+            }
+            .Some(.Compound(es))
+        }
+        '[' => {
+            r.at += 1
+            let _ = r.peek()
+            let kind = if r.at + 1 < r.text.len() && r.text.byte(r.at + 1) == ';' { r.text.byte(r.at) } else { 0 }
+            if kind != 0 { r.at += 2 }
+            let xs: Vec<Nbt> = []
+            while !r.eat(']') {
+                if !xs.is_empty() && !r.eat(',') { return .None }
+                xs.push(r.value(depth + 1)?)
+            }
+            if kind == 0 { return .Some(.List(xs)) }
+            let ns: Vec<i64> = []
+            for x in xs { ns.push(match x { .Byte(n) => n.to_i64(), .Int(n) => n.to_i64(), .Long(n) => n, _ => return .None }) }
+            match kind {
+                'B' => .Some(.Bytes([n.to_u8() for n in ns])),
+                'I' => .Some(.Ints([n.to_i32() for n in ns])),
+                'L' => .Some(.Longs(ns)),
+                _ => .None,
+            }
+        }
+        '"' | '\'' => .Some(.Str(r.quoted()?)),
+        _ => {
+            let word = r.bare()
+            if word.is_empty() { .None } else { .Some(bare_value(word)) }
+        }
+    }
+}
+
+priv fn Snbt.string(mut r: Snbt) -> Option<str> {
+    let c = r.peek()
+    if c == '"' || c == '\'' { r.quoted() } else { .Some(r.bare()) }
+}
+
+priv fn Snbt.bare(mut r: Snbt) -> str {
+    let from = r.at
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        let plain = c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-' || c == '.' || c == '+'
+        if !plain { break }
+        r.at += 1
+    }
+    r.text[from..r.at].clone()
+}
+
+priv fn Snbt.quoted(mut r: Snbt) -> Option<str> {
+    let end = r.text.byte(r.at)
+    let out = std.bytes.Bytes.new()
+    r.at += 1
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        r.at += 1
+        if c == end { return .Some(out.into_str_lossy()) }
+        if c != '\\' {
+            out.push_byte(c)
+            continue
+        }
+        if r.at >= r.text.len() { break }
+        let c = r.text.byte(r.at)
+        out.push_byte(if c == 'n' { '\n' } else { c })
+        r.at += 1
+    }
+    .None
+}
+
+/// A word without quotes is a number if it looks like one.
+priv fn bare_value(word: str) -> Nbt {
+    if word == "true" { return .Byte(1) }
+    if word == "false" { return .Byte(0) }
+    let last = word.len() - 1
+    let c = word.byte(0)
+    if !(c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.') { return .Str(word.clone()) }
+    let head = word[..last].clone()
+    let kind = std.text.ascii_lower(word.byte(last))
+    if (try std.num.parse_i64(head)).ok() is .Some(n) {
+        if kind == 'b' && n >= -128 && n <= 127 { return .Byte(n.to_i8()) }
+        if kind == 's' && n >= -32768 && n <= 32767 { return .Short(n.to_i16()) }
+        if kind == 'l' { return .Long(n) }
+    }
+    if (try std.num.parse_f64(head)).ok() is .Some(n) {
+        if kind == 'f' { return .Float(n.to_f32()) }
+        if kind == 'd' { return .Double(n) }
+    }
+    if (try std.num.parse_i32(word)).ok() is .Some(n) { return .Int(n) }
+    if word.contains(".") && (try std.num.parse_f64(word)).ok() is .Some(n) { return .Double(n) }
+    .Str(word.clone())
+}
+
+test "commands' nbt" {
+    let n = parse_snbt("{id: \"a \\\"b\\\"\", 'n': 3b, list:[1, 2.5,-3L], on:true, ints:[I;1,2], word:stone_1, long:[], x:1.5f}") ?? .End
+    assert n == .Compound([
+        ("id", .Str("a \"b\"")), ("n", .Byte(3)), ("list", .List([.Int(1), .Double(2.5), .Long(-3)])), ("on", .Byte(1)), ("ints", .Ints([1, 2])),
+        ("word", .Str("stone_1")), ("long", .List([])), ("x", .Float(1.5)),
+    ])
+    assert unquote("'it\\'s'") == .Some("it's") && unquote("plain") == .Some("plain") && unquote("\"open") is .None && unquote("'") is .None
+}
+
+test "broken nbt is refused" {
+    for t in ["", "{", "{a}", "{a:}", "[1,,2]", "{a:1}x", "[I;a]", "\"", "{a:1,}", "[;]", "'\\", "[B;"] { assert parse_snbt(t) is .None }
+    let deep = ""
+    for _ in 0..5000u64 { deep.push("[") }
+    assert parse_snbt(deep) is .None
+}
