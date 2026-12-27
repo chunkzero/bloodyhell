@@ -266,9 +266,14 @@ pub fn Server.team_of(s: Server, id: EntityId, viewer: EntityId) -> Option<Team>
 fn Server.forget_boards(mut s: Server, id: EntityId) {
     for b in s.bars.keys() { s.hide_bar(b, [id]) }
     for b in s.boards.keys() { s.hide_board(b, [id]) }
+    for t in s.teams.keys() { s.hide_team(t, [id]) }
+    s.leave_teams(id)
+}
+
+/// Java clients know a member by a name that is gone with it, and leave over one that isn't in the team.
+fn Server.leave_teams(mut s: Server, id: EntityId) {
     for t in s.teams.keys() {
-        s.hide_team(t, [id])
-        let _ = s.edit_team(t) { t => t.members.retain { m => m != id } }
+        if s.teams.get_view(t) is .Some(x) && x.members.contains(id) { let _ = s.edit_team(t) { t => t.members.retain { m => m != id } } }
     }
 }
 

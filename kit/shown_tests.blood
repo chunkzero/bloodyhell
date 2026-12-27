@@ -76,3 +76,18 @@ test "one who sits between two others is shown on what carries it" {
     let seen = k.got(a)
     for v in [low, mid] { assert seen.any { u => u is .Ride { vehicle } && vehicle == v } }
 }
+
+test "what is gone leaves its team while its name is still known" {
+    let (k, a, _) = hall()
+    let one = pig(mut k, 2.0)
+    let name = k.server.entry(one)
+    let team = k.server.add_team(bloodyhell.Team { members: [a, one] })
+    k.server.show_team(team, [a])
+    let _ = k.got(a)
+    k.server.remove_entity(one)
+    assert k.got(a).any { u => u is .Display(.Team { part: .Leave, names, .. }) && names == [name.clone()] }
+    assert k.server.teams.get(team)?.members == [a]
+    // A player who changes worlds stays in theirs.
+    k.server.spawn(a, k.game.game.world, mc.Pos.new(0.5, 1.0, 0.5))
+    assert k.server.teams.get(team)?.members == [a]
+}

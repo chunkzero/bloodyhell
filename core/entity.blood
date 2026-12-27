@@ -114,6 +114,7 @@ pub fn Server.remove_entity(mut s: Server, id: EntityId) {
     s.dismount(id)
     let riders = if s.entities.get_view(id) is .Some(e) { e.passengers.clone() } else { [] }
     for r in riders { s.dismount(r) }
+    if !s.players.contains(id) { s.leave_teams(id) }
     let to = s.viewers(id)
     let .Some(e) = s.entities.remove(id) else { return }
     s.file(id, e.world, e.seen.at.block().chunk(), false)
