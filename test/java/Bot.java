@@ -1,0 +1,513 @@
+import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.StringReader;
+import java.io.*;
+import java.lang.reflect.Proxy;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import net.minecraft.commands.SuggestionBox;
+import net.minecraft.commands.arguments.ArgumentSignatures;
+import net.minecraft.commands.arguments.item.ItemParser;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.core.*;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.*;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.*;
+import net.minecraft.network.protocol.common.custom.*;
+import net.minecraft.network.protocol.configuration.*;
+import net.minecraft.network.protocol.cookie.*;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.network.protocol.login.*;
+import net.minecraft.resources.*;
+import net.minecraft.server.level.*;
+import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.util.crypto.*;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.player.*;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.*;
+
+/** A headless client. All state is confined to the connection's event loop. */
+final class Bot extends Link {
+    private static final int LOAD_TIMEOUT_TICKS = 600;
+
+    private final String name;
+    private final CountDownLatch spawned = new CountDownLatch(1);
+    private boolean quitting;
+
+    private SessionKeys keys;
+    private StreamCryptoUtils.IVPair ivs;
+    private int compressionThreshold;
+    private final Map<Identifier, byte[]> cookies = new HashMap<>();
+    private Registries received = new Registries();
+    private RegistryAccess.Frozen registries = Registries.builtIn();
+
+    private final Map<UUID, GameProfile> players = new HashMap<>();
+    private SuggestionBox commands = SuggestionBox.EMPTY;
+    private MessageSignatureCache signatures = MessageSignatureCache.createDefault();
+    private LastSeenMessagesTracker lastSeen = new LastSeenMessagesTracker(20);
+    private int nextChatIndex;
+
+    /** Null outside of play. */
+    private World world;
+    private Entities entities = new Entities();
+    private ResourceKey<Level> dimension;
+    private int entityId, viewDistance;
+    private GameType gameMode;
+    private boolean instantBreak, dead;
+    private PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, -180, 0);
+    private final Queue<PositionMoveRotation> moves = new ArrayDeque<>();
+    private int ticksSinceMove, sequence;
+    private boolean loaded, chunksStarted;
+    private int loadingTicks;
+    private BlockPos breaking;
+    private int breakTicks;
+
+    Bot(String host, int port, String name) {
+        super(host, port);
+        this.name = name;
+    }
+
+    @Override protected void opened() {
+        initiateServerboundPlayConnection(details(), listener(ClientLoginPacketListener.class));
+        send(new ServerboundHelloPacket(name, UUIDUtil.createOfflinePlayerUUID(name)));
+        channel.eventLoop().scheduleAtFixedRate(() -> guarded(this::gameTick), 50, 50, TimeUnit.MILLISECONDS);
+        Thread.ofPlatform().daemon().start(this::readCommands);
+    }
+
+    @Override protected void closed(String reason, Throwable cause) {
+        Peer.emit("disconnected", "reason", quitting ? "quit" : reason, "error", cause == null ? null : Peer.causes(cause));
+        done.complete(quitting ? 0 : 1);
+    }
+
+    /** Anything a packet handler throws disconnects the real client, so it does here too. */
+    private void guarded(Runnable action) {
+        try {
+            if (channel.isOpen()) action.run();
+        } catch (Exception e) {
+            channel.pipeline().fireExceptionCaught(e);
+        }
+    }
+
+    // Login and configuration
+
+    @Override protected void on(Packet<?> packet) {
+        switch (packet) {
+            case ClientboundKeyPacket p -> exchangeKeys(p);
+            case ClientboundSetupCompressionPacket p -> compressionThreshold = p.compressionThreshold();
+            case ClientboundApplyOptionsPacket p -> applyOptions(p.options(), ServerboundOptionsAppliedPacket.INSTANCE);
+            case ClientboundCustomQueryPacket p -> send(new ServerboundCustomQueryAnswerPacket(p.transactionId(), null));
+            case ClientboundLoginDisconnectPacket p -> disconnect(p.reason());
+            case ClientboundLoginFinishedPacket p -> {
+                setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, listener(ClientConfigurationPacketListener.class));
+                applyOptions(p.options(), ServerboundLoginAcknowledgedPacket.INSTANCE);
+                setupOutboundProtocol(ConfigurationProtocols.SERVERBOUND);
+                send(new ServerboundCustomPayloadPacket(new BrandPayload("vanilla")));
+                send(new ServerboundCustomPayloadPacket(ModListPayload.createClient()));
+                send(new ServerboundClientInformationPacket(new ClientInformation("en_us", 12, ChatVisiblity.FULL, true, 127, HumanoidArm.RIGHT, false, true, ParticleStatus.ALL)));
+                Peer.emit("logged_in", "name", p.gameProfile().name(), "uuid", p.gameProfile().id().toString(), "options", p.options());
+                return;
+            }
+            case ClientboundSelectKnownPacks p -> send(new ServerboundSelectKnownPacks(received.select(p.knownPacks())));
+            case ClientboundRegistryDataPacket p -> received.add(p);
+            case ClientboundUpdateTagsPacket p when world == null -> received.add(p);
+            case ClientboundCodeOfConductPacket _ -> send(ServerboundAcceptCodeOfConductPacket.INSTANCE);
+            case ClientboundFinishConfigurationPacket _ -> {
+                registries = received.build(registries);
+                setupInboundProtocol(GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(registries)), listener(ClientGamePacketListener.class));
+                send(ServerboundFinishConfigurationPacket.INSTANCE);
+                setupOutboundProtocol(Peer.play(false, registries));
+            }
+
+            case ClientboundKeepAlivePacket p -> send(new ServerboundKeepAlivePacket(p.getId()));
+            case ClientboundPingPacket p -> send(new ServerboundPongPacket(p.getId()));
+            case ClientboundCookieRequestPacket p -> send(new ServerboundCookieResponsePacket(p.key(), cookies.get(p.key())));
+            case ClientboundStoreCookiePacket p -> cookies.put(p.key(), p.payload());
+            case ClientboundCommandsPacket p -> commands = SuggestionBox.fromPacket(p);
+            case ClientboundResourcePackPushPacket p -> {
+                // Nothing is downloaded; the answers are those of a player who accepts.
+                for (var action : List.of(ServerboundResourcePackPacket.Action.ACCEPTED, ServerboundResourcePackPacket.Action.DOWNLOADED, ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED))
+                    send(new ServerboundResourcePackPacket(p.id(), action));
+            }
+            case ClientboundDisconnectPacket p -> disconnect(p.reason());
+            case ClientboundTransferPacket p -> disconnect(Component.literal("transfer to " + p.host() + ":" + p.port()));
+            default -> {
+                if (onPlay(packet)) return;
+            }
+        }
+        Peer.emit("packet", "type", packet.type().id().toString());
+    }
+
+    private void exchangeKeys(ClientboundKeyPacket p) {
+        if (keys != null) throw new IllegalStateException("Second key packet");
+        if (p.shouldAuthenticate()) World.warn("server wants an account check, which the bot leaves out: a real server will refuse it");
+        keys = SessionKeyExchange.createClientSide(name, Peer.PROTOCOL, p.salt(), p.shouldAuthenticate()).createSessionKeys(new PublicPeerInfo(p.serverKey(), p.serverId()));
+        byte[] signature = keys.computeIntegrityDigest();
+        ivs = new StreamCryptoUtils.IVGenerator(signature).generatePair();
+        send(new ServerboundKeyPacket(keys.peerInfo(SessionKeyExchange.DEFAULT_CLIENT_SIDE).publicKey(), signature));
+    }
+
+    /** Incoming traffic changes before the answer is sent, outgoing traffic after it. */
+    private void applyOptions(byte options, Packet<?> answer) {
+        boolean encrypt = ConnectionOptionsPacket.isEncryption(options), compress = ConnectionOptionsPacket.isCompression(options);
+        if (encrypt && keys == null) throw new IllegalStateException("Encryption enabled without a key exchange");
+        if (encrypt) setInboundEncryptionKey(cipher(Cipher.DECRYPT_MODE, keys.inboundStreamKey(SessionKeyExchange.DEFAULT_CLIENT_SIDE), ivs.serverToClient()));
+        if (compress) setupInboundCompression(compressionThreshold, false);
+        send(answer);
+        if (encrypt) setOutboundEncryptionKey(cipher(Cipher.ENCRYPT_MODE, keys.outboundStreamKey(SessionKeyExchange.DEFAULT_CLIENT_SIDE), ivs.clientToServer()));
+        if (compress) setupOutboundCompression(compressionThreshold);
+    }
+
+    private static Cipher cipher(int mode, java.security.Key key, IvParameterSpec iv) {
+        try {
+            return StreamCryptoUtils.getCipher(mode, key, iv);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // Play
+
+    /** Returns whether the packet already got its own event line. */
+    private boolean onPlay(Packet<?> packet) {
+        switch (packet) {
+            case ClientboundLoginPacket p -> {
+                entityId = p.playerId();
+                viewDistance = p.chunkRadius();
+                players.clear();
+                signatures = MessageSignatureCache.createDefault();
+                lastSeen = new LastSeenMessagesTracker(20);
+                nextChatIndex = 0;
+                dimension = null;
+                enter(p.commonPlayerSpawnInfo());
+                Peer.emit("joined", "id", entityId, "dimension", dimension.identifier().toString(), "gameMode", gameMode.getName(),
+                        "viewDistance", viewDistance, "simulationDistance", p.simulationDistance(), "maxPlayers", p.maxPlayers(), "hardcore", p.hardcore());
+            }
+            case ClientboundRespawnPacket p -> {
+                enter(p.commonPlayerSpawnInfo());
+                Peer.emit("respawned", "dimension", dimension.identifier().toString(), "gameMode", gameMode.getName());
+            }
+            case ClientboundBundlePacket p -> p.subPackets().forEach(this::on);
+            case ClientboundUpdateTagsPacket p -> {
+                List<Registry.PendingTags<?>> pending = new ArrayList<>();
+                p.tags().forEach((key, tags) -> pending.add(Registries.pending(registries, key, tags)));
+                pending.forEach(Registry.PendingTags::apply);
+                return false;
+            }
+            case ClientboundStartConfigurationPacket _ -> {
+                world = null;
+                received = new Registries();
+                acknowledgeChat();
+                setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, listener(ClientConfigurationPacketListener.class));
+                send(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+                setupOutboundProtocol(ConfigurationProtocols.SERVERBOUND);
+                return false;
+            }
+            case ClientboundGameEventPacket p -> {
+                if (p.getEvent() == ClientboundGameEventPacket.LEVEL_CHUNKS_LOAD_START) chunksStarted = true;
+                if (p.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE) setGameMode(GameType.byId(Math.round(p.getParam())));
+                Peer.emit("game_event", "id", Peer.field(p.getEvent(), ClientboundGameEventPacket.Type.class, "id"), "value", p.getParam());
+            }
+            case ClientboundPlayerAbilitiesPacket p -> {
+                instantBreak = p.canInstabuild();
+                return false;
+            }
+            case ClientboundSetHealthPacket p -> {
+                dead = p.getHealth() <= 0;
+                Peer.emit("health", "health", p.getHealth(), "food", p.getFood(), "saturation", p.getSaturation());
+            }
+            case ClientboundPlayerPositionPacket p -> {
+                at = PositionMoveRotation.calculateAbsolute(at, p.change(), p.relatives());
+                Vec3 to = at.position();
+                send(new ServerboundAcceptTeleportationPacket(p.id(), to.x, to.y, to.z, at.yRot(), at.xRot()));
+                Peer.emit("teleported", "id", p.id(), "x", to.x, "y", to.y, "z", to.z, "yaw", at.yRot(), "pitch", at.xRot());
+            }
+            case ClientboundPlayerRotationPacket p -> {
+                at = PositionMoveRotation.calculateAbsolute(at, at.withRotation(p.yRot(), p.xRot()), Relative.rotation(p.relativeY(), p.relativeX()));
+                send(new ServerboundMovePlayerPacket.Rot(at.yRot(), at.xRot(), false, false));
+                return false;
+            }
+
+            case ClientboundSetChunkCacheCenterPacket p -> {
+                world.setCenter(p.getX(), p.getZ());
+                return false;
+            }
+            case ClientboundSetChunkCacheRadiusPacket p -> {
+                world.setViewDistance(viewDistance = p.getRadius());
+                return false;
+            }
+            case ClientboundLevelChunkWithLightPacket p -> {
+                world.load(p.x(), p.z(), p.chunkData(), p.lightData());
+                Peer.emit("chunk", "x", p.x(), "z", p.z());
+            }
+            case ClientboundForgetLevelChunkPacket p -> {
+                world.unload(p.pos());
+                Peer.emit("chunk_unloaded", "x", p.pos().x(), "z", p.pos().z());
+            }
+            case ClientboundLightUpdatePacket p -> {
+                world.light(p.x(), p.z(), p.lightData());
+                return false;
+            }
+            case ClientboundChunksBiomesPacket p -> {
+                p.chunkBiomeData().forEach(data -> world.setBiomes(data.pos(), data.getReadBuffer()));
+                return false;
+            }
+            case ClientboundChunkBatchFinishedPacket _ -> {
+                send(new ServerboundChunkBatchReceivedPacket(20));
+                return false;
+            }
+            case ClientboundBlockUpdatePacket p -> world.setBlock(p.getPos(), p.getBlockState());
+            case ClientboundSectionBlocksUpdatePacket p -> p.runUpdates((pos, state) -> world.setBlock(pos.immutable(), state));
+            case ClientboundBlockEntityDataPacket p -> {
+                world.setBlockEntity(p.getPos(), p.getType(), p.getTag());
+                return false;
+            }
+            case ClientboundBlockChangedAckPacket p -> Peer.emit("block_ack", "sequence", p.sequence());
+
+            case ClientboundPlayerInfoUpdatePacket p -> {
+                for (var entry : p.newEntries()) {
+                    players.putIfAbsent(entry.profileId(), entry.profile());
+                    Peer.emit("player_listed", "uuid", entry.profileId().toString(), "name", entry.profile().name(), "gameMode", entry.gameMode().getName(), "listed", entry.listed());
+                }
+                return !p.newEntries().isEmpty();
+            }
+            case ClientboundPlayerInfoRemovePacket p -> p.profileIds().forEach(id -> {
+                GameProfile profile = players.remove(id);
+                Peer.emit("player_unlisted", "uuid", id.toString(), "name", profile == null ? null : profile.name());
+            });
+            case ClientboundAddEntityPacket p -> {
+                GameProfile profile = players.get(p.getUUID());
+                if (p.getId() == entityId) World.warn("entity added with the player's own id " + entityId);
+                if (p.getType() == EntityTypes.PLAYER && profile == null) {
+                    World.warn("client ignored player entity " + p.getId() + ": no player_info_update came first for " + p.getUUID());
+                    return false;
+                }
+                entities.add(p, p.getType() == EntityTypes.PLAYER ? profile.name() : null);
+            }
+            case ClientboundRemoveEntitiesPacket p -> p.entityIds().forEach((int id) -> entities.remove(id));
+            case ClientboundMoveEntityPacket p -> {
+                int id = (int) Peer.field(p, ClientboundMoveEntityPacket.class, "entityId");
+                var entity = entities.get(id);
+                if (entity == null) return false;
+                if (p.hasPosition()) entity.base.setBase(p.getPositionDelta().decode(entity.base).endPosition());
+                entities.move(id, p.hasPosition() ? entity.base.getBase() : entity.at.position(),
+                        p.hasRotation() ? p.getYRot() : entity.at.yRot(), p.hasRotation() ? p.getXRot() : entity.at.xRot(), p.isOnGround());
+            }
+            case ClientboundEntityPositionSyncPacket p -> {
+                var entity = entities.get(p.id());
+                if (entity == null) return false;
+                entity.base.setBase(p.position().endPosition());
+                entities.move(p.id(), p.position().endPosition(), p.yRot(), p.xRot(), p.onGround());
+            }
+            case ClientboundTeleportEntityPacket p -> {
+                var entity = entities.get(p.id());
+                if (entity == null) return false;
+                var to = PositionMoveRotation.calculateAbsolute(entity.at, p.change(), p.relatives());
+                entities.move(p.id(), to.position(), to.yRot(), to.xRot(), p.onGround());
+            }
+            case ClientboundSetEntityDataPacket p -> {
+                var entity = entities.get(p.id());
+                if (entity == null && p.id() != entityId) return false;
+                Entities.checkData(entity == null ? EntityTypes.PLAYER : entity.type, p.packedItems());
+                Map<String, String> data = new LinkedHashMap<>();
+                p.packedItems().forEach(item -> data.put(String.valueOf(item.id()), String.valueOf(item.value())));
+                Peer.emit("entity_data", "id", p.id(), "data", data);
+            }
+
+            case ClientboundSystemChatPacket p -> Peer.emit("chat", "kind", p.overlay() ? "overlay" : "system", "text", p.content().getString());
+            case ClientboundDisguisedChatPacket p -> Peer.emit("chat", "kind", "disguised", "text", p.chatType().decorate(p.message()).getString());
+            case ClientboundPlayerChatPacket p -> playerChat(p);
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    private void enter(CommonPlayerSpawnInfo info) {
+        if (info.dimension() != dimension) {
+            dimension = info.dimension();
+            var type = info.dimensionType().value();
+            world = new World(registries, type.minY(), type.height(), viewDistance);
+            entities = new Entities();
+        }
+        setGameMode(info.gameType());
+        loaded = chunksStarted = dead = false;
+        loadingTicks = 0;
+        breaking = null;
+        moves.clear();
+    }
+
+    private void setGameMode(GameType mode) {
+        gameMode = mode;
+        instantBreak = mode.isCreative();
+    }
+
+    private void playerChat(ClientboundPlayerChatPacket p) {
+        if (p.globalIndex() != nextChatIndex) throw new IllegalStateException("Chat message index " + p.globalIndex() + ", expected " + nextChatIndex);
+        nextChatIndex++;
+        var body = p.body().unpack(signatures).orElseThrow(() -> new IllegalStateException("Chat message refers to an unknown signature"));
+        MessageSignature signature = p.signature().orElse(null);
+        signatures.push(body, signature);
+        if (signature != null && lastSeen.addPending(signature, true) && lastSeen.offset() > 64) acknowledgeChat();
+        GameProfile sender = players.get(p.sender());
+        if (sender == null) World.warn("client shows an error instead of a chat message from unlisted player " + p.sender());
+        Component content = p.unsignedContent().orElseGet(() -> Component.literal(body.content()));
+        Peer.emit("chat", "kind", "player", "text", p.chatType().decorate(content).getString(), "sender", sender == null ? null : sender.name(), "message", body.content());
+    }
+
+    private void acknowledgeChat() {
+        int offset = lastSeen.getAndClearOffset();
+        if (offset > 0) send(new ServerboundChatAckPacket(offset));
+    }
+
+    private void gameTick() {
+        tick();
+        if (world == null) return;
+        if (!loaded) finishLoading();
+        if (loaded) {
+            PositionMoveRotation next = moves.poll();
+            if (next != null) at = next;
+            // The real client repeats its position every 20 ticks even when it stands still.
+            if (next != null || ++ticksSinceMove >= 20) {
+                ticksSinceMove = 0;
+                Vec3 to = at.position();
+                BlockState below = world.state(BlockPos.containing(to.x, to.y - 0.01, to.z));
+                boolean onGround = below != null && !below.isAir();
+                send(next != null ? new ServerboundMovePlayerPacket.PosRot(to, at.yRot(), at.xRot(), onGround, false) : new ServerboundMovePlayerPacket.Pos(to, onGround, false));
+            }
+            if (breaking != null) {
+                boolean finished = --breakTicks <= 0;
+                if (finished) act(ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, breaking);
+                send(ServerboundPunchPacket.INSTANCE);
+                if (finished) breaking = null;
+            }
+        }
+        send(ServerboundClientTickEndPacket.INSTANCE);
+    }
+
+    /** Leaves the loading screen under the real client's conditions. */
+    private void finishLoading() {
+        BlockPos pos = BlockPos.containing(at.position());
+        boolean timedOut = ++loadingTicks >= LOAD_TIMEOUT_TICKS;
+        boolean ready = world.readyAround(pos) || world.outsideHeight(pos.getY()) || gameMode == GameType.SPECTATOR || dead;
+        if (loadingTicks == LOAD_TIMEOUT_TICKS && !(chunksStarted && ready))
+            World.warn(chunksStarted ? "chunks around the player are missing; the client gave up waiting" : "no level_chunks_load_start game event: the client stays on the loading screen");
+        if (!chunksStarted || !(ready || timedOut)) return;
+        loaded = true;
+        send(new ServerboundPlayerLoadedPacket());
+        Vec3 to = at.position();
+        Peer.emit("spawned", "id", entityId, "x", to.x, "y", to.y, "z", to.z, "yaw", at.yRot(), "pitch", at.xRot(),
+                "dimension", dimension.identifier().toString(), "gameMode", gameMode.getName());
+        spawned.countDown();
+    }
+
+    // Commands
+
+    private void readCommands() {
+        try (var in = new BufferedReader(new InputStreamReader(System.in))) {
+            for (String line; (line = in.readLine()) != null; ) {
+                String[] words = line.strip().split("\\s+", 2);
+                String rest = words.length > 1 ? words[1] : "";
+                switch (words[0]) {
+                    case "" -> { }
+                    case "wait" -> Thread.sleep(Long.parseLong(rest));
+                    case "status" -> new StatusLink(host, port, false).run();
+                    case "quit" -> { quit(); return; }
+                    default -> {
+                        spawned.await();
+                        channel.eventLoop().submit(() -> execute(words[0], rest)).sync();
+                    }
+                }
+            }
+            quit();
+        } catch (Exception e) {
+            Peer.emit("error", "message", Peer.causes(e));
+            quit();
+        }
+    }
+
+    private void quit() {
+        channel.eventLoop().execute(() -> {
+            quitting = true;
+            channel.close();
+        });
+    }
+
+    private void execute(String command, String rest) {
+        try {
+            String[] args = rest.split("\\s+");
+            switch (command) {
+                case "move" -> moves.add(new PositionMoveRotation(new Vec3(number(args[0]), number(args[1]), number(args[2])), Vec3.ZERO, (float) number(args[3]), (float) number(args[4])));
+                case "chat" -> {
+                    var seen = lastSeen.generateAndApplyUpdate();
+                    send(new ServerboundChatPacket(rest, Instant.now(), ThreadLocalRandom.current().nextLong(), Optional.empty(), seen.update()));
+                }
+                case "command" -> sendCommand(rest);
+                case "break" -> startBreaking(position(args));
+                case "place" -> {
+                    Direction face = Objects.requireNonNull(Direction.byName(args[3]), "face must be up, down, north, south, east or west");
+                    var hit = new BlockHitResult(Vec3.atCenterOf(position(args)).relative(face, 0.5), face, position(args), false);
+                    send(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND, hit, ++sequence));
+                    Peer.emit("sent", "command", "place", "sequence", sequence);
+                }
+                case "hold" -> send(new ServerboundSetCarriedItemPacket(Integer.parseInt(args[0])));
+                case "creative" -> {
+                    int count = Integer.parseInt(args[args.length - 1]);
+                    String item = rest.substring(rest.indexOf(' ') + 1, rest.lastIndexOf(' '));
+                    ItemStack stack = count == 0 ? ItemStack.EMPTY : new ItemParser(registries).parse(new StringReader(item)).createItemStack(count);
+                    send(new ServerboundSetCreativeModeSlotPacket(Integer.parseInt(args[0]), stack));
+                }
+                case "swing" -> send(ServerboundPunchPacket.INSTANCE);
+                case "sneak" -> send(new ServerboundPlayerInputPacket(new Input(false, false, false, false, false, args[0].equals("on"), false)));
+                case "respawn" -> send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                case "block" -> world.report(position(args));
+                default -> throw new IllegalArgumentException("unknown command");
+            }
+        } catch (Exception e) {
+            Peer.emit("error", "command", command + " " + rest, "message", Peer.causes(e));
+        }
+    }
+
+    private static double number(String text) {
+        return Double.parseDouble(text);
+    }
+
+    private static BlockPos position(String[] args) {
+        return new BlockPos(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]));
+    }
+
+    /** Commands with a message argument go out as chat_command_signed, even though there is nothing to sign with. */
+    private void sendCommand(String command) {
+        var context = (SuggestionContext) Proxy.newProxyInstance(Bot.class.getClassLoader(), new Class<?>[] {SuggestionContext.class}, (_, method, _) ->
+                method.getReturnType() == PermissionSet.class ? PermissionSet.ALL_PERMISSIONS
+                        : method.getReturnType().isInstance(registries) ? registries
+                        : method.getReturnType().isAssignableFrom(Set.class) ? Set.of() : null);
+        if (commands.parse(command, context).signables().arguments().isEmpty()) {
+            send(new ServerboundChatCommandPacket(command));
+            return;
+        }
+        var seen = lastSeen.generateAndApplyUpdate();
+        send(new ServerboundChatCommandSignedPacket(command, Instant.now(), ThreadLocalRandom.current().nextLong(), ArgumentSignatures.EMPTY, seen.update()));
+    }
+
+    /** Assumes bare hands: slow with a tool, but never faster than a server allows. */
+    private void startBreaking(BlockPos pos) {
+        BlockState state = Objects.requireNonNull(world.state(pos), "block is not loaded");
+        float hardness = state.getDestroySpeed(EmptyBlockGetter.INSTANCE, pos);
+        breakTicks = (int) Math.ceil(hardness * (state.requiresCorrectToolForDrops() ? 100 : 30));
+        breaking = instantBreak || breakTicks == 0 ? null : pos;
+        if (hardness < 0) breakTicks = Integer.MAX_VALUE;
+        act(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos);
+        send(ServerboundPunchPacket.INSTANCE);
+    }
+
+    private void act(ServerboundPlayerActionPacket.Action action, BlockPos pos) {
+        send(new ServerboundPlayerActionPacket(action, pos, Direction.UP, ++sequence));
+        Peer.emit("sent", "command", "break", "action", action.name().toLowerCase(Locale.ROOT), "sequence", sequence);
+    }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Replaces the server's own config, which writes log files to the working directory. -->
+<Configuration status="WARN">
+    <Appenders>
+        <Console name="stderr" target="SYSTEM_ERR"><PatternLayout pattern="[%level] %logger{1}: %msg%n"/></Console>
+    </Appenders>
+    <Loggers>
+        <Root level="warn"><AppenderRef ref="stderr"/></Root>
+    </Loggers>
+</Configuration>

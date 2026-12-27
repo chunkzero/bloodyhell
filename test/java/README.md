@@ -1,0 +1,70 @@
+# Java test peer
+
+Judges a server with Mojang's own Minecraft 26.4.1 packet codecs. It needs JDK 27 and the unpacked vanilla server in
+`.cache/vanilla`; `run.sh` compiles to `.cache/test-java` when a source changed.
+
+```sh
+test/java/run.sh decode < packets.txt
+test/java/run.sh bot 127.0.0.1:25570 Alice
+test/java/run.sh status 127.0.0.1:25570
+```
+
+## decode
+
+Input lines are `<state> <clientbound|serverbound> <hex of packet id and body>`, without frame length or compression.
+States: `handshake`, `status`, `login`, `configuration`, `play`. Blank lines and `#` comments are skipped.
+Each packet gives one line:
+
+- `ok`: decoded with nothing left over, and vanilla writes the same bytes.
+- `ok-reordered`: vanilla writes the same bytes in another order, as it does for tags and NBT compounds.
+- `mismatch`: decoded, but vanilla writes other bytes (`sent=`, `vanilla=`). The client may still accept the packet,
+  for example text components with an explicit `"type":"text"`.
+- `error`: the vanilla exception, or bytes left over.
+
+Play packets use vanilla's registries, or those in the input if it contains a configuration phase up to
+`finish_configuration`. Exit code: 0 all ok, 1 any mismatch or error, 2 wrong usage.
+
+## bot
+
+Commands on stdin, one per line. Those that act in the world wait until the bot has spawned.
+
+| Command | |
+| --- | --- |
+| `move x y z yaw pitch` | one position per tick; no physics or collision |
+| `chat text`, `command text` | command without the slash |
+| `break x y z` | waits for the bare-hand time in survival |
+| `place x y z face` | uses the held item on that face of the block |
+| `hold slot` | 0 to 8 |
+| `creative slot item[components] count` | container slot (hotbar is 36 to 44); count 0 clears it |
+| `swing`, `sneak on\|off`, `respawn` | |
+| `block x y z` | reports the block from the received chunks |
+| `status` | server list ping on a second connection |
+| `wait ms`, `quit` | end of input also quits |
+
+Events on stdout, one JSON object per line with an `event` field:
+
+| Event | Fields |
+| --- | --- |
+| `logged_in` | `name uuid options` |
+| `joined` | `id dimension gameMode viewDistance simulationDistance maxPlayers hardcore` |
+| `spawned` | `id x y z yaw pitch dimension gameMode`; the real client would now leave the loading screen |
+| `respawned` | `dimension gameMode`; another `spawned` follows |
+| `teleported` | `id x y z yaw pitch` |
+| `chat` | `kind` (system, overlay, disguised, player) `text sender message` |
+| `player_listed`, `player_unlisted` | `uuid name`, and `gameMode listed` when listed |
+| `entity_added`, `entity_moved`, `entity_removed` | `id type x y z yaw pitch`, `name` for players |
+| `entity_data` | `id data` |
+| `chunk`, `chunk_unloaded` | `x z` |
+| `block_change` | `x y z state` |
+| `block` | `x y z loaded state stateId biome skyLight blockLight blockEntity` |
+| `sent`, `block_ack` | `sequence` ties a `break` or `place` to its answer |
+| `health`, `game_event`, `status` | |
+| `packet` | `type`, for every packet without an event of its own |
+| `warning` | `message`: the real client hides this, but the server is wrong. Tests should fail on it |
+| `error` | `message`: a bad command, or a failed `status` |
+| `disconnected` | `reason`, and `error` when the bot rejected a packet. Always last |
+
+Exit code: 0 after `quit`, 1 after any other disconnect.
+
+The bot does not sign in, so it cannot join a server that checks accounts. It accepts resource packs without
+downloading them.
