@@ -103,6 +103,15 @@ test "nothing a client claims goes beyond the slots or its mode" {
     assert !s.click(mut g, id, .Left { at: .Window(2) })
 }
 
+test "a swap is about the window, whichever slot is named first" {
+    let s = bloodyhell.Server.new()
+    let (g, id, chest) = sit(mut s)
+    s.set_item(chest, 3, bloodyhell.Stack.of(STONE))
+    g.locked = .Some(.Window(3))
+    assert !s.click(mut g, id, .Swap { at: .Window(3), with: .Own(0) }) && !s.click(mut g, id, .Swap { at: .Own(0), with: .Window(3) })
+    assert at(s, id, .Window(3)) == "1 stone"
+}
+
 test "what is thrown out is the game's, and closing gives back what is held" {
     let s = bloodyhell.Server.new()
     let (g, id, chest) = sit(mut s)

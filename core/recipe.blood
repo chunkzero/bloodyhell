@@ -74,6 +74,9 @@ priv fn Recipe.fits(r: Recipe, grid: Vec<Stack>) -> bool {
     false
 }
 
+/// Whether a grid this wide and high can take it.
+priv fn Recipe.has_room(r: Recipe, side: u64) -> bool { r.width <= side && r.cells.len() <= (if r.width == 0 { side } else { r.width }) * side }
+
 /// Whether these stacks, one of each, are all it needs in any order.
 priv fn Recipe.takes(r: Recipe, stacks: Vec<Stack>) -> bool {
     let left = r.cells.filter { c => !c.is_empty() }
@@ -146,7 +149,7 @@ pub fn Server.lay_out(mut s: Server, id: EntityId, recipe: u32, all: bool) -> bo
     let r = s.recipes[recipe].clone()
     let side: u64 = if cells.len() == 9 { 3 } else { 2 }
     let width = if r.width == 0 { side } else { r.width }
-    if width > side || r.cells.len() > width * side { return false }
+    if !r.has_room(side) { return false }
     for c in cells {
         let x = s.stack_at(id, c)
         if !x.is_empty() { s.put_at(id, c, x.counted((x.count.to_u32() - s.give(.Player(id), x, x.count.to_u32())).to_u8())) }
@@ -184,9 +187,13 @@ pub fn Server.lay_out(mut s: Server, id: EntityId, recipe: u32, all: bool) -> bo
 pub fn Server.crafted<G: Game>(mut s: Server, mut g: G, id: EntityId, recipe: u32, times: u8, used: Vec<(Slot, u8)>) -> Option<Stack> {
     if recipe.to_u64() >= s.recipes.len() || times == 0 || times > 64 { return .None }
     let r = s.recipes[recipe].clone()
+    let (cells, _) = s.grid(id)?
+    if !r.has_room(if cells.len() == 9 { 3 } else { 2 }) { return .None }
     let left: Map<Slot, Stack> = Map.new()
     let ones: Vec<Stack> = []
     for (at, count) in used {
+        // Not from other windows, nor what the grid only shows.
+        if !(at is .Own(i) && i < CRAFTED) && !cells.contains(at) { return .None }
         let have = left.get_cloned(at) ?? s.stack_at(id, at)
         if have.count < count || count % times != 0 { return .None }
         for _ in 0..count / times { ones.push(have.clone()) }

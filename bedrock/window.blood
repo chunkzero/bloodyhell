@@ -47,7 +47,7 @@ priv fn Window.spot(w: Window, at: bedrock.wire.StackSlot) -> Option<bloodyhell.
         .CraftingInput if i >= 28 && i < 32 => .Own(bloodyhell.CRAFTING + i - 28),
         .CraftingInput if w.kind is .Workbench && i >= 32 && i < 41 => .Window(i - 31),
         .BrewingInput | .BrewingResult | .BrewingFuel if w.kind is .BrewingStand && i < 5 => .Window(BREWING[i]),
-        .VirtualContainer | .FurnaceFuel | .FurnaceIngredient | .FurnaceResult | .BlastFurnaceIngredient | .SmokerIngredient if w.id != 0 => .Window(i),
+        .VirtualContainer | .FurnaceFuel | .FurnaceIngredient | .FurnaceResult | .BlastFurnaceIngredient | .SmokerIngredient if w.id != 0 && w.kind != .Workbench => .Window(i),
         _ => return .None,
     })
 }
@@ -310,18 +310,19 @@ priv fn Link.act<G: bloodyhell.Game>(
         guess.insert(at, s.stack_at(id, at))
         if !known { return false }
     }
+    if spots.is_empty() { return false }
     let at = spots[0]
     let there = guess.get_cloned(at) ?? bloodyhell.Stack {}
     if made {
         if l.window.crafted {
             if to.is_none() || count == 0 || count > l.window.created.count || !(there.is_empty() || there.matches(l.window.created)) || there.count.to_u32() + count.to_u32() > l.window.created.limit().to_u32() { return false }
+            // Straight into a window would be past the game's `Event.Click`.
+            let .Own(i) = at else { return false }
+            if i >= 36 && at != HAND { return false }
             let stack = l.window.created.counted(there.count + count)
             l.window.created = l.window.created.counted(l.window.created.count - count)
             guess.insert(at, stack.clone())
-            match at {
-                .Own(i) => s.set_slot(id, i, stack),
-                .Window(i) => if s.players.get_view(id) is .Some(p) && p.open is .Some(open) { s.set_item(open, i, stack) },
-            }
+            s.set_slot(id, i, stack)
             return true
         }
         // Creative players make as many as they like.

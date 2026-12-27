@@ -1,0 +1,37 @@
+/// What clients that aren't Minecraft may send.
+namespace java
+
+struct Lobby { world: bloodyhell.WorldId }
+
+impl bloodyhell.Game for Lobby {
+    fn on(mut g: Lobby, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 64.0, 0.5)),
+            .NeedChunk { world, at } => s.set_chunk(world, at, bloodyhell.Chunk.blank()),
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+test "an answer to a form is read as far as the form goes" {
+    let s = bloodyhell.Server.new()
+    let g = Lobby { world: s.add_world(bloodyhell.World {}) }
+    let id = s.join(mut g, .Java, "Eve", std.Uuid.nil()) catch { _ => bloodyhell.EntityId { raw: 0 } }
+    let es: Vec<(str, mc.Nbt)> = [("form", .Int(1)), ("button", .Int(0))]
+    for i in 0..100_000u64 { es.push(("i$i", .Byte(1))) }
+    let from = std.perf.now_ns()
+    answer_form(mut s, mut g, id, java.wire.client.CustomClickAction { id: ANSWER, payload: .Compound(es) })
+    assert std.perf.now_ns() - from < 1_000_000_000
+}
+
+test "stacks with more in them than there is are refused" {
+    let o = std.bytes.Bytes.new()
+    java.wire.put_creative_slot(mut o, .Of(java.wire.Stack { item: 1, removed: Vec.filled(300, 1) }))
+    let r = std.bytes.Reader.new(o)
+    assert java.wire.get_creative_slot(mut r) is .None
+    o.clear()
+    java.wire.put_creative_slot(mut o, .Of(java.wire.Stack { item: 1, components: [.Container(Vec.filled(300_000, .None))] }))
+    let r = std.bytes.Reader.new(o)
+    assert java.wire.get_creative_slot(mut r) is .None
+}

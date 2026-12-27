@@ -2,7 +2,7 @@
 namespace bedrock.wire
 
 /// The most that a batch may hold, after decompression.
-const LARGEST_BATCH: u64 = 16_777_216
+const LARGEST_BATCH: u64 = 4_194_304
 
 const MOST_PACKETS: u64 = 812
 
