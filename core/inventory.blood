@@ -142,6 +142,12 @@ fn Server.detach(mut s: Server, player: EntityId) -> Option<InventoryId> {
     open
 }
 
+/// Closes whatever a player's screen shows, for a client that is about to forget it.
+fn Server.put_away(mut s: Server, player: EntityId) {
+    s.close(player)
+    s.stow(player)
+}
+
 /// Puts what is on the cursor and in the crafting slots back.
 priv fn Server.stow(mut s: Server, player: EntityId) {
     for index in [CURSOR, CRAFTING, CRAFTING + 1, CRAFTING + 2, CRAFTING + 3] {

@@ -124,7 +124,7 @@ test "in adventure mode the item says what it breaks and where it goes" {
     s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT))
     s.use_block(mut g, id, on, .Up)
     assert s.break_ticks(id, mc.block.STONE) is .None && s.block(g.world, at).is_air()
-    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT).wearing(bloodyhell.Extra { breaks: [mc.block.STONE], places_on: [mc.block.STONE] }))
+    s.set_slot(id, 0, bloodyhell.Stack.of(mc.item.DIRT, 2).wearing(bloodyhell.Extra { breaks: [mc.block.STONE], places_on: [mc.block.STONE] }))
     s.use_block(mut g, id, on, .Up)
     assert s.break_ticks(id, mc.block.STONE) is .Some(_) && s.break_ticks(id, mc.block.DIRT) is .None && s.block(g.world, at) == mc.block.DIRT
 }

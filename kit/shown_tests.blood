@@ -1,0 +1,231 @@
+/// What players are shown has to match what the server holds, whatever happens in between.
+namespace bloodyhell.kit
+
+struct Hall { world: bloodyhell.WorldId, frozen: bool = false, send_to: Option<mc.Pos> = .None, puts: bloodyhell.Stack = bloodyhell.Stack {} }
+
+impl bloodyhell.Game for Hall {
+    fn on(mut g: Hall, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5)),
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+                s.set_chunk(world, at, c)
+            }
+            .Move { player, .. } => {
+                if g.send_to is .Some(to) { s.teleport(player, to) }
+                g.send_to = .None
+                if g.frozen { return .Deny }
+            }
+            .Place { player, .. } => if !g.puts.is_empty() { s.set_slot(player, 0, g.puts) },
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+/// Two players side by side who have all their chunks.
+priv fn hall() -> (Kit<Hall>, bloodyhell.EntityId, bloodyhell.EntityId) {
+    let s = bloodyhell.Server.new()
+    let world = s.add_world(bloodyhell.World {})
+    let k = start(s, Hall { world })
+    let nobody = bloodyhell.EntityId { raw: 0 }
+    let a = k.join("Ann") ?? nobody
+    let b = k.join("Bob", .Bedrock) ?? nobody
+    k.turn(40)
+    for id in [a, b] { let _ = k.got(id) }
+    (k, a, b)
+}
+
+priv fn pig(mut k: Kit<Hall>, x: f64) -> bloodyhell.EntityId { k.server.add_entity(mc.entity.PIG, k.game.game.world, mc.Pos.new(x, 1.0, 0.5)) }
+
+test "a copy that nobody is in leaves the chunks of its world alone" {
+    let (k, a, _) = hall()
+    let home = k.game.game.world
+    let copy = k.server.share_world(home) ?? home
+    let at = mc.ChunkPos { x: 40, z: 0 }
+    k.server.set_chunk(home, at, bloodyhell.Chunk.blank())
+    assert k.server.set_block(home, mc.BlockPos.new(645, 0, 5), mc.block.STONE)
+    let cow = k.server.add_entity(mc.entity.COW, copy, mc.Pos.new(645.0, 1.0, 5.0))
+    k.turn(700)
+    assert k.server.chunk(home, at).is_some() && k.server.entities.contains(cow) && k.server.entities.contains(a)
+}
+
+test "a rope is let go when who held it is gone or in another world" {
+    let (k, a, b) = hall()
+    let (one, two) = (pig(mut k, 2.0), pig(mut k, 3.0))
+    k.server.leash(one, .Some(two))
+    k.server.leash(two, .Some(a))
+    let away = k.server.add_world(bloodyhell.World {})
+    k.server.spawn(a, away, mc.Pos.new(0.5, 1.0, 0.5))
+    k.turn()
+    assert k.server.entities.get(two)?.leash.is_none() && k.server.entities.get(one)?.leash == .Some(two)
+    assert k.got(b).any { u => u is .Leash { entity } && entity == two }
+    k.server.remove_entity(two)
+    k.turn()
+    assert k.server.entities.get(one)?.leash.is_none()
+}
+
+test "one who sits between two others is shown on what carries it" {
+    let (k, a, _) = hall()
+    let (low, mid, top) = (pig(mut k, 2.0), pig(mut k, 2.0), pig(mut k, 2.0))
+    assert k.server.mount(mid, low) && k.server.mount(top, mid)
+    k.server.show_to(mid, .Except([a]))
+    let _ = k.got(a)
+    k.server.show_to(mid, .Everyone)
+    let seen = k.got(a)
+    for v in [low, mid] { assert seen.any { u => u is .Ride { vehicle } && vehicle == v } }
+}
+
+test "what is gone leaves its team while its name is still known" {
+    let (k, a, _) = hall()
+    let one = pig(mut k, 2.0)
+    let name = k.server.entry(one)
+    let team = k.server.add_team(bloodyhell.Team { members: [a, one] })
+    k.server.show_team(team, [a])
+    let _ = k.got(a)
+    k.server.remove_entity(one)
+    assert k.got(a).any { u => u is .Display(.Team { part: .Leave, names, .. }) && names == [name.clone()] }
+    assert k.server.teams.get(team)?.members == [a]
+    // A player who changes worlds stays in theirs.
+    k.server.spawn(a, k.game.game.world, mc.Pos.new(0.5, 1.0, 0.5))
+    assert k.server.teams.get(team)?.members == [a]
+}
+
+test "cracks go when who dug dies or leaves the world" {
+    let (k, a, b) = hall()
+    let at = mc.BlockPos.new(1, 0, 1)
+    let away = k.server.add_world(bloodyhell.World {})
+    for dies in [true, false] {
+        assert !k.server.touch(mut k.game, a, at, .Up) && k.server.is_digging(a, at)
+        let _ = k.got(b)
+        if dies { k.server.kill(mut k.game, a) } else { k.server.spawn(a, away, mc.Pos.new(0.5, 1.0, 0.5)) }
+        assert !k.server.is_digging(a, at) && k.got(b).any { u => u is .Crack { stage, .. } && stage == -1 }
+        if dies { k.server.respawn(mut k.game, a) }
+    }
+}
+
+test "a denied step doesn't undo where the game put the player instead" {
+    let (k, a, _) = hall()
+    k.game.game.frozen = true
+    k.game.game.send_to = .Some(mc.Pos.new(5.5, 1.0, 5.5))
+    k.server.moved(a, mc.Pos.new(1.0, 1.0, 0.5), true)
+    k.turn()
+    assert k.server.entities.get(a)?.pos.at.x == 5.5
+}
+
+test "a client that is away gets nothing, not even moves" {
+    let (k, a, b) = hall()
+    let one = pig(mut k, 2.0)
+    k.turn()
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.suspend(a)
+    let _ = k.server.entities.modify(one) { e => e.pos.at.x = 2.5 }
+    k.turn()
+    assert k.got(a).is_empty() && k.got(b).any { u => u is .Move { entity, .. } && entity == one }
+}
+
+test "everyone hears of a new mode, and only spectators look through others" {
+    let (k, a, b) = hall()
+    k.server.set_mode(a, .Spectator)
+    k.server.spectate(a, .Some(b))
+    k.turn()
+    let _ = k.got(a)
+    k.server.set_mode(a, .Survival)
+    assert k.server.players.get(a)?.camera.is_none() && k.got(a).any { u => u is .Camera { entity } && entity == a }
+    assert k.got(b).any { u => u is .Mode { .. } }
+}
+
+test "a placed block is used up in adventure mode, but not what the game put in its place" {
+    let (k, a, b) = hall()
+    let stone = bloodyhell.Stack { item: mc.item.STONE, count: 5 }
+    k.server.set_slot(a, 0, stone.with { x => x.places_on = [mc.block.STONE] })
+    k.server.set_mode(a, .Adventure)
+    // Nobody is in the way who isn't really there.
+    k.server.set_mode(b, .Spectator)
+    k.server.teleport(b, mc.Pos.new(3.5, 1.0, 3.5))
+    k.server.use_block(mut k.game, a, mc.BlockPos.new(3, 0, 3), .Up)
+    assert k.server.block(k.game.game.world, mc.BlockPos.new(3, 1, 3)) == mc.block.STONE && k.server.players.get(a)?.slots[0].count == 4
+    k.server.set_mode(a, .Survival)
+    k.game.game.puts = bloodyhell.Stack { item: mc.item.DIRT, count: 9 }
+    k.server.use_block(mut k.game, a, mc.BlockPos.new(4, 0, 3), .Up)
+    assert k.server.players.get(a)?.slots[0] == k.game.game.puts
+}
+
+test "what a grid gives is taken whole or not at all" {
+    let (k, a, _) = hall()
+    let _ = k.server.add_recipe(bloodyhell.Recipe.shapeless([[mc.item.OAK_LOG]], bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 4 }))
+    let planks = bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 4 }
+    let out: bloodyhell.Slot = .Own(bloodyhell.CRAFTED)
+    for i in 0..36u32 { k.server.set_slot(a, i, if i == 0 { planks.counted(62) } else { bloodyhell.Stack { item: mc.item.STONE, count: 64 } }) }
+    k.server.set_slot(a, bloodyhell.CURSOR, bloodyhell.Stack { item: mc.item.OAK_LOG, count: 2 })
+    assert k.server.click(mut k.game, a, .Left { at: .Own(bloodyhell.CRAFTING) })
+    // Only two of them fit.
+    assert !k.server.click(mut k.game, a, .Shift { at: out }) && k.server.players.get(a)?.slots[bloodyhell.CRAFTING].count == 2
+    assert k.server.click(mut k.game, a, .Right { at: out }) && k.server.players.get(a)?.slots[bloodyhell.CURSOR] == planks
+    assert k.server.click(mut k.game, a, .Drop { at: out, count: 1 })
+    assert k.game.events.any { e => e is .Drop { stack, .. } && stack == planks }
+}
+
+test "a teleport takes a rider off, and tells who steers what is teleported" {
+    let (k, a, _) = hall()
+    let one = pig(mut k, 2.0)
+    assert k.server.mount(a, one)
+    k.server.teleport(one, mc.Pos.new(8.5, 1.0, 8.5))
+    assert k.got(a).any { u => u is .Correct { vehicle } && vehicle == one }
+    k.server.teleport(a, mc.Pos.new(4.5, 1.0, 4.5))
+    k.turn(2)
+    let e = k.server.entities.get(a)?
+    assert e.vehicle.is_none() && e.pos.at.x == 4.5 && k.server.entities.get(one)?.passengers.is_empty()
+}
+
+test "a new skin keeps a player on their horse and puts away what they had open" {
+    let (k, a, b) = hall()
+    let one = pig(mut k, 2.0)
+    assert k.server.mount(a, one)
+    let chest = k.server.add_inventory(mc.menu.GENERIC_9X3, mc.Text.of("Chest"))
+    k.server.open(a, chest)
+    for id in [a, b] { let _ = k.got(id) }
+    k.server.set_skin(a, bloodyhell.Skin { textures: "x" })
+    for id in [a, b] {
+        let seen = k.got(id)
+        assert seen[seen.len() - 1] is .Ride { vehicle } && vehicle == one
+    }
+    assert k.server.players.get(a)?.open.is_none() && k.server.inventories.get(chest)?.viewers.is_empty()
+}
+
+test "who changes worlds or comes back has nothing open or in hidden slots" {
+    let (k, a, _) = hall()
+    let chest = k.server.add_inventory(mc.menu.GENERIC_9X3, mc.Text.of("Chest"))
+    let stone = bloodyhell.Stack { item: mc.item.STONE, count: 5 }
+    for resumes in [false, true] {
+        k.server.open(a, chest)
+        k.server.set_slot(a, 0, bloodyhell.Stack {})
+        k.server.set_slot(a, bloodyhell.CURSOR, stone)
+        let _ = k.got(a)
+        if resumes {
+            k.server.suspend(a)
+            k.server.resume(a)
+        } else { k.server.spawn(a, k.game.game.world, mc.Pos.new(0.5, 1.0, 0.5)) }
+        let p = k.server.players.get(a)?
+        assert p.open.is_none() && p.slots[0] == stone && p.slots[bloodyhell.CURSOR].is_empty()
+        assert resumes || k.got(a).any { u => u is .Close { .. } }
+    }
+}
+
+test "the dead aren't hurt again, and lose their effects for everyone" {
+    let (k, a, b) = hall()
+    k.server.add_effect(a, bloodyhell.ActiveEffect { effect: mc.effect.SPEED })
+    let _ = k.got(b)
+    k.server.kill(mut k.game, a)
+    assert k.got(b).any { u => u is .Effect { .. } }
+    k.server.hurt(mut k.game, a, bloodyhell.Damage { amount: 1.0 })
+    assert k.got(b).is_empty()
+}
+
+test "a block can be made to carry nothing" {
+    let (k, _, _) = hall()
+    let (w, at) = (k.game.game.world, mc.BlockPos.new(2, 1, 2))
+    assert k.server.set_block(w, at, mc.block.CHEST, .Compound([("a", .Int(1))]))
+    assert k.server.set_block_nbt(w, at, .End) && k.server.block_nbt(w, at) == .End
+}

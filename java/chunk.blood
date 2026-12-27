@@ -41,17 +41,6 @@ fn put_sections(mut o: std.bytes.Bytes, c: bloodyhell.Chunk) {
     }
 }
 
-/// Which of a section's blocks is at a place.
-priv fn place(s: bloodyhell.Section, i: u64) -> u64 {
-    let p = s.packed()
-    match p.len() {
-        0 => 0,
-        2048 => (p[i >> 1] >> ((i & 1) * 4).to_u8() & 15).to_u64(),
-        4096 => p[i].to_u64(),
-        _ => std.bytes.load_u16_le(p, i * 2).to_u64(),
-    }
-}
-
 /// Blocks that aren't air, and blocks that hold a fluid. The client skips sections without them.
 priv fn count(s: bloodyhell.Section, blocks: Vec<mc.Block>) -> (u16, u16) {
     let air = [b.is_air() for b in blocks]
@@ -60,7 +49,7 @@ priv fn count(s: bloodyhell.Section, blocks: Vec<mc.Block>) -> (u16, u16) {
     let solid: u16 = 0
     let fluids: u16 = 0
     for i in 0..4096u64 {
-        let p = place(s, i)
+        let p = s.place(i)
         if !air[p] { solid += 1 }
         if wet[p] { fluids += 1 }
     }
@@ -75,7 +64,7 @@ priv fn put_blocks(mut o: std.bytes.Bytes, s: bloodyhell.Section, blocks: Vec<mc
     if packed.len() == 8192 {
         for n in 0..1024u64 {
             let word: u64 = 0
-            for k in 0..4u64 { word |= blocks[place(s, n * 4 + k)].id.to_u64() << (k * 16) }
+            for k in 0..4u64 { word |= blocks[s.place(n * 4 + k)].id.to_u64() << (k * 16) }
             o.push_u64_be(word)
         }
         return
@@ -141,7 +130,7 @@ priv fn heightmaps(c: bloodyhell.Chunk) -> Vec<java.wire.Heightmap> {
         if !counts.any({ x => x.0 || x.1 }) { continue }
         for k in 0..4096u64 {
             let i = 4095 - k
-            let (surface, stops) = counts[place(s, i)]
+            let (surface, stops) = counts[s.place(i)]
             let top = n * 16 + (i >> 8) + 1
             if surface && tops[0][i & 255] == 0 {
                 tops[0][i & 255] = top

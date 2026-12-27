@@ -88,8 +88,8 @@ pub fn Server.copy_world(mut s: Server, of: WorldId) -> Option<WorldId> {
 pub fn Server.share_world(mut s: Server, of: WorldId) -> Option<WorldId> {
     let source = s.source(of)
     let w = s.worlds.get_view(source)?
-    let (dimension, time) = (w.dimension, w.time)
-    let id = s.add_world(World { dimension, time, source: .Some(source) })
+    let new = World { dimension: w.dimension, time: w.time, time_rate: w.time_rate, weather: w.weather.clone(), source: .Some(source) }
+    let id = s.add_world(new)
     let _ = s.worlds.modify(source) { w => w.copies.push(id) }
     .Some(id)
 }
@@ -215,7 +215,8 @@ fn Server.sweep<G: Game>(mut s: Server, mut g: G) {
         }
     }
     for (w, at) in old {
-        if s.unload(mut g, w, at) { continue }
+        // Only the world that holds a chunk knows how long to keep it.
+        if s.source(w) == w && s.unload(mut g, w, at) { continue }
         // Nobody gave this one, or it only notes who is in a chunk of another world.
         let _ = s.worlds.modify(w) { x =>
             if x.chunks.get_view(at) is .Some(c) && c.sections.is_empty() && c.viewers.is_empty() && c.entities.is_empty() { let _ = x.chunks.remove(at) }

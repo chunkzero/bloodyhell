@@ -65,7 +65,8 @@ pub fn Section.from_packed(move blocks: Vec<u16>, move places: Vec<u8>, biome: m
 /// Where a block is in a section's lists.
 fn slot_of(x: i32, y: i32, z: i32) -> u64 { ((y & 15) << 8 | (z & 15) << 4 | (x & 15)).to_u64() }
 
-priv fn Section.place(s: Section, i: u64) -> u64 {
+/// Which of `palette` is at a place, counted by y, then z, then x.
+pub fn Section.place(s: Section, i: u64) -> u64 {
     match s.places.len() {
         0 => 0,
         2048 => (s.places[i >> 1] >> ((i & 1) * 4).to_u8() & 15).to_u64(),

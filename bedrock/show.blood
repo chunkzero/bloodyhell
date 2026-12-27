@@ -76,7 +76,7 @@ priv fn own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: blood
         .Teleport { at } => l.teleport(id, at),
         // We send a square of chunks and this is a circle, so it goes around the corners.
         .Center { at } => l.send(bedrock.wire.packet.NetworkChunkPublisherUpdate { pos: mc.BlockPos.new(at.x * 16 + 8, 0, at.z * 16 + 8), radius: ((p.view + 1) * 24).to_u32() }),
-        .Mode { mode: m } => {
+        .Mode { player, mode: m } => if player == id {
             l.send(bedrock.wire.packet.SetPlayerGameType { mode: mode(m) })
             l.send(abilities(s, id))
         }
@@ -185,6 +185,7 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
             let skin = skin_of(skins, p)
             add(mut o, bedrock.wire.packet.PlayerList { entries: [.Add { uuid: p.uuid, unique_id: player.raw.to_i64(), name: p.name.clone(), skin }] })
         }
+        .Mode { player, mode: m } => add(mut o, bedrock.wire.packet.UpdatePlayerGameType { mode: mode(m), unique_id: player.raw.to_i64() }),
         .ListRemove { uuid, .. } => add(mut o, bedrock.wire.packet.PlayerList { entries: [.Remove { uuid }] }),
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => add(mut o, bedrock.wire.packet.RemoveActor { unique_id: entity.raw.to_i64() }),
@@ -236,7 +237,7 @@ priv fn encode(mut o: Vec<Vec<u8>>, skins: Map<bloodyhell.EntityId, bedrock.wire
         .Commands { words } => add(mut o, available_commands(words)),
         .Raw { edition, bytes } => if edition is .Bedrock { o.push(bytes.clone()) },
         .Message { channel, data } => add(mut o, bedrock.wire.packet.ScriptMessage { id: channel.clone(), data: data.clone() }),
-        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Mode { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. }
+        .Enter { .. } | .Teleport { .. } | .Center { .. } | .DropChunk { .. } | .Light { .. } | .Slot { .. } | .Answer { .. } | .Kick { .. } | .Open { .. } | .Close { .. }
             | .Item { .. } | .Status { .. } | .Correct { .. } | .Experience | .Abilities | .Permission | .Cooldown { .. } | .Camera { .. } | .Compass { .. } => (),
     }
 }
