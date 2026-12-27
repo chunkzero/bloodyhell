@@ -104,7 +104,7 @@ test "lines become the game's own commands" {
     let fang = bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).with { x =>
         x.damage = 5
         x.name = .Some(mc.Text.of("a, b"))
-        x.enchantments = [(mc.enchantment.SHARPNESS, 3)]
+        x.enchantments = [bloodyhell.Enchanted { kind: mc.enchantment.SHARPNESS, level: 3 }]
     }
     assert read(s, "raffle stone 1 diamond_sword[damage=5,custom_name=\"a, b\",enchantments={sharpness:3}] 2") == .Raffle { prizes: [
         Prize { item: bloodyhell.Stack.of(mc.item.STONE), count: 1 },

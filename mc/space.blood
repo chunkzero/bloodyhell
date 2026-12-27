@@ -35,7 +35,7 @@ pub fn Pos.is_sane(p: Pos) -> bool {
     p.yaw.is_finite() && p.pitch.is_finite()
 }
 
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, std.Json)
 pub struct BlockPos { pub x: i32, pub y: i32, pub z: i32 }
 
 pub fn BlockPos.new(x: i32, y: i32, z: i32) -> BlockPos { BlockPos { x, y, z } }

@@ -7,9 +7,67 @@ fn item(s: bloodyhell.Stack, stack_id: i32 = 0) -> bedrock.wire.Item {
     let block = if mc.Block.find(s.item.name()) is .Some(b) { block_id(b).to_u32() } else { 0 }
     let blocking_tick: Option<i64> = if s.item == mc.item.SHIELD { .Some(0) } else { .None }
     bedrock.wire.Item {
-        id: bedrock.data.ITEM[s.item.id].to_i32(), count: s.count.to_u16(), meta: bedrock.data.ITEM_DATA[s.item.id].to_u32(), stack_id, block,
-        extra: bedrock.wire.ItemExtra { nbt: nbt(s), blocking_tick },
+        id: bedrock.data.ITEM[s.item.id].to_i32(), count: s.count.to_u16(), meta: meta(s), stack_id, block,
+        extra: bedrock.wire.ItemExtra {
+            nbt: nbt(s), blocking_tick, can_break: [block_name(b) for b in s.more().breaks], can_place_on: [block_name(b) for b in s.more().places_on],
+        },
     }
+}
+
+/// Horns by their damage value.
+const HORNS: [mc.Instrument; 8] = [
+    mc.instrument.PONDER_GOAT_HORN, mc.instrument.SING_GOAT_HORN, mc.instrument.SEEK_GOAT_HORN, mc.instrument.FEEL_GOAT_HORN,
+    mc.instrument.ADMIRE_GOAT_HORN, mc.instrument.CALL_GOAT_HORN, mc.instrument.YEARN_GOAT_HORN, mc.instrument.DREAM_GOAT_HORN,
+]
+
+priv fn meta(s: bloodyhell.Stack) -> u32 {
+    let own = bedrock.data.ITEM_DATA[s.item.id].to_u32()
+    let x = s.more()
+    if x.potion is .Some(p) && p.kind is .Some(kind) {
+        let id = bedrock.data.POTION[kind.id].to_u32()
+        return if s.item == mc.item.TIPPED_ARROW { id + 1 } else { id }
+    }
+    if x.instrument is .Some(i) { for n in 0..8u64 { if HORNS[n] == i { return n.to_u32() } } }
+    own
+}
+
+priv fn block_name(b: mc.Block) -> str { bedrock.data.BLOCK_NAMES[mc.data.KIND[b.id]].clone() }
+
+/// A stack inside of another item.
+priv fn held(s: bloodyhell.Stack, slot: u64) -> mc.Nbt {
+    let name = ""
+    for i in 0..bedrock.data.ITEM_IDS.len() { if bedrock.data.ITEM_IDS[i] == bedrock.data.ITEM[s.item.id] { name = "minecraft:${bedrock.data.ITEM_NAMES[i]}" } }
+    let o: Vec<(str, mc.Nbt)> = [("Name", .Str(name)), ("Count", .Byte(s.count.to_i8())), ("Damage", .Short(meta(s).to_i16())), ("Slot", .Byte(slot.to_i8()))]
+    if nbt(s) is .Some(n) { o.push(("tag", n)) }
+    .Compound(o)
+}
+
+/// The numbers of the dyes that come closest, which fireworks count from black.
+priv fn dyes(colors: Vec<u32>) -> mc.Nbt {
+    let out: Vec<u8> = []
+    for rgb in colors {
+        let (best, off) = (0u64, std.i32.MAX)
+        for i in 0..16u64 {
+            let d = 0i32
+            for shift in [0u32, 8, 16] {
+                let c = (INKS[i] >> shift & 255).to_i32() - (rgb >> shift & 255).to_i32()
+                d += c * c
+            }
+            if d < off {
+                best = i
+                off = d
+            }
+        }
+        out.push((15 - best).to_u8())
+    }
+    .Bytes(out)
+}
+
+priv fn burst(b: bloodyhell.Burst) -> mc.Nbt {
+    .Compound([
+        ("FireworkType", .Byte(match b.shape { .Small => 0, .Large => 1, .Star => 2, .Creeper => 3, .Spray => 4 })), ("FireworkColor", dyes(b.colors)),
+        ("FireworkFade", dyes(b.fade)), ("FireworkTrail", .Byte(if b.trail { 1 } else { 0 })), ("FireworkFlicker", .Byte(if b.twinkle { 1 } else { 0 })),
+    ])
 }
 
 priv fn nbt(s: bloodyhell.Stack) -> Option<mc.Nbt> {
@@ -21,14 +79,34 @@ priv fn nbt(s: bloodyhell.Stack) -> Option<mc.Nbt> {
     if !display.is_empty() { o.push(("display", .Compound(display))) }
     let ench: Vec<mc.Nbt> = []
     for e in x.enchantments {
-        let id = bedrock.data.ENCHANTMENT[e.0.id]
-        if id != 255 { ench.push(.Compound([("id", .Short(id.to_i16())), ("lvl", .Short(e.1.to_i16()))])) }
+        let id = if e.kind.id.to_u64() < bedrock.data.ENCHANTMENT.len() { bedrock.data.ENCHANTMENT[e.kind.id] } else { 255 }
+        if id != 255 { ench.push(.Compound([("id", .Short(id.to_i16())), ("lvl", .Short(e.level.to_i16()))])) }
     }
     // An empty list shines without naming anything.
     if !ench.is_empty() || x.glint == .Some(true) { o.push(("ench", .List(ench))) }
     if x.damage > 0 { o.push(("Damage", .Int(x.damage.to_i32()))) }
     if x.unbreakable { o.push(("Unbreakable", .Byte(1))) }
     if x.color is .Some(c) { o.push(("customColor", .Int((c | 0xff000000).to_i32()))) }
+    if !x.contents.is_empty() && !s.is_bundle() {
+        o.push(("Items", .List([held(x.contents[i], i) for i in 0..x.contents.len() if !x.contents[i].is_empty()])))
+    }
+    if !x.loaded.is_empty() { o.push(("chargedItem", held(x.loaded[0], 0))) }
+    if x.book is .Some(b) {
+        o.push(("pages", .List([.Compound([("text", .Str(p.to_legacy())), ("photoname", .Str(""))]) for p in b.pages])))
+        if s.item != mc.item.WRITABLE_BOOK { o.append_move([("title", .Str(b.title)), ("author", .Str(b.author)), ("generation", .Byte(0))]) }
+    }
+    if x.firework is .Some(f) {
+        let bursts = [burst(b) for b in f.bursts]
+        if s.item != mc.item.FIREWORK_STAR { o.push(("Fireworks", .Compound([("Explosions", .List(bursts)), ("Flight", .Byte(f.flight.to_i8()))]))) } else if !bursts.is_empty() {
+            o.push(("FireworksItem", bursts[0].clone()))
+        }
+    }
+    if x.trim is .Some(t) { o.push(("Trim", .Compound([("Material", .Str(t.material.name())), ("Pattern", .Str(t.pattern.name()))]))) }
+    if !x.patterns.is_empty() {
+        let layers: Vec<mc.Nbt> = [.Compound([("pattern", .Str(l.pattern.name())), ("color", .Str(DYES[l.color.id()].clone()))]) for l in x.patterns]
+        o.push(("Patterns", .List(patterns(.Compound([("patterns", .List(layers))])))))
+    }
+    if x.map is .Some(id) { o.append_move([("map_uuid", .Long(id.to_i64())), ("map_display_players", .Byte(1))]) }
     if o.is_empty() { .None } else { .Some(.Compound(o)) }
 }
 
@@ -37,7 +115,7 @@ fn creative_stack(n: u32) -> bloodyhell.Stack {
     if n == 0 || n.to_u64() > bedrock.data.CREATIVE.len() { return bloodyhell.Stack {} }
     let (_, id, enchantment, level) = bedrock.data.CREATIVE[n - 1]
     let s = bloodyhell.Stack.of(mc.Item { id })
-    if level == 0 { s } else { s.with { x => x.enchantments = [(mc.Enchantment { id: enchantment.to_u16() }, level)] } }
+    if level == 0 { s } else { s.with { x => x.enchantments = [bloodyhell.Enchanted { kind: mc.Enchantment { id: enchantment.to_u16() }, level }] } }
 }
 
 fn creative_content() -> bedrock.wire.packet.CreativeContent {
@@ -53,4 +131,21 @@ fn creative_content() -> bedrock.wire.packet.CreativeContent {
         items.push(bedrock.wire.CreativeItem { id, item: item(creative_stack(id)), group: bedrock.data.CREATIVE[i].0.to_u32() })
     }
     bedrock.wire.packet.CreativeContent { groups, items }
+}
+
+test "what makes an item special becomes NBT" {
+    let s = bloodyhell.Stack.of(mc.item.FIREWORK_ROCKET).with { x =>
+        x.firework = .Some(bloodyhell.Firework { bursts: [bloodyhell.Burst { colors: [0xb02e26] }] })
+        x.trim = .Some(bloodyhell.Trim { pattern: mc.trim_pattern.WILD, material: mc.trim_material.GOLD })
+        x.patterns = [bloodyhell.BannerLayer { pattern: mc.banner_pattern.CREEPER, color: .White }]
+        x.breaks = [mc.block.STONE]
+        x.contents = [bloodyhell.Stack {}, bloodyhell.Stack.of(mc.item.DIRT)]
+    }
+    let i = item(s)
+    let n = i.extra.nbt ?? .End
+    assert i.extra.can_break == ["minecraft:stone"] && n.get_view("Trim") == .Some(mc.Nbt.Compound([("Material", .Str("gold")), ("Pattern", .Str("wild"))]))
+    assert n.get_view("Fireworks") is .Some(f) && f.get_view("Explosions") is .Some(.List(bs)) && bs[0].get_view("FireworkColor") == .Some(mc.Nbt.Bytes([1]))
+    assert n.get_view("Patterns") == .Some(mc.Nbt.List([.Compound([("Color", .Int(15)), ("Pattern", .Str("cre"))])]))
+    assert n.get_view("Items") is .Some(.List(xs)) && xs.len() == 1 && xs[0].get_view("Name") == .Some(mc.Nbt.Str("minecraft:dirt")) && xs[0].get_view("Slot") == .Some(mc.Nbt.Byte(1))
+    assert item(bloodyhell.Stack.of(mc.item.POTION).with { x => x.potion = .Some(bloodyhell.Potion { kind: .Some(mc.potion.HEALING) }) }).meta == 21
 }

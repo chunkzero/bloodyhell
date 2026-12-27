@@ -79,7 +79,7 @@ priv fn written(side: Option<view mc.Nbt>) -> mc.Nbt {
     ])
 }
 
-priv fn patterns(nbt: mc.Nbt) -> Vec<mc.Nbt> {
+fn patterns(nbt: mc.Nbt) -> Vec<mc.Nbt> {
     let out: Vec<mc.Nbt> = []
     let .Some(.List(ps)) = nbt.get_view("patterns") else { return out }
     for p in ps {

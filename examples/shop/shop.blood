@@ -80,7 +80,7 @@ fn kit() -> bloodyhell.Stack {
     bloodyhell.Stack.of(mc.item.LEATHER_CHESTPLATE).with { x =>
         x.name = .Some(mc.Text.of("Coat").colored(0xff0000))
         x.lore = [mc.Text.of("Warm"), mc.Text.of("Red")]
-        x.enchantments = [(mc.enchantment.PROTECTION, 3)]
+        x.enchantments = [bloodyhell.Enchanted { kind: mc.enchantment.PROTECTION, level: 3 }]
         x.damage = 5
         x.color = .Some(0xff0000)
         x.model_data = bloodyhell.ModelData { strings: ["coat"] }

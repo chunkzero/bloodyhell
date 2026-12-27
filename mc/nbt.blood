@@ -18,6 +18,23 @@ pub enum Nbt {
     Longs(Vec<i64>)
 }
 
+/// Its bytes in base64, because JSON has fewer kinds of numbers.
+impl std.Json for Nbt {
+    fn to_json(n: Nbt, mut out: [u8], mut at: u64) {
+        let o = std.bytes.Bytes.new()
+        put_nbt(mut o, n)
+        std.Json.to_json(std.enc.base64_str(o.view_of(), .Standard), mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Nbt fails { std.json.Bad } {
+        let from = at
+        let raw = (try std.enc.base64_decode_vec(std.bytes.of_str(std.Json.from_json<str>(bytes, mut at)?), .Standard)).ok() ?? []
+        let r = std.bytes.Reader.new(raw)
+        get_nbt(mut r) ?? fail std.json.Bad { at: from, expected: "NBT", found: .Str }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Nbt fails { std.json.Bad } { std.Json.from_json<Nbt>(bytes, mut at)? }
+    fn absent() -> Nbt fails { std.json.Bad } { .Str(std.Json.absent<str>()?) }
+}
+
 /// How numbers and lengths are written.
 @derive(Copy, Eq)
 pub enum NbtForm {

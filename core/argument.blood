@@ -275,7 +275,7 @@ priv fn Extra.put(mut x: Extra, key: str, v: mc.Nbt) -> bool {
             let .Some(e) = mc.Enchantment.find(part.0) else { return false }
             let .Int(level) = part.1 else { return false }
             if level < 1 || level > 255 { return false }
-            x.enchantments.push((e, level.to_u8()))
+            x.enchantments.push(Enchanted { kind: e, level: level.to_u8() })
         },
         _ => return false,
     }

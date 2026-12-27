@@ -223,7 +223,7 @@ test "digging takes its time" {
     run(mut s, mut g, 22)
     s.dig(mut g, a, p)
     assert s.block(g.world, p).is_air()
-    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_PICKAXE).with { x => x.enchantments = [(mc.enchantment.EFFICIENCY, 3)] })
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_PICKAXE).with { x => x.enchantments = [bloodyhell.Enchanted { kind: mc.enchantment.EFFICIENCY, level: 3 }] })
     assert s.break_ticks(a, mc.block.STONE) == .Some(3)
     s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.STICK).with { x => x.tool = .Some(bloodyhell.Tool { rules: [bloodyhell.ToolRule { blocks: [mc.block.STONE], speed: 9.0 }] }) })
     assert s.break_ticks(a, mc.block.STONE) == .Some(5) && s.break_ticks(a, mc.block.DIRT) == .Some(15)

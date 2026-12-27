@@ -14,7 +14,7 @@ pub struct Listing {
 }
 
 /// How a player looks to each edition.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Skin {
     /// The value and signature of a `textures` property, which Java clients only take from Mojang. The server never asks for one.
     pub textures: str = ""

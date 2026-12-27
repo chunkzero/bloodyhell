@@ -24,7 +24,7 @@ pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u3
         } }
     }
     // Clients count this in by themselves.
-    for (e, level) in x.enchantments { if e == mc.enchantment.EFFICIENCY { mining.efficiency += level.to_f32() * level.to_f32() + 1.0 } }
+    for e in x.enchantments { if e.kind == mc.enchantment.EFFICIENCY { mining.efficiency += e.level.to_f32() * e.level.to_f32() + 1.0 } }
     block.break_ticks(tool, mining, e.on_ground, head.has_fluid() && !head.same_kind(mc.block.LAVA))
 }
 
