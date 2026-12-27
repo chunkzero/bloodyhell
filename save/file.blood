@@ -156,6 +156,7 @@ priv fn deflate(raw: [u8]) -> Vec<u8> {
     let e = std.compress.zstd.Encoder.with_options(std.compress.zstd.EncodeOptions { checksum: false, content_size: .Some(raw.len()) })
     let out: Vec<u8> = []
     e.push(raw, mut out)
+    // It only fails if it got another number of bytes than it was told.
     e.finish(mut out) catch { _ => () }
     out
 }

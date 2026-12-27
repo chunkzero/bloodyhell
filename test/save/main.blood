@@ -75,7 +75,7 @@ priv fn show(what: str) needs { std.sys.Fs, std.sys.Stdio } {
     for line in status.split("\n") { if line.starts_with("VmRSS") || line.starts_with("VmHWM") { std.sys.Stdio.eprintln("$what $line") } }
 }
 
-priv fn memory(path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { save.Error, std.sys.IoError } {
+priv fn memory(path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { save.Error } {
     let (s, w) = server()
     show("server")
     let f = save.open(path, s, w, save.keep)?
