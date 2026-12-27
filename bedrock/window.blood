@@ -13,8 +13,8 @@ struct Window {
     own: bool = false
     /// The client still has to say that a screen the server ended is gone. The next one has to wait for that.
     waiting: bool = false
-    shown: Map<bloodyhell.Spot, Shown> = Map.new()
-    dirty: Vec<bloodyhell.Spot> = []
+    shown: Map<bloodyhell.Slot, Shown> = Map.new()
+    dirty: Vec<bloodyhell.Slot> = []
     /// Taken from the creative list, but not yet put anywhere.
     created: bloodyhell.Stack = bloodyhell.Stack {}
     sessions: u64 = 0
@@ -30,12 +30,12 @@ struct Shown {
     request: i32 = 0
 }
 
-const HAND: bloodyhell.Spot = .Own(bloodyhell.CURSOR)
+const HAND: bloodyhell.Slot = .Own(bloodyhell.CURSOR)
 
 /// Bedrock counts a brewing stand's ingredient first.
 const BREWING: [u32; 5] = [3, 0, 1, 2, 4]
 
-priv fn Window.spot(w: Window, at: bedrock.wire.StackSlot) -> Option<bloodyhell.Spot> {
+priv fn Window.spot(w: Window, at: bedrock.wire.StackSlot) -> Option<bloodyhell.Slot> {
     let i = at.slot.to_u32()
     .Some(match at.container.slot {
         .HotbarAndInventory | .Hotbar | .Inventory if i < 36 => .Own(i),
@@ -50,7 +50,7 @@ priv fn Window.spot(w: Window, at: bedrock.wire.StackSlot) -> Option<bloodyhell.
 }
 
 /// The window and slot of a spot. What a crafting grid gives isn't shown, as the client goes by recipes.
-priv fn Window.place(w: Window, at: bloodyhell.Spot) -> Option<(u32, u32)> {
+priv fn Window.place(w: Window, at: bloodyhell.Slot) -> Option<(u32, u32)> {
     match at {
         .Own(i) => if i < 36 { .Some((0, i)) } else if i < 40 { .Some((120, 39 - i)) } else if i == bloodyhell.OFF_HAND { .Some((119, 0)) } else if i < bloodyhell.CRAFTED { .Some((124, i - bloodyhell.CRAFTING + 28)) } else if i == bloodyhell.CURSOR { .Some((124, 0)) } else { .None },
         .Window(_) if w.id == 0 => .None,
@@ -58,7 +58,7 @@ priv fn Window.place(w: Window, at: bloodyhell.Spot) -> Option<(u32, u32)> {
     }
 }
 
-priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Spot) -> bloodyhell.Stack {
+priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Slot) -> bloodyhell.Stack {
     let .Some(p) = s.players.get_view(id) else { return bloodyhell.Stack {} }
     match at {
         .Own(i) => p.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {},
@@ -67,7 +67,7 @@ priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Spot)
 }
 
 /// Notes what a slot is about to show and names it. A stack that only grew or shrank keeps its name.
-priv fn Window.name(mut w: Window, at: bloodyhell.Spot, stack: bloodyhell.Stack, request: i32 = 0) -> i32 {
+priv fn Window.name(mut w: Window, at: bloodyhell.Slot, stack: bloodyhell.Stack, request: i32 = 0) -> i32 {
     let id: i32 = 0
     if !stack.is_empty() {
         if w.shown.get_view(at) is .Some(old) && old.stack.matches(stack) { id = old.id }
@@ -81,12 +81,12 @@ priv fn Window.name(mut w: Window, at: bloodyhell.Spot, stack: bloodyhell.Stack,
 }
 
 /// The client may show something else there, so it is sent again.
-fn Window.forget(mut w: Window, at: bloodyhell.Spot) {
+fn Window.forget(mut w: Window, at: bloodyhell.Slot) {
     let _ = w.shown.remove(at)
     w.dirty.push(at)
 }
 
-priv fn Link.content(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, spots: [bloodyhell.Spot]) -> Vec<bedrock.wire.Item> {
+priv fn Link.content(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, spots: [bloodyhell.Slot]) -> Vec<bedrock.wire.Item> {
     let out: Vec<bedrock.wire.Item> = []
     for at in spots {
         let stack = look(s, id, at)
@@ -96,7 +96,7 @@ priv fn Link.content(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId,
 }
 
 fn Link.show_own(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
-    let all: Vec<(u32, Vec<bloodyhell.Spot>)> = [(0, [.Own(i) for i in 0..36u32]), (120, [.Own(39 - i) for i in 0..4u32]), (119, [.Own(bloodyhell.OFF_HAND)])]
+    let all: Vec<(u32, Vec<bloodyhell.Slot>)> = [(0, [.Own(i) for i in 0..36u32]), (120, [.Own(39 - i) for i in 0..4u32]), (119, [.Own(bloodyhell.OFF_HAND)])]
     for w in all { l.send(bedrock.wire.packet.InventoryContent { window: w.0, items: l.content(s, id, w.1) }) }
 }
 
@@ -154,7 +154,7 @@ fn Link.open(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId) {
         ("id", .Str(name)), ("x", .Int(pos.x)), ("y", .Int(pos.y)), ("z", .Int(pos.z)), ("CustomName", .Str(title)),
     ]) })
     l.send(bedrock.wire.packet.ContainerOpen { window, kind, pos })
-    let order: Vec<bloodyhell.Spot> = [.Window(if kind is .BrewingStand { BREWING[n] } else { n }) for n in 0..slots]
+    let order: Vec<bloodyhell.Slot> = [.Window(if kind is .BrewingStand { BREWING[n] } else { n }) for n in 0..slots]
     l.send(bedrock.wire.packet.InventoryContent { window: window.to_u32(), items: l.content(s, id, order) })
     l.show_status(s, open)
 }
@@ -225,9 +225,9 @@ fn Link.show_status(mut l: Link, s: bloodyhell.Server, inventory: bloodyhell.Inv
 /// Does what a request asks for, step by step. If one is refused the client undoes them all, and is then sent the
 /// slots that were touched as they are.
 fn Link.request<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, r: bedrock.wire.StackRequest) {
-    let touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Spot)> = []
+    let touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Slot)> = []
     // What the client expects to see afterwards.
-    let guess: Map<bloodyhell.Spot, bloodyhell.Stack> = Map.new()
+    let guess: Map<bloodyhell.Slot, bloodyhell.Stack> = Map.new()
     let ok = r.actions.len() <= 128
     for a in r.actions { ok = ok && l.act(mut s, mut g, id, a, mut touched, mut guess) }
     l.window.created = bloodyhell.Stack {}
@@ -251,8 +251,8 @@ fn Link.request<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g
 }
 
 priv fn Link.act<G: bloodyhell.Game>(
-    mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.StackAction, mut touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Spot)>,
-    mut guess: Map<bloodyhell.Spot, bloodyhell.Stack>,
+    mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: bedrock.wire.StackAction, mut touched: Vec<(bedrock.wire.StackSlot, bloodyhell.Slot)>,
+    mut guess: Map<bloodyhell.Slot, bloodyhell.Stack>,
 ) -> bool {
     let creative = s.players.get_view(id) is .Some(p) && p.mode is .Creative
     match a {
@@ -271,7 +271,7 @@ priv fn Link.act<G: bloodyhell.Game>(
         _ => return false,
     }
     let made = from.container.slot is .CreatedOutput
-    let spots: Vec<bloodyhell.Spot> = []
+    let spots: Vec<bloodyhell.Slot> = []
     let slots: Vec<bedrock.wire.StackSlot> = [from.clone()]
     if to is .Some(to) { slots.push(to.clone()) }
     for slot in slots {

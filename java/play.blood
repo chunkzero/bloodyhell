@@ -8,17 +8,26 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .MovePlayerRot(m) => l.moved(mut s, id, .None, .Some((m.yaw, m.pitch)), m.flags.on_ground),
         .MovePlayerStatusOnly(m) => l.moved(mut s, id, .None, .None, m.flags.on_ground),
         .AcceptTeleportation(a) => l.teleports = std.num.max(l.teleports, std.num.min(a.teleport, l.sent_teleports)),
-        .PlayerInput(i) => s.posed(id, i.input.sneak, i.input.sprint),
-        .ClientInformation(c) => s.set_view(id, c.info.view_distance.to_i32()),
+        .PlayerInput(i) => if s.entities.get_view(id) is .Some(e) { s.posed(id, i.input.sneak, e.sprinting) },
+        .PlayerCommand(c) => if c.command is .StartSprinting | .StopSprinting && s.entities.get_view(id) is .Some(e) {
+            s.posed(id, e.sneaking, c.command is .StartSprinting)
+        },
+        .ClientInformation(c) => {
+            l.view = c.info.view_distance.to_i32()
+            l.resized = true
+        }
         .Punch(_) => s.swing(id),
         .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
         .Chat(c) => s.chat(mut g, id, c.message),
-        .ChatCommand(c) => s.command(mut g, id, c.command),
-        .ChatCommandSigned(c) => s.command(mut g, id, c.command),
+        .ChatCommand(c) => { let _ = s.command(mut g, id, c.command) }
+        .ChatCommandSigned(c) => { let _ = s.command(mut g, id, c.command) }
+        .CustomClickAction(a) => answer_form(mut s, mut g, id, a),
+        .CommandSuggestion(c) => suggest(mut l, mut s, mut g, id, c),
         .PlayerAction(a) => {
-            // Creative players break at once and never say they finished.
+            // What breaks at once is never said to be finished.
             let creative = if s.players.get_view(id) is .Some(p) { p.mode is .Creative } else { false }
-            if a.action is .Finish || (a.action is .Start && creative) { s.dig(mut g, id, block_pos(a.pos)) }
+            let soft = if s.entities.get_view(id) is .Some(e) { s.block(e.world, block_pos(a.pos)).kind().hardness == 0.0 } else { false }
+            if a.action is .Finish || (a.action is .Start && (creative || soft)) { s.dig(mut g, id, block_pos(a.pos)) }
             l.held_action(mut s, mut g, id, a.action)
             l.done = std.num.max(l.done, a.sequence)
         }

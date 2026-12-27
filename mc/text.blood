@@ -138,7 +138,11 @@ pub fn Text.to_legacy(t: Text) -> str {
 
 priv fn Text.push_legacy(t: Text, look: str, mut s: str) {
     let look = look.clone()
-    if t.color is .Some(c) { look = "\u{a7}${nearest(c)}$look".replace("\u{a7}r", "") }
+    if t.color is .Some(c) {
+        // Its own color takes the place of the one around it.
+        let styles = if look.len() > 2 && std.enc.hex_nibble(look.byte(2)).is_some() { look[3..].clone() } else { look }
+        look = "\u{a7}${nearest(c)}$styles"
+    }
     if t.bold == .Some(true) { look.push("\u{a7}l") }
     if t.italic == .Some(true) { look.push("\u{a7}o") }
     if t.obfuscated == .Some(true) { look.push("\u{a7}k") }
@@ -172,6 +176,7 @@ test "text survives nbt" {
     let t = Text.of("hi ").colored(0xff5555).then(Text.of("you").bolded())
     assert t.to_plain() == "hi you"
     assert t.to_legacy() == "\u{a7}chi \u{a7}r\u{a7}c\u{a7}lyou"
+    assert Text.of("a").colored(0xff5555).bolded().then(Text.of("b").colored(0xaaaaaa)).to_legacy() == "\u{a7}c\u{a7}la\u{a7}r\u{a7}7\u{a7}lb"
     let back = Text.from_nbt(t.to_nbt())
     assert back.to_plain() == "hi you"
     assert back.color == .Some(0xff5555)

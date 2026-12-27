@@ -1,0 +1,460 @@
+/// Boxes, what stops them, and how entities move by themselves.
+namespace bloodyhell
+
+/// A box with straight sides. It can also be a single point.
+@derive(Copy, Eq)
+pub struct Bounds { pub min: mc.Vec3 = mc.Vec3 {}, pub max: mc.Vec3 = mc.Vec3 {} }
+
+/// Makes an entity move by itself, and says how. In blocks and ticks.
+@derive(Copy)
+pub struct Motion {
+    /// Taken from the vertical speed each tick. 0 for what flies or swims.
+    pub gravity: f64
+    /// The part of the vertical speed that is left after a tick.
+    pub fall: f64
+    /// The part of the horizontal speed that is left. On the ground the block's friction counts too.
+    pub glide: f64
+    /// The highest edge it gets up without a jump.
+    pub step: f64
+    /// Whether blocks stop it.
+    pub collides: bool = true
+    /// Flies like an arrow: turns with its path, posts `Event.Hit`, and gets stuck in blocks.
+    pub shot: bool = false
+    /// How it walks in this tick. It isn't part of the velocity, and has to be set again each tick.
+    pub walk: mc.Vec3 = mc.Vec3 {}
+    stuck: Option<(mc.BlockPos, mc.Block)> = .None
+}
+
+/// How vanilla moves this kind.
+pub fn Motion.of(kind: mc.EntityKind) -> Motion {
+    let l = mc.data.LAWS[kind.id]
+    Motion { gravity: l.gravity, fall: 1.0 - l.drag, glide: if l.living { 0.91 } else { 1.0 - l.drag }, step: l.step }
+}
+
+@derive(Copy, Eq)
+pub enum Target {
+    /// Also the edge of a chunk that isn't loaded.
+    Block { at: mc.BlockPos }
+    Entity { id: EntityId }
+}
+
+@derive(Copy, Eq)
+pub struct Hit {
+    /// How much of the way was done, from 0 to 1.
+    pub part: f64
+    /// Where the moving thing was then.
+    pub at: mc.Vec3
+    /// The side that was hit.
+    pub face: mc.Face
+    pub on: Target
+}
+
+/// Where a move ended, and the block that stopped it in each direction.
+@derive(Copy, Eq)
+pub struct Slide { pub at: mc.Vec3, pub x: Option<mc.BlockPos> = .None, pub y: Option<mc.BlockPos> = .None, pub z: Option<mc.BlockPos> = .None, pub on_ground: bool = false }
+
+/// Overlaps smaller than this are rounding. Things that only touch don't collide.
+const EDGE: f64 = 1.0e-7
+
+/// The box of something this big that stands at zero.
+pub fn Bounds.of(size: mc.data.Size) -> Bounds {
+    let half = size.width.to_f64() / 2.0
+    Bounds { min: mc.Vec3.new(-half, 0.0, -half), max: mc.Vec3.new(half, size.height.to_f64(), half) }
+}
+
+pub fn Bounds.moved(b: Bounds, by: mc.Vec3) -> Bounds { Bounds { min: b.min.add(by), max: b.max.add(by) } }
+
+pub fn Bounds.grown(b: Bounds, by: f64) -> Bounds {
+    let d = mc.Vec3.new(by, by, by)
+    Bounds { min: b.min.sub(d), max: b.max.add(d) }
+}
+
+/// Everything the box touches on its way.
+pub fn Bounds.swept(b: Bounds, by: mc.Vec3) -> Bounds {
+    Bounds {
+        min: mc.Vec3.new(b.min.x + low(by.x, 0.0), b.min.y + low(by.y, 0.0), b.min.z + low(by.z, 0.0)),
+        max: mc.Vec3.new(b.max.x + high(by.x, 0.0), b.max.y + high(by.y, 0.0), b.max.z + high(by.z, 0.0)),
+    }
+}
+
+pub fn Bounds.overlaps(a: Bounds, b: Bounds) -> bool {
+    a.max.x - b.min.x > EDGE && b.max.x - a.min.x > EDGE && a.max.y - b.min.y > EDGE && b.max.y - a.min.y > EDGE && a.max.z - b.min.z > EDGE && b.max.z - a.min.z > EDGE
+}
+
+/// The boxes that stop others from entering a block. None for air, grass or water.
+pub fn shape(block: mc.Block, at: mc.BlockPos) -> Vec<Bounds> {
+    let (from, to) = parts(block)
+    [part(i, at) for i in from..to]
+}
+
+/// The box around an entity.
+pub fn Entity.bounds(e: Entity) -> Bounds { e.form().moved(e.pos.at) }
+
+pub fn Entity.eyes(e: Entity) -> mc.Vec3 {
+    let size = e.size ?? mc.data.SIZES[e.kind.id]
+    mc.Vec3 { y: e.pos.at.y + size.eyes.to_f64(), ..e.pos.at }
+}
+
+fn Entity.form(e: Entity) -> Bounds { Bounds.of(e.size ?? mc.data.SIZES[e.kind.id]) }
+
+@inline priv fn low(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+
+@inline priv fn high(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+/// Which of the generated boxes belong to a block.
+@inline priv fn parts(block: mc.Block) -> (u64, u64) {
+    let i = mc.data.SHAPE[block.id].to_u64()
+    (mc.data.SHAPES[i].to_u64(), mc.data.SHAPES[i + 1].to_u64())
+}
+
+@inline priv fn part(i: u64, at: mc.BlockPos) -> Bounds {
+    let (o, x, y, z) = (i * 6, at.x.to_f64(), at.y.to_f64(), at.z.to_f64())
+    Bounds { min: mc.Vec3.new(x + number(o), y + number(o + 1), z + number(o + 2)), max: mc.Vec3.new(x + number(o + 3), y + number(o + 4), z + number(o + 5)) }
+}
+
+@inline priv fn number(i: u64) -> f64 { mc.data.BOXES[i].to_f64() }
+
+const NEVER: f64 = 2.0
+
+/// When a span that moves by `v` meets another and when it has left it, as parts of the move. Below zero if
+/// they overlap from the start. A point on a seam belongs to the higher side, or it would slip through.
+@inline priv fn pass(lo: f64, hi: f64, v: f64, lo2: f64, hi2: f64) -> (f64, f64) {
+    if v == 0.0 {
+        let inside = if lo == hi { lo2 <= lo && lo < hi2 } else { hi - lo2 > EDGE && hi2 - lo > EDGE }
+        return if inside { (-1.0, std.f64.MAX) } else { (NEVER, -1.0) }
+    }
+    let (gap, end, speed) = if v > 0.0 { (lo2 - hi, hi2 - lo, v) } else { (lo - hi2, hi - lo2, -v) }
+    if end <= EDGE { (NEVER, -1.0) } else { (if gap < -EDGE { -1.0 } else { high(gap, 0.0) / speed }, end / speed) }
+}
+
+@derive(Copy)
+struct Touch { part: f64 = NEVER, axis: u8 = 0, wall: f64 = 0.0, block: mc.BlockPos = mc.BlockPos { x: 0, y: 0, z: 0 } }
+
+/// Keeps the first thing a box meets on its way. Something it is already in doesn't stop it.
+@inline priv fn Touch.meet(mut t: Touch, a: Bounds, v: mc.Vec3, b: Bounds, block: mc.BlockPos) {
+    let (y, y_end) = pass(a.min.y, a.max.y, v.y, b.min.y, b.max.y)
+    if y >= t.part { return }
+    let (x, x_end) = pass(a.min.x, a.max.x, v.x, b.min.x, b.max.x)
+    if x >= t.part { return }
+    let (z, z_end) = pass(a.min.z, a.max.z, v.z, b.min.z, b.max.z)
+    if z >= t.part { return }
+    let first = high(y, high(x, z))
+    if first < 0.0 || first > 1.0 || first > low(y_end, low(x_end, z_end)) { return }
+    let (axis, wall): (u8, f64) = if y == first { (1, if v.y > 0.0 { b.min.y } else { b.max.y }) }
+        else if x == first { (0, if v.x > 0.0 { b.min.x } else { b.max.x }) }
+        else { (2, if v.z > 0.0 { b.min.z } else { b.max.z }) }
+    t = Touch { part: first, axis, wall, block }
+}
+
+/// Where a box that stood at `at` is when it touches the wall, with no gap and no overlap.
+priv fn Touch.place(t: Touch, form: Bounds, at: mc.Vec3, v: mc.Vec3) -> mc.Vec3 {
+    let to = at.add(v.scale(t.part))
+    match t.axis {
+        0 => mc.Vec3 { x: t.wall - (if v.x > 0.0 { form.max.x } else { form.min.x }), ..to },
+        1 => mc.Vec3 { y: t.wall - (if v.y > 0.0 { form.max.y } else { form.min.y }), ..to },
+        _ => mc.Vec3 { z: t.wall - (if v.z > 0.0 { form.max.z } else { form.min.z }), ..to },
+    }
+}
+
+priv fn Touch.face(t: Touch, v: mc.Vec3) -> mc.Face {
+    match t.axis { 0 => if v.x > 0.0 { .West } else { .East }, 1 => if v.y > 0.0 { .Down } else { .Up }, _ => if v.z > 0.0 { .North } else { .South } }
+}
+
+/// Gives every block from `a` to `b` that isn't air, and `None` once for a chunk that isn't loaded.
+fn World.visit(w: World, a: mc.BlockPos, b: mc.BlockPos, f: (mc.BlockPos, Option<mc.Block>) -> ()) {
+    if !a.is_sane() || !b.is_sane() { return }
+    for cx in (a.x >> 4)..=(b.x >> 4) { for cz in (a.z >> 4)..=(b.z >> 4) {
+        let .Some(c) = w.chunk(mc.ChunkPos { x: cx, z: cz }) else {
+            f(mc.BlockPos.new(cx * 16, a.y, cz * 16), .None)
+            continue
+        }
+        for y in std.num.max(a.y, w.min_y)..=std.num.min(b.y, w.min_y + c.sections.len().to_i32() * 16 - 1) {
+            let layer = y - w.min_y
+            let s = c.sections[(layer >> 4).to_u64()]
+            if s.uniform() == .Some(mc.block.AIR) { continue }
+            for x in std.num.max(a.x, cx * 16)..=std.num.min(b.x, cx * 16 + 15) { for z in std.num.max(a.z, cz * 16)..=std.num.min(b.z, cz * 16 + 15) {
+                let block = s.get(x, layer, z)
+                if block != mc.block.AIR { f(mc.BlockPos { x, y, z }, .Some(block)) }
+            } }
+        }
+    } }
+}
+
+/// How far a move is looked at in one go. Long ones would otherwise look at every block between two corners.
+const STRIDE: f64 = 2.0
+
+/// The first block side a box meets on its way.
+fn World.touch(w: World, form: Bounds, at: mc.Vec3, v: mc.Vec3) -> Touch {
+    let t = Touch {}
+    let a = form.moved(at)
+    let strides = std.f64.ceil(high(v.x.abs(), high(v.y.abs(), v.z.abs())) / STRIDE)
+    if !(strides > 0.0) || !(mc.Pos { at }).is_sane() || !(mc.Pos { at: at.add(v) }).is_sane() { return t }
+    for i in 0..strides.to_i32() {
+        let done = (i + 1).to_f64() / strides
+        let zone = a.moved(v.scale(i.to_f64() / strides)).swept(v.scale(1.0 / strides))
+        let from = zone.min.block()
+        // Fences reach into the block above them.
+        w.visit(mc.BlockPos { y: from.y - 1, ..from }, zone.max.block()) { p, block =>
+            if block is .Some(b) {
+                let (first, end) = parts(b)
+                for k in first..end { t.meet(a, v, part(k, p), p) }
+            } else {
+                let corner = mc.Vec3.new(p.x.to_f64(), -std.f64.MAX, p.z.to_f64())
+                t.meet(a, v, Bounds { min: corner, max: mc.Vec3.new(corner.x + 16.0, std.f64.MAX, corner.z + 16.0) }, p)
+            }
+        }
+        if t.part <= done { break }
+    }
+    t
+}
+
+/// Whether no block is in the way of something standing here.
+fn World.is_free(w: World, b: Bounds) -> bool {
+    let free = true
+    let from = b.min.block()
+    w.visit(mc.BlockPos { y: from.y - 1, ..from }, b.max.block()) { p, block =>
+        if block is .Some(x) {
+            let (first, end) = parts(x)
+            for k in first..end { if part(k, p).overlaps(b) { free = false } }
+        } else { free = false }
+    }
+    free
+}
+
+/// Moves a box that stands at `at` as far as blocks let it, along them where they don't. Chunks that aren't
+/// loaded are walls. `step` is how high an edge it gets up on the way.
+pub fn World.slide(w: World, form: Bounds, at: mc.Vec3, by: mc.Vec3, step: f64 = 0.0) -> Slide {
+    let r = Slide { at }
+    let v = by
+    for _ in 0..3u64 {
+        let t = w.touch(form, r.at, v)
+        if t.part > 1.0 {
+            r.at = r.at.add(v)
+            break
+        }
+        r.at = t.place(form, r.at, v)
+        v = v.scale(1.0 - t.part)
+        match t.axis {
+            0 => { r.x = .Some(t.block); v.x = 0.0 }
+            1 => { r.y = .Some(t.block); v.y = 0.0 }
+            _ => { r.z = .Some(t.block); v.z = 0.0 }
+        }
+    }
+    r.on_ground = r.y.is_some() && by.y < 0.0
+    if step <= 0.0 || (r.x.is_none() && r.z.is_none()) { return r }
+    let up = w.slide(form, at, mc.Vec3.new(0.0, step, 0.0)).at
+    let over = w.slide(form, up, mc.Vec3.new(by.x, 0.0, by.z))
+    let down = w.slide(form, over.at, mc.Vec3.new(0.0, at.y - up.y + low(by.y, 0.0), 0.0))
+    if down.on_ground && flat(over.at.sub(at)) > flat(r.at.sub(at)) + EDGE { Slide { x: over.x, z: over.z, ..down } } else { r }
+}
+
+/// The length of a vector seen from above.
+fn flat(v: mc.Vec3) -> f64 { std.f64.hypot(v.x, v.z) }
+
+pub fn Server.slide(s: Server, world: WorldId, form: Bounds, at: mc.Vec3, by: mc.Vec3, step: f64 = 0.0) -> Slide {
+    if s.worlds.get_view(world) is .Some(w) { w.slide(form, at, by, step) } else { Slide { at } }
+}
+
+/// Every block that isn't air in the places a box reaches into, such as the lava someone stands in.
+pub fn Server.blocks_in(s: Server, world: WorldId, b: Bounds) -> Vec<(mc.BlockPos, mc.Block)> {
+    let out: Vec<(mc.BlockPos, mc.Block)> = []
+    let inner = b.grown(-EDGE)
+    if s.worlds.get_view(world) is .Some(w) { w.visit(inner.min.block(), inner.max.block()) { p, block => if block is .Some(x) { out.push((p, x)) } } }
+    out
+}
+
+/// The first block in the way of a box, or of a ray if the box is a point. Only what stops an entity counts,
+/// so rays go through grass and water, and out of a block they start in.
+pub fn Server.hit_block(s: Server, world: WorldId, from: Bounds, by: mc.Vec3) -> Option<Hit> {
+    let t = s.worlds.get_view(world)?.touch(from, mc.Vec3 {}, by)
+    if t.part > 1.0 { .None } else { .Some(Hit { part: t.part, at: t.place(from, mc.Vec3 {}, by), face: t.face(by), on: .Block { at: t.block } }) }
+}
+
+/// The first entity in the way of a box or ray that `wanted` accepts. One it starts in doesn't count.
+pub fn Server.hit_entity(s: Server, world: WorldId, from: Bounds, by: mc.Vec3, wanted: (Entity) -> bool) -> Option<Hit> {
+    let best = Touch {}
+    let found: Option<EntityId> = .None
+    s.each_near(world, from.swept(by)) { e =>
+        let t = best
+        t.meet(from, by, e.bounds(), mc.BlockPos.new(0, 0, 0))
+        if t.part < best.part && wanted(e) {
+            best = t
+            found = .Some(e.id)
+        }
+    }
+    .Some(Hit { part: best.part, at: by.scale(best.part), face: best.face(by), on: .Entity { id: found? } })
+}
+
+/// The first block or entity between two points.
+pub fn Server.ray(s: Server, world: WorldId, from: mc.Vec3, to: mc.Vec3, wanted: (Entity) -> bool) -> Option<Hit> {
+    let (start, by) = (Bounds { min: from, max: from }, to.sub(from))
+    let block = s.hit_block(world, start, by)
+    let part = if block is .Some(b) { b.part } else { 1.0 }
+    let .Some(e) = s.hit_entity(world, start, by.scale(part), wanted) else {
+        let b = block?
+        return .Some(Hit { at: from.add(b.at), ..b })
+    }
+    .Some(Hit { part: e.part * part, at: from.add(e.at), ..e })
+}
+
+/// Whether no block is between the eyes of two entities.
+pub fn Server.sees(s: Server, id: EntityId, other: EntityId) -> bool {
+    let .Some(a) = s.entities.get_view(id) else { return false }
+    let .Some(b) = s.entities.get_view(other) else { return false }
+    let eyes = a.eyes()
+    a.world == b.world && s.hit_block(a.world, Bounds { min: eyes, max: eyes }, b.eyes().sub(eyes)).is_none()
+}
+
+/// The widest thing whose box is found from the chunk it stands in, halved.
+const WIDEST: f64 = 8.0
+
+/// Gives the entities whose boxes reach into a zone.
+fn Server.each_near(s: Server, world: WorldId, zone: Bounds, f: (Entity) -> ()) {
+    let .Some(w) = s.worlds.get_view(world) else { return }
+    let wide = zone.grown(WIDEST)
+    if !(mc.Pos { at: wide.min }).is_sane() || !(mc.Pos { at: wide.max }).is_sane() { return }
+    let (a, b) = (wide.min.block().chunk(), wide.max.block().chunk())
+    for x in a.x..=b.x { for z in a.z..=b.z {
+        let .Some(c) = w.chunks.get_view(mc.ChunkPos { x, z }) else { continue }
+        for id in c.entities { if s.entities.get_view(id) is .Some(e) && e.bounds().overlaps(zone.grown(EDGE * 2.0)) { f(e) } }
+    } }
+}
+
+/// Moves what moves by itself, and tells players about speeds that someone else changed. Their clients work
+/// out the rest: they know the same gravity and drag.
+fn Server.step<G: Game>(mut s: Server, mut g: G) {
+    let pushed: Vec<EntityId> = []
+    let shots: Vec<EntityId> = []
+    let es = s.entities.values_view_mut()
+    for e in mut es {
+        let .Some(m) = e.motion else { continue }
+        if e.velocity != e.told { pushed.push(e.id) }
+        if m.shot { shots.push(e.id) } else if s.worlds.get_view(e.world) is .Some(w) { e.advance(w, m) }
+    }
+    for id in shots { s.fly(mut g, id) }
+    for id in pushed { s.post(s.viewers(id), .Velocity { entity: id }) }
+}
+
+/// One tick of anything that isn't shot.
+priv fn Entity.advance(mut e: Entity, w: World, m: Motion) {
+    let from = e.pos.at
+    // Nothing moves until there is ground to stand on.
+    if w.chunk(from.block().chunk()).is_none() { return }
+    let v = e.velocity.add(m.walk)
+    let r = if m.collides { w.slide(e.form(), from, v, if e.on_ground { m.step } else { 0.0 }) } else { Slide { at: from.add(v) } }
+    if !(mc.Pos { at: r.at }).is_sane() { return }
+    let glide = if e.on_ground { m.glide * friction(w, r.at) } else { m.glide }
+    e.pos.at = r.at
+    e.on_ground = r.on_ground
+    e.velocity = mc.Vec3 {
+        x: if r.x.is_some() { 0.0 } else { fade(e.velocity.x * glide) },
+        y: (if r.y.is_some() { 0.0 } else { fade(e.velocity.y * m.fall) }) - m.gravity,
+        z: if r.z.is_some() { 0.0 } else { fade(e.velocity.z * glide) },
+    }
+    e.told = e.velocity
+    if m.walk != (mc.Vec3 {}) { e.motion = .Some(Motion { walk: mc.Vec3 {}, ..m }) }
+}
+
+/// How much speed the block under something leaves it.
+priv fn friction(w: World, at: mc.Vec3) -> f64 {
+    let under = w.block(mc.Vec3 { y: at.y - 0.5000001, ..at }.block())
+    mc.data.KINDS[mc.data.KIND[under.id]].friction.to_f64()
+}
+
+/// Speeds too small to see end.
+priv fn fade(v: f64) -> f64 { if v.abs() < 1.0e-6 { 0.0 } else { v } }
+
+/// One tick of a shot. Its tip hits blocks and its box hits the living.
+priv fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let .Some(m) = e.motion else { return }
+    let .Some(w) = s.worlds.get_view(e.world) else { return }
+    let (world, at, form, v) = (e.world, e.pos.at, e.form(), e.velocity)
+    if w.chunk(at.block().chunk()).is_none() || !(mc.Pos { at: at.add(v) }).is_sane() { return }
+    if m.stuck is .Some(on) {
+        if w.block(on.0) == on.1 { return }
+        m.stuck = .None
+    }
+    let wall = if m.collides { s.hit_block(world, Bounds { min: at, max: at }, v) } else { Option<Hit>.None }
+    let way = v.scale(if wall is .Some(h) { h.part } else { 1.0 })
+    let passed: Vec<EntityId> = []
+    loop {
+        let near = s.hit_entity(world, form.moved(at), way) { x => x.id != id && mc.data.LAWS[x.kind.id].living && !passed.contains(x.id) && !s.is_spectator(x.id) }
+        let (hit, target) = if near is .Some(h) && h.on is .Entity(t) { (Hit { at: at.add(h.at), ..h }, Option.Some(t)) } else if wall is .Some(h) { (Hit { at: at.add(h.at), ..h }, Option<EntityId>.None) } else { break }
+        let stays = g.on(mut s, .Hit { shot: id, hit }) is .Allow
+        // The game may have removed it, sent it elsewhere or turned it.
+        let .Some(now) = s.entities.get_view(id) else { return }
+        if now.world != world || now.pos.at != at { return }
+        let turned = now.velocity != v
+        if target is .Some(t) && !turned {
+            passed.push(t)
+            continue
+        }
+        if !turned && !stays { break }
+        if !turned && hit.on is .Block(p) { m.stuck = .Some((p, s.block(world, p))) }
+        let _ = s.entities.modify(id) { e =>
+            e.pos.at = hit.at
+            e.motion = .Some(m)
+            e.on_ground = !turned
+            if !turned { e.velocity = mc.Vec3 {} }
+            e.told = e.velocity
+        }
+        return s.post(s.viewers(id), .Velocity { entity: id })
+    }
+    let _ = s.entities.modify(id) { e =>
+        e.pos = heading(at.add(v), v)
+        e.motion = .Some(m)
+        e.on_ground = false
+        e.velocity = mc.Vec3 { x: v.x * m.glide, y: v.y * m.fall - m.gravity, z: v.z * m.glide }
+        e.told = e.velocity
+    }
+}
+
+priv fn Server.is_spectator(s: Server, id: EntityId) -> bool { if s.players.get_view(id) is .Some(p) { p.mode is .Spectator } else { false } }
+
+const DEGREES: f64 = 57.29577951308232
+
+/// Shots count their angles the other way around than what walks.
+priv fn heading(at: mc.Vec3, v: mc.Vec3) -> mc.Pos {
+    mc.Pos { at, yaw: (std.f64.atan2(v.x, v.z) * DEGREES).to_f32(), pitch: (std.f64.atan2(v.y, flat(v)) * DEGREES).to_f32() }
+}
+
+/// Shoots an entity from where it is, so that it comes down at `to` if that isn't too far. `speed` is in
+/// blocks per tick. `spread` is as in vanilla: 1 for a player's bow, 14 for a skeleton on easy.
+pub fn Server.shoot(mut s: Server, id: EntityId, to: mc.Vec3, speed: f64 = 1.6, spread: f64 = 0.0) {
+    let r = s.dice(id)
+    let _ = s.entities.modify(id) { e =>
+        let m = e.motion ?? Motion.of(e.kind)
+        let d = to.sub(e.pos.at)
+        // The lower of the two arcs that lead there, or the longest there is.
+        let (g, x, v2) = (m.gravity, flat(d), speed * speed)
+        if g > 0.0 && x > 0.0 { d.y = (v2 - std.f64.sqrt(std.f64.max(v2 * v2 - g * (g * x * x + 2.0 * d.y * v2), 0.0))) / g }
+        let far = d.length()
+        if far > 0.0 {
+            let off = spread * 0.0075
+            let v = d.scale(1.0 / far).add(mc.Vec3.new(r.normal() * off, r.normal() * off, r.normal() * off)).scale(speed)
+            e.velocity = v
+            e.pos = heading(e.pos.at, v)
+        }
+        e.motion = .Some(Motion { shot: true, stuck: .None, ..m })
+    }
+}
+
+/// Random numbers that are the same when a game is run again.
+fn Server.dice(s: Server, id: EntityId) -> std.rand.Rng { std.rand.seeded(s.ticks.wrapping_mul(0x9e3779b97f4a7c15) ^ id.raw.to_u64()) }
+
+/// Shows a move of something that isn't a player and stays in its chunk, which is nearly every move there
+/// is. False if it was neither.
+fn Server.glide(mut s: Server, id: EntityId) -> bool {
+    let .Some(e) = s.entities.get_view(id) else { return true }
+    let at = e.pos.at.block().chunk()
+    if e.kind == mc.entity.PLAYER || e.seen.at.block().chunk() != at { return false }
+    let u = Update.Move { entity: id, from: e.seen, to: e.pos, on_ground: e.on_ground }
+    let pos = e.pos
+    if s.worlds.get_view(e.world) is .Some(w) && w.chunks.get_view(at) is .Some(c) && !c.viewers.is_empty() {
+        let n = s.updates.len().to_u32()
+        s.updates.push(u)
+        for v in c.viewers { let _ = s.players.modify(v) { p => p.mail.push(n) } }
+    }
+    s.entities.modify(id) { x => x.seen = pos }
+}

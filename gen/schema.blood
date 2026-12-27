@@ -21,6 +21,8 @@
 /// `Rename=name` keeps the id of `name`. A line ending in `\` goes on in the next one.
 namespace gen
 
+const COPIES: str = "@derive(Copy, Eq)\n"
+
 struct Prim { owner: str, of: str }
 
 struct Schema {
@@ -30,6 +32,8 @@ struct Schema {
     limit: str
     /// Whether the reader being written knows its depth. Those of packets start at zero.
     nests: bool
+    /// The types so far that can be copied, because they hold nothing but numbers.
+    copies: Vec<str>
 }
 
 struct Field { name: str, ty: str, value: str }
@@ -38,7 +42,7 @@ struct Section { ns: str, ids: std.json.Value, packets: Vec<(str, str)> }
 
 pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
     let lines = std.sys.Fs.read_text(path)?.replace("\\\n", " ").lines()
-    let s = Schema { ns: "", order: "", prims: Map.new(), limit: "", nests: false }
+    let s = Schema { ns: "", order: "", prims: Map.new(), limit: "", nests: false, copies: [] }
     let types = ""
     let body = ""
     let sec = Section { ns: "", ids: .Null, packets: [] }
@@ -61,11 +65,13 @@ pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fai
             }
             "bits" => {
                 s.nests = !s.limit.is_empty()
-                types.push(bits(s, "${s.ns}.${words[1]}", words[2], fields(words[3..]))?)
+                let t = bits(s, "${s.ns}.${words[1]}", words[2], fields(words[3..]))?
+                keep(mut s, words[1], t, mut types)
             }
             "type" => {
                 s.nests = !s.limit.is_empty()
-                types.push(record(s, "${s.ns}.${words[1]}", words[2..])?)
+                let t = record(s, "${s.ns}.${words[1]}", words[2..])?
+                keep(mut s, words[1], t, mut types)
             }
             "enum" | "union" => {
                 s.nests = !s.limit.is_empty()
@@ -74,7 +80,8 @@ pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fai
                     variants.push(split_words(lines[n]))
                     n += 1
                 }
-                types.push(union(s, "${s.ns}.${words[1]}", words[2], variants)?)
+                let t = union(s, "${s.ns}.${words[1]}", words[2], variants)?
+                keep(mut s, words[1], t, mut types)
             }
             "packets" => {
                 if !sec.ns.is_empty() { finish(dir, sec, body)? }
@@ -104,6 +111,11 @@ pub fn schema(path: str, dir: str, ids: std.json.Value) needs { std.sys.Fs } fai
     save(dir, "types", types)?
 }
 
+priv fn keep(mut s: Schema, name: str, text: str, mut types: str) {
+    if text.starts_with(COPIES) { s.copies.push(name.clone()) }
+    types.push(text)
+}
+
 /// The section's packets as one enum, for reading a packet before knowing what it is.
 priv fn finish(dir: str, s: Section, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let o = "$body/// Something that can be sent here: its id, then its fields.\npub trait ${s.ns}.Packet { fn encode(p: Self, mut o: std.bytes.Bytes); }\n\npub enum ${s.ns}.Any {\n"
@@ -112,7 +124,7 @@ priv fn finish(dir: str, s: Section, body: str) needs { std.sys.Fs } fails { std
     o.push("/// The rest of a packet whose id has been read already.\npub fn ${s.ns}.Any.get_as(id: i32, mut r: std.bytes.Reader) -> Option<${s.ns}.Any> {\n    .Some(match id {\n")
     for p in s.packets { if !p.1.starts_with("-") { o.push("        ${p.1} => .${p.0}(${s.ns}.${p.0}.get(mut r)?),\n") } }
     o.push("        _ => return .None,\n    })\n}\n\nimpl ${s.ns}.Packet for ${s.ns}.Any {\n    fn encode(p: ${s.ns}.Any, mut o: std.bytes.Bytes) {\n        match p {\n")
-    for p in s.packets { o.push("            .${p.0}(p) => p.encode(mut o),\n") }
+    for p in s.packets { o.push("            .${p.0}(x) => x.encode(mut o),\n") }
     o.push("        }\n    }\n}\n")
     save(dir, s.ns.replace(".", "_"), o)?
 }
@@ -140,8 +152,8 @@ priv fn fields(words: [str]) -> Vec<Field> {
 
 priv fn record(s: Schema, name: str, words: [str]) -> str fails { Bad } {
     let fs = fields(words)
-    let plain = !fs.is_empty() && !fs.any { f => !is_plain(s, f.ty) }
-    let o = "${if plain { "@derive(Copy, Eq)\n" } else { "" }}pub struct $name {\n"
+    let plain = !fs.any { f => !is_plain(s, f.ty) }
+    let o = "${if plain { COPIES } else { "" }}pub struct $name {\n"
     for f in fs {
         if f.name.starts_with("_") { continue }
         let value = if f.value.is_empty() { "" } else { " = ${f.value}" }
@@ -162,8 +174,8 @@ priv fn reader(s: Schema, name: str) -> str {
 
 priv fn bits(s: Schema, name: str, tag: str, fs: Vec<Field>) -> str fails { Bad } {
     let of = blood(s, tag)?
-    let plain = !fs.any { f => !f.ty.is_empty() }
-    let o = "${if plain { "@derive(Copy, Eq)\n" } else { "" }}pub struct $name {\n"
+    let plain = !fs.any { f => !f.ty.is_empty() && !is_plain(s, f.ty) }
+    let o = "${if plain { COPIES } else { "" }}pub struct $name {\n"
     let set = ""
     let puts = ""
     let gets = ""
@@ -204,8 +216,8 @@ priv fn build(s: Schema, fs: Vec<Field>, name: str, bare: bool = false) -> str f
 }
 
 priv fn union(s: Schema, name: str, tag: str, variants: Vec<Vec<str>>) -> str fails { Bad } {
-    let plain = !variants.any { v => v.len() > 1 }
-    let o = "${if plain { "@derive(Copy, Eq)\n" } else { "" }}pub enum $name {\n"
+    let plain = !variants.any { v => fields(v[1..]).any { f => !is_plain(s, f.ty) } }
+    let o = "${if plain { COPIES } else { "" }}pub enum $name {\n"
     let puts = ""
     let gets = ""
     let next: i64 = 0
@@ -256,10 +268,11 @@ priv fn blood(s: Schema, ty: str) -> str fails { Bad } {
     "${s.ns}.$ty"
 }
 
-/// Whether it is a number or a bool, so that a struct of them can be copied.
+/// Whether it holds nothing but numbers, as far as the schema can tell.
 priv fn is_plain(s: Schema, ty: str) -> bool {
+    if ty.starts_with("?") { return is_plain(s, ty[1..].clone()) }
     let of = if s.prims.get_view(ty) is .Some(p) { p.of.clone() } else { ty.clone() }
-    of == "bool" || fixed(of)
+    of == "bool" || of == "std.Uuid" || fixed(of) || s.copies.any { c => c == of || "${s.ns}.$c" == of }
 }
 
 priv fn fixed(ty: str) -> bool {

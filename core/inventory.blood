@@ -39,7 +39,7 @@ pub struct Offer { pub cost: i16 = 0, pub hint: Option<(mc.Enchantment, u8)> = .
 pub struct Trade { pub give: Stack, pub also: Stack = Stack {}, pub get: Stack, pub uses: i32 = 0, pub max_uses: i32 = 12, pub xp: i32 = 0 }
 
 /// Only Java clients have these windows.
-pub enum Input {
+pub enum WindowInput {
     /// An offer, recipe or pattern, or a lectern's page button.
     Button { index: i32 }
     /// Typed into an anvil.
@@ -129,7 +129,7 @@ pub fn Server.closed<G: Game>(mut s: Server, mut g: G, player: EntityId) {
 }
 
 /// Front ends call this for what a client does in a window besides clicking slots.
-pub fn Server.input<G: Game>(mut s: Server, mut g: G, player: EntityId, move input: Input) {
+pub fn Server.input<G: Game>(mut s: Server, mut g: G, player: EntityId, move input: WindowInput) {
     let .Some(p) = s.players.get_view(player) else { return }
     if p.open is .Some(inventory) { let _ = g.on(mut s, .Input { player, inventory, input }) }
 }

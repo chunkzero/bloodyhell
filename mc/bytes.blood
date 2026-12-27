@@ -107,3 +107,11 @@ test "a length longer than the packet is refused" {
     let r = std.bytes.Reader.new(o)
     assert get_count(r, 2147483647) is .None
 }
+
+/// The id a name always gives, as Java's `UUID.nameUUIDFromBytes` makes it.
+pub fn name_uuid(name: str) -> std.Uuid {
+    let h = std.crypto.md5(name)
+    let r = std.bytes.Reader.new(h)
+    let (hi, lo) = (r.u64_be() ?? 0, r.u64_be() ?? 0)
+    std.Uuid { hi: hi & ~0xf000 | 0x3000, lo: lo & 0x3fff_ffff_ffff_ffff | 0x8000_0000_0000_0000 }
+}

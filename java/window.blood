@@ -9,18 +9,18 @@ struct Window {
     /// Counts what was sent. A client that hasn't seen the last of it guessed from something old.
     state: i32 = 0
     /// Slots that changed this turn, and what the client is known to show in some.
-    dirty: Vec<bloodyhell.Spot> = []
-    agreed: Map<bloodyhell.Spot, bloodyhell.Stack> = Map.new()
-    drag: Vec<bloodyhell.Spot> = []
+    dirty: Vec<bloodyhell.Slot> = []
+    agreed: Map<bloodyhell.Slot, bloodyhell.Stack> = Map.new()
+    drag: Vec<bloodyhell.Slot> = []
     /// What it points at in a bundle.
-    picked: Option<(bloodyhell.Spot, u32)> = .None
+    picked: Option<(bloodyhell.Slot, u32)> = .None
 }
 
-const HAND: bloodyhell.Spot = .Own(bloodyhell.CURSOR)
+const HAND: bloodyhell.Slot = .Own(bloodyhell.CURSOR)
 
 /// The slots of an open window come first, then the player's 27 and the hotbar. In their own window armor starts with
 /// the helmet at 5, and the off hand is 45.
-fn Window.spot(w: Window, i: i32) -> Option<bloodyhell.Spot> {
+fn Window.spot(w: Window, i: i32) -> Option<bloodyhell.Slot> {
     if i < 0 { return .None }
     let i = i.to_u32()
     if w.id != 0 {
@@ -32,7 +32,7 @@ fn Window.spot(w: Window, i: i32) -> Option<bloodyhell.Spot> {
 }
 
 /// Where a spot is, as a window and its slot. The client also takes slots of its own window while another is open.
-priv fn Window.place(w: Window, at: bloodyhell.Spot) -> (i32, i32) {
+priv fn Window.place(w: Window, at: bloodyhell.Slot) -> (i32, i32) {
     match at {
         .Window(i) => (w.id, i.to_i32()),
         .Own(i) if w.id != 0 && i < 36 => (w.id, (w.size + (if i < 9 { i + 27 } else { i - 9 })).to_i32()),
@@ -40,7 +40,7 @@ priv fn Window.place(w: Window, at: bloodyhell.Spot) -> (i32, i32) {
     }
 }
 
-priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Spot) -> bloodyhell.Stack {
+priv fn look(s: bloodyhell.Server, id: bloodyhell.EntityId, at: bloodyhell.Slot) -> bloodyhell.Stack {
     let .Some(p) = s.players.get_view(id) else { return bloodyhell.Stack {} }
     match at {
         .Own(i) => p.slots.get_cloned(i.to_u64()) ?? bloodyhell.Stack {},
@@ -174,7 +174,7 @@ priv fn Link.read_click(mut l: Link, c: java.wire.client.ContainerClick) -> Opti
 }
 
 /// Components come as hashes, so a stack that has any is always sent again.
-priv fn Link.compare(mut l: Link, at: bloodyhell.Spot, now: bloodyhell.Stack, claim: Option<java.wire.HashedStack>, current: bool) {
+priv fn Link.compare(mut l: Link, at: bloodyhell.Slot, now: bloodyhell.Stack, claim: Option<java.wire.HashedStack>, current: bool) {
     let same = match claim {
         .Some(c) => !now.is_empty() && now.extra.is_none() && c.added.is_empty() && c.removed.is_empty() && c.item == now.item.id.to_i32() && c.count == now.count.to_i32(),
         .None => now.is_empty(),
@@ -200,7 +200,7 @@ fn Link.create<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g:
 /// The keys that work without a window.
 fn Link.held_action<G: bloodyhell.Game>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, a: java.wire.DigAction) {
     let .Some(p) = s.players.get_view(id) else { return }
-    let at = bloodyhell.Spot.Own(p.held)
+    let at = bloodyhell.Slot.Own(p.held)
     let click: bloodyhell.Click = match a {
         .DropItem => .Drop { at, count: 1 },
         .DropStack => .Drop { at, count: 255 },

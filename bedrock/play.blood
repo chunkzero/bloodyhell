@@ -10,7 +10,8 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             s.set_view(id, r.radius)
             let .Some(p) = s.players.get_view(id) else { return }
             l.send(bedrock.wire.packet.ChunkRadiusUpdated { radius: p.view })
-            l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn })
+            if !l.spawned { l.send(bedrock.wire.packet.PlayStatus { status: .PlayerSpawn }) }
+            l.spawned = true
         }
         .PlayerAuthInput(i) => {
             l.moved(mut s, id, i)
@@ -36,13 +37,17 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .ContainerClose(c) => l.closed(mut s, mut g, id, c.window, c.kind),
         .VirtualContainerClose(c) => if c.kind is .Closed { l.closed_virtual(mut s, mut g, id, c.session) },
         .PlayerAction(a) => if a.action is .SwapOffhand && s.players.get_view(id) is .Some(p) {
-            let (at, with): (bloodyhell.Spot, bloodyhell.Spot) = (.Own(p.held), .Own(bloodyhell.OFF_HAND))
+            let (at, with): (bloodyhell.Slot, bloodyhell.Slot) = (.Own(p.held), .Own(bloodyhell.OFF_HAND))
             let _ = s.click(mut g, id, .Swap { at, with })
             l.window.forget(at)
             l.window.forget(with)
         },
         .Text(t) => if t.body is .Authored { message, .. } { s.chat(mut g, id, message) },
-        .CommandRequest(c) => s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command }),
+        .CommandRequest(c) => {
+            l.origin = .Some(c.origin.clone())
+            let _ = s.command(mut g, id, if c.command.starts_with("/") { c.command[1..].clone() } else { c.command })
+        }
+        .ModalFormResponse(r) => answer_form(mut s, mut g, id, r),
         .NetworkStackLatency(t) => if t.needs_response { l.send(bedrock.wire.packet.NetworkStackLatency { timestamp: t.timestamp }) },
         _ => (),
     }

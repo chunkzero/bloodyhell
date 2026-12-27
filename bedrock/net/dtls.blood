@@ -144,7 +144,8 @@ fn Dtls.record(mut d: Dtls, kind: u8, epoch: u64, plain: [u8], mut o: std.bytes.
     o.push_u16_be((plain.len() + 24).to_u16())
     o.push_u64_be(number)
     // Sealing fails only for sizes no record can have.
-    let _ = try keys.write.seal(nonce(keys.write_salt, number), record_aad(number, kind, plain.len()), plain, mut o)
+    let sealed = try keys.write.seal(nonce(keys.write_salt, number), record_aad(number, kind, plain.len()), plain, mut o)
+    if sealed.is_err() { o.clear() }
 }
 
 fn Dtls.unseal(mut d: Dtls, kind: u8, number: u64, body: [u8], mut plain: std.bytes.Bytes) -> bool {
@@ -190,7 +191,9 @@ priv fn Dtls.handshake(mut d: Dtls, cert: Certificate, cookie: [u8], body: [u8],
         d.fragments.push(Fragment { seq, kind, total, at, data: std.slice.to_vec(body[from..from + len]) })
     }
     while d.assemble() is .Some(message) {
-        d.next_in = d.next_in.checked_add(1) ?? { fail Why.Handshake }
+        // A handshake takes 6 messages, plus a hello for each time the cookie was missing.
+        if d.next_in == 32 { fail Why.Handshake }
+        d.next_in += 1
         d.message(cert, cookie, message, now, mut out)? ?? { fail Why.Handshake }
     }
     .Some(())
@@ -475,7 +478,7 @@ fn certificate_key(der: [u8]) -> Option<Vec<u8>> {
         r = r.enter(key)?
         let _ = r.next(der)?
         tls.der_bits(der, r.expect(der, 0x03)?)?.bytes
-    } catch { _ => return .None }
+    } catch { tls.BadDer { .. } => return .None }
     let at = point.off.to_u64()
     let key = std.slice.to_vec(der[at..at + point.len.to_u64()])
     if tls.ec_point_valid(.P256, key) { .Some(key) } else { .None }

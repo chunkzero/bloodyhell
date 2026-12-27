@@ -7,7 +7,7 @@ struct Cache { bytes: std.bytes.Bytes = std.bytes.Bytes.new(), spans: Map<u32, (
 const KEEP_ALIVE: u32 = 200
 
 /// Queues a player's updates of this turn.
-fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<u16>, mut s: bloodyhell.Server, mut g: G) {
+fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<u16>, s: bloodyhell.Server, mut g: G) {
     let .Some(id) = l.player else { return }
     let .Some(p) = s.players.get_view(id) else { return }
     let mail = p.mail.clone()
@@ -20,7 +20,7 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<
             cache.spans.insert(i, (from, cache.bytes.len()))
         }
         let (from, to) = cache.spans.get_cloned(i) ?? (0, 0)
-        if watched { tap(mut l, mut s, mut g, id, cache.bytes.view_range(from, to)) } else { l.output.push_bytes(cache.bytes.view_range(from, to)) }
+        if watched { tap(mut l, s, mut g, id, cache.bytes.view_range(from, to)) } else { l.output.push_bytes(cache.bytes.view_range(from, to)) }
         own(mut l, s, id, s.updates[i])
     }
     l.show_slots(s, id)
@@ -33,12 +33,13 @@ fn show<G: bloodyhell.Game + Tap>(mut l: Link, mut cache: Cache, mut known: Vec<
 }
 
 /// Reads framed packets again, for a game that watches them.
-priv fn tap<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, framed: [u8]) {
+priv fn tap<G: bloodyhell.Game + Tap>(mut l: Link, s: bloodyhell.Server, mut g: G, id: bloodyhell.EntityId, framed: [u8]) {
     let input = std.bytes.Bytes.from_vec(std.slice.to_vec(framed))
-    while next_frame(mut input, true) is .Packet(raw) {
+    let at: u64 = 0
+    while next_frame(input, mut at, true) is .Packet(raw) {
         let r = std.bytes.Reader.new(raw)
         let .Some(p) = java.wire.server.Any.get(mut r) else { continue }
-        if g.outgoing(mut s, Player { id }, mut p) is .Allow { l.send(p) }
+        if g.outgoing(s, Player { id }, mut p) is .Allow { l.send(p) }
     }
 }
 
@@ -103,11 +104,16 @@ priv fn encode(mut o: std.bytes.Bytes, mut known: Vec<u16>, s: bloodyhell.Server
         .Show { entity, at } => put_entity(mut o, s, entity, at),
         .Hide { entity } => put(mut o, java.wire.server.RemoveEntities { ids: [entity.raw.to_i32()] }),
         .Move { entity, from, to, on_ground } => put_move(mut o, entity.raw.to_i32(), from, to, on_ground),
+        .Velocity { entity } => if s.entities.get_view(entity) is .Some(e) { put(mut o, java.wire.server.SetEntityMotion { id: entity.raw.to_i32(), velocity: vec3(e.velocity) }) },
         .Look { entity } => put_look(mut o, s, entity),
         .Worn { entity } => put_worn(mut o, s, entity),
         .Swing { entity } => put(mut o, java.wire.server.SwingAnimation { entity: entity.raw.to_i32() }),
         .Say { text } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
         .ActionBar { text } => put(mut o, java.wire.server.SystemChat { text: text.clone(), overlay: true }),
+        .Commands { words } => put(mut o, command_tree(words)),
+        .Answer { text, .. } => put(mut o, java.wire.server.SystemChat { text: text.clone() }),
+        .Form { number, form } => put(mut o, java.wire.server.ShowDialog { dialog: .Inline(dialog(number, form)) }),
+        .CloseForm => put(mut o, java.wire.server.ClearDialog {}),
         .Kick { why } => put(mut o, java.wire.server.Disconnect { reason: why.clone() }),
         .Raw { edition, bytes } => if edition is .Java { put_frame(mut o, bytes, true) },
         .Enter { .. } | .Teleport { .. } | .Mode { .. } | .Slot { .. } | .Open { .. } | .Close { .. } | .Item { .. } | .Status { .. } => (),
@@ -142,6 +148,7 @@ priv fn put_entity(mut o: std.bytes.Bytes, s: bloodyhell.Server, id: bloodyhell.
     let .Some(e) = s.entities.get_view(id) else { return }
     put(mut o, java.wire.server.AddEntity {
         id: id.raw.to_i32(), uuid: e.uuid, kind: e.kind.id.to_i32(), x: at.at.x, y: at.at.y, z: at.at.z, yaw: at.yaw, pitch: at.pitch, head_yaw: at.yaw,
+        velocity: vec3(e.velocity),
     })
     put_look(mut o, s, id)
     put_worn(mut o, s, id)

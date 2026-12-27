@@ -1,7 +1,7 @@
 namespace bloodyhell.tests
 
 /// Notes what happens, and refuses to let go of what it is told to keep.
-struct Desk { world: bloodyhell.WorldId, log: Vec<str>, locked: Option<bloodyhell.Spot>, keep: bool }
+struct Desk { world: bloodyhell.WorldId, log: Vec<str>, locked: Option<bloodyhell.Slot>, keep: bool }
 
 impl bloodyhell.Game for Desk {
     fn on(mut g: Desk, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
@@ -21,7 +21,7 @@ impl bloodyhell.Game for Desk {
 
 const STONE: mc.Item = mc.item.STONE
 
-const HAND: bloodyhell.Spot = .Own(bloodyhell.CURSOR)
+const HAND: bloodyhell.Slot = .Own(bloodyhell.CURSOR)
 
 priv fn sit(mut s: bloodyhell.Server) -> (Desk, bloodyhell.EntityId, bloodyhell.InventoryId) {
     let g = Desk { world: s.add_world(bloodyhell.World {}), log: [], locked: .None, keep: false }
@@ -32,7 +32,7 @@ priv fn sit(mut s: bloodyhell.Server) -> (Desk, bloodyhell.EntityId, bloodyhell.
 }
 
 /// What is in a slot, as `3 stone`.
-priv fn at(s: bloodyhell.Server, id: bloodyhell.EntityId, spot: bloodyhell.Spot) -> str {
+priv fn at(s: bloodyhell.Server, id: bloodyhell.EntityId, spot: bloodyhell.Slot) -> str {
     let .Some(p) = s.players.get_view(id) else { return "nobody" }
     let stack = match spot {
         .Own(i) => p.slots[i].clone(),
@@ -77,7 +77,7 @@ test "a drag shares what is held" {
     let s = bloodyhell.Server.new()
     let (g, id, _) = sit(mut s)
     s.set_slot(id, bloodyhell.CURSOR, bloodyhell.Stack.of(STONE, 10))
-    let over: Vec<bloodyhell.Spot> = [.Window(0), .Window(1), .Own(9)]
+    let over: Vec<bloodyhell.Slot> = [.Window(0), .Window(1), .Own(9)]
     assert s.click(mut g, id, .Drag { over: over.clone(), share: .Evenly })
     assert at(s, id, .Own(9)) == "3 stone" && at(s, id, HAND) == "1 stone"
     assert !s.click(mut g, id, .Drag { over: over.clone(), share: .Full })

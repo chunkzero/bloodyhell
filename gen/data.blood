@@ -177,12 +177,28 @@ priv fn floats(s: str) -> Vec<str> {
 
 priv fn entity_table(entities: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
     let sizes: Vec<str> = Vec.filled(members(entities).len(), "")
+    let laws = sizes.clone()
     for k in members(entities) {
         if entities.get_view(k) is .Some(e) {
             sizes[number(e, "id").to_u64()] = "Size { width: ${float(e, "width")}, height: ${float(e, "height")}, eyes: ${float(e, "eyeHeight")} }"
+            laws[number(e, "id").to_u64()] = law(k, e)
         }
     }
-    save("data/generated", "entities", "namespace mc.data\n\npub const SIZES: [Size; ${sizes.len()}] = ${array(sizes)}\n")?
+    save("data/generated", "entities", "namespace mc.data\n\npub const SIZES: [Size; ${sizes.len()}] = ${array(sizes)}\n\npub const LAWS: [Law; ${laws.len()}] = ${array(laws)}\n")?
+}
+
+/// How a kind of entity moves. The data leaves out most of what vanilla has in code, so that is filled in here.
+priv fn law(name: str, e: std.json.Value) -> str {
+    let of = e.get_view("defaultAttributes")
+    let living = of.is_some()
+    let (weight, step, speed) = if of is .Some(a) { (float(a, "minecraft:gravity"), float(a, "minecraft:step_height"), float(a, "minecraft:movement_speed")) } else { ("0.0", "0.0", "0.0") }
+    let gravity = if living { "$weight * 0.98" }
+        else if name.ends_with("fireball") || name.ends_with("skull") { "0.0" }
+        else if name.ends_with("minecart") || name.ends_with("raft") { "0.04" }
+        else if name.ends_with("experience_orb") { "0.03" }
+        else { float(e, "acceleration") }
+    let drag = if e.get_view("drag").is_some() { float(e, "drag") } else { "0.02" }
+    "Law { living: $living, gravity: $gravity, drag: $drag, step: $step, speed: $speed }"
 }
 
 priv fn item_table(items: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
