@@ -206,7 +206,7 @@ priv fn actor_names(kinds: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Ba
 }
 
 /// What stands between two marks.
-priv fn after(s: str, from: str, to: str) -> Option<str> {
+fn after(s: str, from: str, to: str) -> Option<str> {
     let parts = s.split(from)
     if parts.len() < 2 { .None } else { .Some(parts[1].split(to)[0].clone()) }
 }

@@ -10,33 +10,33 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Server process | Everything hangs off one object: managers, registries, ticker, start and stop. Several can exist in one program | 1 | same |
-| Tick loop | 20 ticks a second (configurable), catch-up limit | 1 | same |
+| ✅ Server process | Everything hangs off one object: managers, registries, ticker, start and stop. Several can exist in one program | 1 | same |
+| ✅ Tick loop | 20 ticks a second (configurable), catch-up limit | 1 | same |
 | Threaded ticking | Chunks are partitions spread over tick threads by a pluggable `ThreadProvider` (per chunk, per instance, single) | 2 | same |
 | Acquirable | Safe access to an entity owned by another tick thread | 2 | same |
 | ✅ Schedulers | On the server, each instance, each entity. Delay, repeat, tick or time, next tick, end of tick, park, future | 1 | same |
 | Exception handler | One place for uncaught errors | 1 | same |
 | Snapshots | Immutable views of server, instance, chunk, entity and player for reading off-thread | 3 | same |
-| Monitoring | Tick time, acquisition time, JFR events | 2 | same |
-| Server flags | About 50 settings: view distance, packet limits, buffers, timeouts | 2 | same |
-| Test kit | `Env` with a fake server, fake connections, event and packet collectors | 1 | same |
+| ✅ Monitoring | Tick time, acquisition time, JFR events | 2 | same |
+| ✅ Server flags | About 50 settings: view distance, packet limits, buffers, timeouts | 2 | same |
+| ✅ Test kit | `Env` with a fake server, fake connections, event and packet collectors | 1 | same |
 
 ## 2. Network
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: NetherNet, WebRTC over UDP |
+| ✅ Socket server | TCP and Unix sockets, compression, encryption | 1 | differs: NetherNet, WebRTC over UDP |
 | ✅ Connection states | Handshake, status, login, configuration, play | 1 | differs |
 | ✅ Packets | About 80 from the client and 157 from the server, each a typed record | 1 | differs: its own set |
 | ✅ Buffer and templates | Typed binary reader and writer; a packet is declared as a list of fields | 1 | same idea |
 | Packet sending | Grouped, cached, framed, bundled and per-viewer batched sending | 2 | differs |
-| Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same |
-| Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | differs: Xbox login |
+| ✅ Packet listeners | Replace or add a handler for any client packet; events for every packet in and out | 1 | same, through `Tap` |
+| ✅ Login modes | Offline, online (Mojang), Velocity, BungeeCord with BungeeGuard; PROXY protocol | 1 | Microsoft's token; no proxies |
 | Player provider | Use your own player class | 1 | same |
 | Server list | MOTD, icon, player sample, legacy pings, open to LAN | 1 | differs: one-line MOTD |
-| Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | differs |
+| ✅ Configuration phase | Send registries, feature flags and known packs, and put a player back into it later | 1 | none |
 | ✅ Cookies and transfers | Store data on the client, send players to another server | 2 | transfer same, cookies always missing |
-| Plugin messages | Custom channels, login plugin requests | 2 | differs |
+| ✅ Plugin messages | Custom channels, login plugin requests | 2 | script messages, which only add-ons read |
 | ✅ Resource packs | Push, pop, several at once, status callbacks | 2 | differs: only offered at login |
 | Signed chat | Keys, sessions, signatures, last-seen checks | 3 | none |
 | Debug subscriptions | Send paths, goals, brains and the like to the client's debug renderers | 3 | none |
@@ -60,7 +60,7 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 | Dimensions and biomes | Custom dimension types, biomes, effects, environment attributes | 2 | differs; the custom biome is untested |
 | Game rules | Typed rules sent to the client | 3 | same |
 | Explosions | A hook and the packet; you decide what breaks | 2 | same |
-| Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
+| ✅ Entity tracker | Finds entities by chunk, range and kind; drives who sees whom | 1 | same |
 
 ## 4. Blocks
 
@@ -78,19 +78,19 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, glow none |
-| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | differs: own keys |
-| Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
-| Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
+| ✅ Entity | Every type; spawn, teleport, remove, velocity, look, pose, fire, glow, name, silence, gravity | 1 | same, no glow |
+| Metadata | 176 typed classes, so a sheep has a color and a display has a scale | 2 | partly: colors, variants, sizes, ages, moods |
+| ✅ Viewers | Automatic by distance, manual, or by a rule for each player | 1 | same |
+| ✅ Living entity | Health, damage, death, equipment, arms, elytra, beds, item pickup, knockback | 1 | same |
 | Creatures | Goal groups with target selectors. Goals: melee, ranged, combined, follow, stroll, look around, idle | 2 | same |
 | Pathfinding | Ground, precise ground, flying and water; pluggable node generators and followers | 2 | same |
 | ✅ Projectiles | Shooting with spread, flight, collision events | 2 | same |
-| Item entities, experience orbs | Merging, pickup, delays | 2 | same |
-| Display entities | Block, item and text displays with interpolation | 2 | none: needs a stand-in |
-| Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | partly none |
-| Passengers, leashes | Stacking, leash holders | 2 | same |
-| Attributes | All vanilla ones, with modifiers from code and items | 2 | few of them |
-| Potion effects | Add, remove, time out, particles | 2 | same |
+| ✅ Item entities, experience orbs | Merging, pickup, delays | 2 | same |
+| ✅ Display entities | Block, item and text displays with interpolation | 2 | stand-ins: a falling block, an item, a name in the air |
+| ✅ Interactions, armor stands, item frames, mannequins, vehicles | Full metadata | 2 | vehicles same; frames, mannequins and interactions are invisible |
+| ✅ Passengers, leashes | Stacking, leash holders | 2 | same |
+| ✅ Attributes | All vanilla ones, with modifiers from code and items | 2 | seven of them |
+| ✅ Potion effects | Add, remove, time out, particles | 2 | same, a few don't exist |
 | Damage types | Custom types; entity, projectile and positional damage | 2 | same |
 | ✅ Physics | Swept collision against blocks and entities, gravity, drag, custom boxes, line of sight | 1 | same, custom boxes aren't shown |
 
@@ -98,14 +98,14 @@ Taken from the source of [Minestom](https://github.com/Minestom/Minestom) at `c8
 
 | Feature | What it does | Stage | Bedrock |
 |---|---|---|---|
-| Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | differs |
-| Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same |
-| Health, food, experience | Values are shown; you make the rules | 1 | same |
+| ✅ Movement and input | Position checks by teleport ids, raw key input, flying, sprinting, sneaking | 1 | same, but no `Steer` |
+| ✅ Game mode, abilities, permission level | Speeds, instant break, field of view, invulnerable | 1 | same, no field of view |
+| ✅ Health, food, experience | Values are shown; you make the rules | 1 | same |
 | Skins and profiles | Set or change a skin, resolve from Mojang | 2 | differs: pixels instead of a signed texture |
 | ✅ Tab list entry | Display name, listed, order, latency | 2 | only fake entries |
-| Spectate, camera, face a point | | 2 | differs |
-| Respawn, death place, portals | | 2 | same |
-| Settings | Language, view distance, hand, skin parts | 1 | same |
+| Spectate, camera, face a point | | 2 | the player is moved along |
+| ✅ Respawn, death place, portals | | 2 | same, by way of another dimension |
+| Settings | Language, view distance, hand, skin parts | 1 | language only |
 | Statistics | Shown in the client's screen | 3 | none |
 
 ## 7. Items and inventories

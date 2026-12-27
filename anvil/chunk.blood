@@ -1,61 +1,74 @@
 /// What vanilla writes about a chunk, to and from the core's chunks.
 namespace anvil
 
-/// The `DataVersion` of 26.4.1, and the oldest whose chunks are laid out like that, of 1.18.
-pub const VERSION: i32 = 5141
+/// The oldest version whose chunks are laid out like today's, 1.18.
 const OLDEST: i32 = 2860
 
 /// How high the world of a chunk is, and what else its file doesn't say.
-pub struct Shape {
-    pub min_y: i32 = -64
-    pub sections: u32 = 24
-    pub sky: bool = true
+struct Shape {
+    min_y: i32 = -64
+    sections: u32 = 24
+    sky: bool = true
     /// The names of the game's own biomes, in the order they were added.
-    pub biomes: Vec<str> = []
+    biomes: Vec<str> = []
 }
 
-pub fn Shape.of(s: bloodyhell.Server, w: bloodyhell.WorldId) -> Shape {
+fn Shape.of(s: bloodyhell.Server, w: bloodyhell.WorldId) -> Shape {
     let d = s.dimension(if s.worlds.get_view(w) is .Some(x) { x.dimension } else { .Overworld })
     Shape { min_y: d.min_y, sections: d.sections, sky: d.sky_light, biomes: [b.name.clone() for b in s.biomes] }
 }
 
-/// A `rename` that keeps every name, so that one nobody knows is an error.
-pub fn same(name: str) -> str { name.clone() }
+@derive(Copy, Eq, Hash)
+pub enum Kind { Block, Biome }
 
-/// Turns names into blocks and biomes, each only once.
-struct Names { shape: Shape, rename: fn(str) -> str, blocks: Map<str, u16> = Map.new(), biomes: Map<str, u16> = Map.new() }
+/// A block state or a biome as a file names it.
+@derive(Eq, Hash)
+pub struct Name {
+    pub kind: Kind
+    /// Without `minecraft:`.
+    pub name: str
+    /// Such as `facing` and `north`. Those left out are the block's default.
+    pub properties: Vec<(str, str)> = []
+}
+
+/// Leaves names as they are.
+pub fn keep(version: u32, name: Name) -> Name { name.clone() }
 
 /// Reads `oak_log` or `minecraft:oak_log[axis=x]`.
-priv fn block_of(text: str) -> Option<mc.Block> {
-    let at = text.find("[") ?? return mc.Block.find(text)
-    let b = mc.Block.find(text[..at])?
-    if !text.ends_with("]") { return .None }
-    for p in text[at + 1..text.len() - 1].clone().split(",") {
-        let eq = p.find("=") ?? return .None
-        b = b.with(p[..eq].clone(), p[eq + 1..].clone())?
+fn Name.parse(kind: Kind, text: str) -> Name {
+    let from = text.find("[") ?? text.len()
+    let out = Name { kind, name: short(text[..from].clone()) }
+    if from < text.len() {
+        for p in text[from + 1..std.num.max(from + 1, text.len() - 1)].clone().split(",") {
+            let eq = p.find("=") ?? p.len()
+            out.properties.push((p[..eq].clone(), p[std.num.min(eq + 1, p.len())..].clone()))
+        }
     }
-    .Some(b)
+    out
 }
 
-priv fn Names.biome_of(n: Names, text: str) -> Option<u16> {
-    if mc.Biome.find(text) is .Some(b) { return .Some(b.id) }
-    let i = n.shape.biomes.index_of(text) ?? return .None
-    .Some((mc.biome.NAMES.len() + i).to_u16())
+priv fn short(name: str) -> str { if name.starts_with("minecraft:") { name[10..].clone() } else { name.clone() } }
+
+/// Turns names into blocks and biomes, each only once.
+struct Names { version: u32, upgrade: fn(u32, Name) -> Name, biomes: Vec<str>, known: Map<Name, u16> = Map.new() }
+
+priv fn Names.find(n: Names, name: Name) -> Option<u16> {
+    if name.kind == .Biome {
+        if mc.Biome.find(name.name) is .Some(b) { return .Some(b.id) }
+        let i = n.biomes.index_of(name.name) ?? return .None
+        return .Some((mc.biome.NAMES.len() + i).to_u16())
+    }
+    let b = mc.Block.find(name.name)?
+    for (key, value) in name.properties { b = b.with(key, value)? }
+    .Some(b.id)
 }
 
-fn Names.block(mut n: Names, text: str) -> u16 fails { Error } {
-    if n.blocks.get_view(text) is .Some(id) { return id.to_owned() }
-    let f = n.rename
-    let b = block_of(text) ?? block_of(f(text)) ?? fail .Unknown(text.clone())
-    n.blocks.insert(text.clone(), b.id)
-    b.id
-}
-
-fn Names.biome(mut n: Names, text: str) -> u16 fails { Error } {
-    if n.biomes.get_view(text) is .Some(id) { return id.to_owned() }
-    let f = n.rename
-    let id = n.biome_of(text) ?? n.biome_of(f(text)) ?? fail .Unknown(text.clone())
-    n.biomes.insert(text.clone(), id)
+fn Names.id(mut n: Names, name: Name) -> u16 fails { Error } {
+    if n.known.get_view(name) is .Some(id) { return id.to_owned() }
+    let f: fn(u32, Name) -> Name = if n.version == mc.data.VERSION { keep } else { n.upgrade }
+    let now = f(n.version, name)
+    let id = n.find(now) ?? fail Error.Unknown { name: "${now.name}${if now.properties.is_empty() { "" } else { " ${now.properties}" }}" }
+    n.known.insert(name.clone(), id)
     id
 }
 
@@ -72,18 +85,18 @@ priv fn longs_for(count: u64, bits: u64) -> u64 { (count + 64 / bits - 1) / (64 
 /// The number for each block, given the ones that occur and the place of each block's among them. Biomes of older versions
 /// are the same in every 4 by 4 by 4 blocks.
 fn spread(ids: Vec<u16>, data: [i64], least: u64) -> Vec<u16> fails { Error } {
-    if ids.is_empty() || ids.len() > 4096 { fail .Broken("a section without a palette") }
+    if ids.is_empty() || ids.len() > 4096 { fail Error.Damaged { what: "a section without a palette" } }
     let bits = std.num.max(bits_for(ids.len()), least)
     if ids.len() == 1 { return Vec.filled(4096, ids[0]) }
     let count: u64 = if data.len() == longs_for(4096, bits) { 4096 } else { 64 }
-    if data.len() != longs_for(count, bits) { fail .Broken("a section of the wrong size") }
+    if data.len() != longs_for(count, bits) { fail Error.Damaged { what: "a section of the wrong size" } }
     let out: Vec<u16> = Vec.with_capacity(4096)
     let mask = (1u64 << bits) - 1
     for word in data {
         let w = word.cast_unsigned()
         for _ in 0..64 / bits {
             if out.len() == count { break }
-            if w & mask >= ids.len() { fail .Broken("a block outside of its palette") }
+            if w & mask >= ids.len() { fail Error.Damaged { what: "a block outside of its palette" } }
             out.push(ids[w & mask])
             w >>= bits
         }
@@ -116,41 +129,35 @@ priv fn int(n: mc.Nbt, key: str) -> Option<i32> {
 priv fn text(n: mc.Nbt, key: str) -> Option<str> { n.get_view(key)?.as_str() }
 
 /// An entry of a palette. Lists of different things hold each in a compound without a name.
-priv fn name_of(n: mc.Nbt) -> Option<str> {
-    if n is .Str(s) { return .Some(s.clone()) }
-    if text(n, "") is .Some(s) { return .Some(s) }
-    let name = text(n, "id") ?? text(n, "Name")?
-    let props = n.get_view("properties") ?? n.get_view("Properties") ?? return .Some(name)
-    let .Compound(ps) = props else { return .None }
-    if ps.is_empty() { return .Some(name) }
-    let out = name
-    for i in 0..ps.len() {
-        out.push(if i == 0 { "[" } else { "," })
-        out.push(ps[i].0)
-        out.push("=")
-        out.push(ps[i].1.as_str()?)
-    }
-    out.push("]")
+priv fn name_of(kind: Kind, n: mc.Nbt) -> Option<Name> {
+    for s in [n.as_str(), text(n, "")] { if s is .Some(name) { return .Some(Name { kind, name: short(name) }) } }
+    let out = Name { kind, name: short(text(n, "id") ?? text(n, "Name")?) }
+    if n.get_view(if n.get_view("Properties").is_some() { "Properties" } else { "properties" }) is .Some(.Compound(ps)) { for (key, value) in ps { out.properties.push((key.clone(), value.as_str()?)) } }
     .Some(out)
 }
 
-/// The names in a palette and what points at them.
-priv fn container(n: mc.Nbt) -> (Vec<str>, Vec<i64>) fails { Error } {
-    let .Some(.List(xs)) = n.get_view("palette") else { fail .Broken("a section without a palette") }
-    let names: Vec<str> = []
-    for x in xs { names.push(name_of(x) ?? fail .Broken("a palette entry without a name")) }
-    (names, if n.get_view("data") is .Some(.Longs(d)) { d.clone() } else { [] })
+/// The blocks or biomes of a section.
+priv fn container(n: mc.Nbt, kind: Kind, mut names: Names) -> Vec<u16> fails { Error } {
+    let .Some(.List(xs)) = n.get_view("palette") else { fail Error.Damaged { what: "a section without a palette" } }
+    let ids: Vec<u16> = []
+    for x in xs { ids.push(names.id(name_of(kind, x) ?? fail Error.Damaged { what: "a palette entry without a name" })?) }
+    let data: Vec<i64> = if n.get_view("data") is .Some(.Longs(d)) { d.clone() } else { [] }
+    spread(ids, data, if kind == .Block { 4 } else { 1 })?
 }
 
-/// Makes a chunk of what `read` gave. `rename` gets each block, such as `minecraft:grass[snowy=false]`, and each biome that
-/// this version doesn't know, and says what to take instead. What isn't blocks, biomes or light, such as the ticks and
-/// structures of vanilla, ends up in `Chunk.data`, and `from_chunk` puts it back. Sections outside of the world are lost.
-pub fn to_chunk(n: mc.Nbt, shape: Shape, rename: fn(str) -> str) -> bloodyhell.Chunk fails { Error } {
+priv fn version_of(n: mc.Nbt) -> u32 fails { Error } {
     let version = int(n, "DataVersion") ?? 0
-    if version < OLDEST || version > VERSION { fail .Version(version) }
+    if version < OLDEST || version.to_i64() > mc.data.VERSION.to_i64() { fail Error.Version { version } }
+    version.to_u32()
+}
+
+/// Makes a chunk of what `read` gave. What isn't blocks, biomes or light, such as the ticks and structures of vanilla,
+/// ends up in `Chunk.data`, and `from_chunk` puts it back. Sections outside of the world are lost.
+fn to_chunk(n: mc.Nbt, shape: Shape, upgrade: fn(u32, Name) -> Name) -> Stored fails { Error } {
+    let version = version_of(n)?
     let status = text(n, "status") ?? text(n, "Status") ?? ""
     if status != "minecraft:full" && status != "full" { fail .Unfinished }
-    let names = Names { shape: shape.clone(), rename }
+    let names = Names { version, upgrade, biomes: shape.biomes.clone() }
     let c = bloodyhell.Chunk.blank(shape.sections)
     let sky: Vec<Option<Vec<u8>>> = Vec.filled(shape.sections.to_u64(), .None)
     let glow: Vec<Option<Vec<u8>>> = Vec.filled(shape.sections.to_u64(), .None)
@@ -158,22 +165,13 @@ pub fn to_chunk(n: mc.Nbt, shape: Shape, rename: fn(str) -> str) -> bloodyhell.C
         let at = (int(s, "Y") ?? 0) - (shape.min_y >> 4)
         if at < 0 || at >= shape.sections.to_i32() { continue }
         let i = at.to_u64()
-        if s.get_view("block_states") is .Some(b) {
-            let (palette, data) = container(b)?
-            let ids: Vec<u16> = []
-            for p in palette { ids.push(names.block(p)?) }
-            c.sections[i] = if ids.len() == 1 { bloodyhell.Section.filled(mc.Block { id: ids[0] }) } else { bloodyhell.Section.of(spread(ids, data, 4)?) }
-        }
-        if s.get_view("biomes") is .Some(b) {
-            let (palette, data) = container(b)?
-            let ids: Vec<u16> = []
-            for p in palette { ids.push(names.biome(p)?) }
-            c.sections[i].set_biomes(spread(ids, data, 1)?)
-        }
+        if s.get_view("block_states") is .Some(b) { c.sections[i] = bloodyhell.Section.of(container(b, .Block, mut names)?) }
+        if s.get_view("biomes") is .Some(b) { c.sections[i].set_biomes(container(b, .Biome, mut names)?) }
         if s.get_view("SkyLight") is .Some(.Bytes(b)) && b.len() == 2048 { sky[i] = .Some(b.clone()) }
         if s.get_view("BlockLight") is .Some(.Bytes(b)) && b.len() == 2048 { glow[i] = .Some(b.clone()) }
     } }
-    if int(n, "isLightOn") == .Some(1) { c.light = light(c, sky, glow, shape.sky) }
+    let lit = int(n, "isLightOn") == .Some(1)
+    if lit { c.light = light(c, sky, glow, shape.sky) }
     if n.get_view("block_entities") is .Some(.List(es)) { for e in es {
         let layer = (int(e, "y") ?? 0).wrapping_sub(shape.min_y)
         if layer < 0 || layer >= shape.sections.to_i32() * 16 { continue }
@@ -181,7 +179,7 @@ pub fn to_chunk(n: mc.Nbt, shape: Shape, rename: fn(str) -> str) -> bloodyhell.C
         if !kept.is_empty() { c.nbt.insert(bloodyhell.Chunk.place(int(e, "x") ?? 0, layer, int(e, "z") ?? 0), .Compound(kept)) }
     } }
     c.data = .Compound(others(n, OWN))
-    c
+    Stored { chunk: c, lit, version }
 }
 
 /// A compound's entries but for some.
@@ -236,12 +234,13 @@ priv fn places(s: bloodyhell.Section) -> Vec<u16> {
     }
 }
 
-/// The chunk as vanilla writes it, for `write`. `lit` says that its light is final, as `World.is_lit` knows; without it
-/// vanilla computes it again. If `Chunk.data` is a compound, what is in it is kept.
-pub fn from_chunk(c: bloodyhell.Chunk, at: mc.ChunkPos, shape: Shape, lit: bool) -> mc.Nbt {
+/// The chunk as vanilla writes it.
+fn from_chunk(stored: Stored, at: mc.ChunkPos, shape: Shape) -> mc.Nbt {
+    let c = stored.chunk
+    let lit = stored.lit && c.light.len() == c.sections.len()
     let named: Map<u16, mc.Nbt> = Map.new()
     let sections: Vec<mc.Nbt> = []
-    let bright = c.light.len()
+    let bright = if lit { c.light.len() } else { 0 }
     // Above the last block all is as bright as day, which goes without saying.
     while bright > 0 && is_air(c.sections[bright - 1]) && c.light[bright - 1].sky.uniform() == .Some(15) { bright -= 1 }
     for i in 0..c.sections.len() {
@@ -255,7 +254,7 @@ pub fn from_chunk(c: bloodyhell.Chunk, at: mc.ChunkPos, shape: Shape, lit: bool)
         let blocks: Vec<(str, mc.Nbt)> = [("palette", .List(entries))]
         if palette.len() > 1 { blocks.push(("data", squeeze(places(s), std.num.max(bits_for(palette.len()), 4)))) }
         let entry: Vec<(str, mc.Nbt)> = [("Y", .Byte(((shape.min_y >> 4) + i.to_i32()).to_i8())), ("block_states", .Compound(blocks)), ("biomes", biomes(s, shape))]
-        if lit && i < c.light.len() {
+        if lit {
             if c.light[i].block.uniform() != .Some(0) { entry.push(("BlockLight", .Bytes(c.light[i].block.bytes()))) }
             if shape.sky && i < bright { entry.push(("SkyLight", .Bytes(c.light[i].sky.bytes()))) }
         }
@@ -269,9 +268,9 @@ pub fn from_chunk(c: bloodyhell.Chunk, at: mc.ChunkPos, shape: Shape, lit: bool)
         entities.push(.Compound(fields))
     }
     let out: Vec<(str, mc.Nbt)> = [
-        ("DataVersion", .Int(VERSION)), ("xPos", .Int(at.x)), ("yPos", .Int(shape.min_y >> 4)), ("zPos", .Int(at.z)),
+        ("DataVersion", .Int(mc.data.VERSION.to_i32())), ("xPos", .Int(at.x)), ("yPos", .Int(shape.min_y >> 4)), ("zPos", .Int(at.z)),
         ("status", .Str("minecraft:full")), ("sections", .List(sections)), ("block_entities", .List(entities)),
-        ("Heightmaps", heightmaps(c)), ("isLightOn", .Byte(if lit && !c.light.is_empty() { 1 } else { 0 })),
+        ("Heightmaps", heightmaps(c)), ("isLightOn", .Byte(if lit { 1 } else { 0 })),
     ]
     for e in others(c.data, OWN) { out.push(e.clone()) }
     .Compound(out)
@@ -321,17 +320,4 @@ priv fn heightmaps(c: bloodyhell.Chunk) -> mc.Nbt {
     }
     let bits = bits_for(c.sections.len() * 16 + 1)
     .Compound([("WORLD_SURFACE", squeeze(tops[0], bits)), ("MOTION_BLOCKING", squeeze(tops[1], bits)), ("MOTION_BLOCKING_NO_LEAVES", squeeze(tops[2], bits)), ("OCEAN_FLOOR", squeeze(tops[3], bits))])
-}
-
-/// What lives in a chunk, each as vanilla saves it, from the folder `entities` beside `region`.
-pub fn read_entities(dir: str, at: mc.ChunkPos) -> Vec<mc.Nbt> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
-    let n = (read(dir, at)?) ?? return []
-    let version = int(n, "DataVersion") ?? 0
-    if version < OLDEST || version > VERSION { fail .Version(version) }
-    if n.get_view("Entities") is .Some(.List(es)) { es.clone() } else { [] }
-}
-
-/// For `write`, into the folder `entities`.
-pub fn from_entities(entities: Vec<mc.Nbt>, at: mc.ChunkPos) -> mc.Nbt {
-    .Compound([("DataVersion", .Int(VERSION)), ("Position", .Ints([at.x, at.z])), ("Entities", .List(entities.clone()))])
 }

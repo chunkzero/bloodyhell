@@ -1,1 +1,1 @@
-Package { name: "anvil_test", entry: "anvil_test.main", deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "anvil", caps: [.Fs, .Clock] }] }
+Package { name: "anvil_test", entry: "anvil_test.main", deps: [Dep { name: "mc" }, Dep { name: "mc.data" }, Dep { name: "bloodyhell" }, Dep { name: "anvil", caps: [.Fs, .Clock] }, Dep { name: "save" }] }

@@ -4,8 +4,9 @@
 
 | Input | Source | License | What we take |
 | --- | --- | --- | --- |
-| `server.jar` | Mojang, Java server 26.4.1 | [Minecraft EULA](https://www.minecraft.net/en-us/eula), not open | What its own data generator reports: registries, tags, packet ids |
+| `server.jar` | Mojang, Java server 26.4.1 | [Minecraft EULA](https://www.minecraft.net/en-us/eula), not open | What its own data generator reports: registries, tags, packet ids. Its data version |
 | `minestom-data.jar` | [MinestomDataGenerator](https://github.com/Minestom/MinestomDataGenerator) 26.4.1-rv1 | Apache-2.0 in the published package, MIT in the repository | Properties of blocks and their states, sizes of entities, how items stack, wear out and are worn |
+| `minestom_metadata.java` | [Minestom/Minestom](https://github.com/Minestom/Minestom) `MetadataDef.java` | Apache-2.0 | Which metadata each kind of entity has on Java, and its types |
 | `geyser_blocks.nbt` | [GeyserMC/mappings](https://github.com/GeyserMC/mappings) `blocks.nbt` | MIT | The Bedrock block for each Java state |
 | `geyser_items.json` | GeyserMC/mappings `items.json` | MIT | The Bedrock item and damage value for each Java item |
 | `geyser_biomes.json` | GeyserMC/mappings `biomes.json` | MIT | The Bedrock id for each Java biome |
@@ -23,3 +24,5 @@
 | `bedrock_level_event.go`, `bedrock_sound_event.go` | [Sandertv/gophertunnel](https://github.com/Sandertv/gophertunnel) `level_event.go`, `level_sound_event.go` | MIT | Bedrock's numbers and names for those |
 
 The projects license their own work. The game data in their files was read out of Minecraft and stays Mojang's.
+
+`test/anvil.sh` also downloads [Polar](https://github.com/hollow-cube/polar) (MIT) with [Minestom](https://github.com/Minestom/Minestom) (Apache-2.0) and what they need, pinned in [test/anvil/polar/run.sh](../test/anvil/polar/run.sh), and has vanilla's server make a world. It only runs them. Nothing of either is in this repository.

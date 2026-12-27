@@ -14,7 +14,7 @@ import net.minecraft.commands.arguments.ArgumentSignatures;
 import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.commands.suggestions.SuggestionContext;
 import net.minecraft.core.*;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.*;
 import net.minecraft.network.chat.*;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.*;
@@ -32,6 +32,7 @@ import net.minecraft.server.level.*;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.util.crypto.*;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.*;
 import net.minecraft.world.entity.player.Input;
@@ -56,6 +57,8 @@ final class Bot extends Link {
             ClientboundResourcePackPopPacket.class, ClientboundStoreCookiePacket.class, ClientboundCookieRequestPacket.class);
 
     private final String name;
+    /** What a mod, a proxy or an account would add; see README.md. */
+    private final Map<String, String> options;
     private final CountDownLatch spawned = new CountDownLatch(1);
     private boolean quitting;
 
@@ -91,12 +94,19 @@ final class Bot extends Link {
     private boolean skyLight;
     private Component heard;
 
-    Bot(String host, int port, String name) {
+    Bot(String host, int port, String name, Map<String, String> options) {
         super(host, port);
         this.name = name;
+        this.options = options;
+    }
+
+    @Override protected ServerConnectionDetails details() {
+        String token = options.get("bungee");
+        return token == null ? super.details() : new ServerConnectionDetails(Accounts.bungee(host, name, token), port, QueryProperties.EMPTY);
     }
 
     @Override protected void opened() {
+        if (options.containsKey("haproxy")) channel.pipeline().firstContext().writeAndFlush(Accounts.proxyHeader(options.get("haproxy")));
         initiateServerboundPlayConnection(details(), listener(ClientLoginPacketListener.class));
         send(new ServerboundHelloPacket(name, UUIDUtil.createOfflinePlayerUUID(name)));
         channel.eventLoop().scheduleAtFixedRate(() -> guarded(this::gameTick), 50, 50, TimeUnit.MILLISECONDS);
@@ -124,7 +134,16 @@ final class Bot extends Link {
             case ClientboundKeyPacket p -> exchangeKeys(p);
             case ClientboundSetupCompressionPacket p -> compressionThreshold = p.compressionThreshold();
             case ClientboundApplyOptionsPacket p -> applyOptions(p.options(), ServerboundOptionsAppliedPacket.INSTANCE);
-            case ClientboundCustomQueryPacket p -> send(new ServerboundCustomQueryAnswerPacket(p.transactionId(), null));
+            case ClientboundCustomQueryPacket p -> {
+                String channel = p.payload().id().toString();
+                byte[] answer = channel.equals("velocity:player_info") && options.containsKey("velocity") ? Accounts.velocity(name, options.get("velocity"))
+                        : options.containsKey(channel) ? HexFormat.of().parseHex(options.get(channel)) : null;
+                send(new ServerboundCustomQueryAnswerPacket(p.transactionId(), answer == null ? null : out -> out.writeBytes(answer)));
+            }
+            case ClientboundCustomPayloadPacket(BrandPayload p) -> {
+                Peer.emit("brand", "text", p.brand());
+                return;
+            }
             case ClientboundLoginDisconnectPacket p -> disconnect(p.reason());
             case ClientboundLoginFinishedPacket p -> {
                 setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, listener(ClientConfigurationPacketListener.class));
@@ -184,8 +203,9 @@ final class Bot extends Link {
 
     private void exchangeKeys(ClientboundKeyPacket p) {
         if (keys != null) throw new IllegalStateException("Second key packet");
-        if (p.shouldAuthenticate()) World.warn("server wants an account check, which the bot leaves out: a real server will refuse it");
+        if (p.shouldAuthenticate() && !options.containsKey("sessions")) World.warn("server wants an account check, which the bot leaves out: a real server will refuse it");
         keys = SessionKeyExchange.createClientSide(name, Peer.PROTOCOL, p.salt(), p.shouldAuthenticate()).createSessionKeys(new PublicPeerInfo(p.serverKey(), p.serverId()));
+        if (p.shouldAuthenticate() && options.containsKey("sessions")) Accounts.join(options.get("sessions"), name, keys.computeKeysAuthenticationDigest());
         byte[] signature = keys.computeIntegrityDigest();
         ivs = new StreamCryptoUtils.IVGenerator(signature).generatePair();
         send(new ServerboundKeyPacket(keys.peerInfo(SessionKeyExchange.DEFAULT_CLIENT_SIDE).publicKey(), signature));
@@ -255,7 +275,8 @@ final class Bot extends Link {
             }
             case ClientboundPlayerAbilitiesPacket p -> {
                 instantBreak = p.canInstabuild();
-                return false;
+                Peer.emit("abilities", "invulnerable", p.isInvulnerable(), "flying", p.isFlying(), "mayFly", p.canFly(), "instantBreak", p.canInstabuild(),
+                        "flySpeed", p.getFlyingSpeed(), "walkSpeed", p.getWalkingSpeed());
             }
             case ClientboundSetHealthPacket p -> {
                 dead = p.getHealth() <= 0;
@@ -314,7 +335,7 @@ final class Bot extends Link {
             case ClientboundPlayerInfoUpdatePacket p -> {
                 for (var entry : p.newEntries()) {
                     players.putIfAbsent(entry.profileId(), entry.profile());
-                    Peer.emit("player_listed", "uuid", entry.profileId().toString(), "name", entry.profile().name(), "gameMode", entry.gameMode().getName(), "listed", entry.listed());
+                    Peer.emit("player_listed", "uuid", entry.profileId().toString(), "name", entry.profile().name(), "properties", entry.profile().properties().size(), "gameMode", entry.gameMode().getName(), "listed", entry.listed());
                 }
                 return false;
             }
@@ -365,6 +386,45 @@ final class Bot extends Link {
                 Peer.emit("entity_data", "id", p.id(), "data", data);
             }
 
+            case ClientboundUpdateMobEffectPacket p -> {
+                known(p.getEntityId(), "effect");
+                Peer.emit("effect", "id", p.getEntityId(), "effect", effect(p.getEffect()), "amplifier", p.getEffectAmplifier(), "ticks", p.getEffectDurationTicks());
+            }
+            case ClientboundRemoveMobEffectPacket p -> Peer.emit("effect_removed", "id", p.entityId(), "effect", effect(p.effect()));
+            case ClientboundUpdateAttributesPacket p -> {
+                known(p.getEntityId(), "attributes");
+                Map<String, Object> values = new LinkedHashMap<>();
+                for (var a : p.getValues()) {
+                    // The sum is vanilla's own.
+                    var instance = new net.minecraft.world.entity.ai.attributes.AttributeInstance(a.attribute(), _ -> { });
+                    instance.setBaseValue(a.base());
+                    a.modifiers().forEach(instance::addTransientModifier);
+                    values.put(a.attribute().unwrapKey().orElseThrow().identifier().getPath(), instance.getValue());
+                }
+                Peer.emit("attributes", "id", p.getEntityId(), "values", values);
+            }
+            case ClientboundDamageEventPacket p -> {
+                known(p.entityId(), "damage");
+                Peer.emit("damaged", "id", p.entityId(), "kind", p.sourceType().unwrapKey().orElseThrow().identifier().getPath(), "cause", p.sourceCauseId(), "direct", p.sourceDirectId());
+            }
+            case ClientboundPlayerCombatKillPacket p -> Peer.emit("died", "id", p.playerId(), "message", p.message().getString());
+            case ClientboundEntityEventPacket p -> Peer.emit("entity_event", "id", Peer.field(p, ClientboundEntityEventPacket.class, "entityId"), "what", p.getEventId());
+            case ClientboundSetExperiencePacket p -> Peer.emit("experience", "level", p.getExperienceLevel(), "progress", p.getExperienceProgress());
+            case ClientboundSetPassengersPacket p -> {
+                known(p.getVehicle(), "passengers");
+                Peer.emit("passengers", "vehicle", p.getVehicle(), "passengers", Arrays.toString(p.getPassengers()));
+            }
+            case ClientboundSetEntityLinkPacket p -> Peer.emit("leashed", "id", p.getSourceId(), "holder", p.getDestId());
+            case ClientboundSetEquipmentPacket p -> {
+                known(p.getEntity(), "equipment");
+                Map<String, String> worn = new LinkedHashMap<>();
+                p.getSlots().forEach(slot -> { if (!slot.getSecond().isEmpty()) worn.put(slot.getFirst().getName(), slot.getSecond().toString()); });
+                Peer.emit("equipment", "id", p.getEntity(), "items", worn);
+            }
+            case ClientboundSetCameraPacket p -> Peer.emit("camera", "id", Peer.field(p, ClientboundSetCameraPacket.class, "cameraId"));
+            case ClientboundCooldownPacket p -> Peer.emit("cooldown", "group", p.cooldownGroup().toString(), "ticks", p.duration());
+            case ClientboundTakeItemEntityPacket p -> Peer.emit("taken", "item", p.itemId(), "by", p.playerId(), "count", p.amount());
+
             case ClientboundSystemChatPacket p -> {
                 heard = p.content();
                 Peer.emit("chat", "kind", p.overlay() ? "overlay" : "system", "text", p.content().getString(), "content", p.content().toString());
@@ -374,6 +434,14 @@ final class Bot extends Link {
             default -> { return window != null && window.on(packet); }
         }
         return true;
+    }
+
+    private void known(int id, String what) {
+        if (id != entityId && entities.get(id) == null) World.warn(what + " of unknown entity " + id);
+    }
+
+    private static String effect(Holder<MobEffect> effect) {
+        return effect.unwrapKey().orElseThrow().identifier().getPath();
     }
 
     private void enter(CommonPlayerSpawnInfo info) {
@@ -533,6 +601,7 @@ final class Bot extends Link {
                     send(new ServerboundChatPacket(rest, Instant.now(), ThreadLocalRandom.current().nextLong(), Optional.empty(), seen.update()));
                 }
                 case "command" -> sendCommand(rest);
+                case "brand" -> send(new ServerboundCustomPayloadPacket(new BrandPayload(rest)));
                 case "suggest" -> send(new ServerboundCommandSuggestionPacket(++sequence, "/" + rest));
                 case "check" -> Peer.emit("checked", "line", rest, "result", commands.verifyCommand(rest, suggestionContext(), suggestionContext()).name(),
                         "why", commands.parse(rest, suggestionContext()).parseResults().getExceptions().values().stream().map(Peer::causes).toList());
@@ -583,6 +652,24 @@ final class Bot extends Link {
                 }
                 case "swing" -> send(ServerboundPunchPacket.INSTANCE);
                 case "sneak" -> send(new ServerboundPlayerInputPacket(new Input(false, false, false, false, false, args[0].equals("on"), false)));
+                case "input" -> {
+                    var keys = Set.of(args);
+                    send(new ServerboundPlayerInputPacket(new Input(keys.contains("forward"), keys.contains("backward"), keys.contains("left"), keys.contains("right"),
+                            keys.contains("jump"), keys.contains("sneak"), keys.contains("sprint"))));
+                }
+                case "attack" -> {
+                    send(new ServerboundAttackPacket(entities.find(args[0])));
+                    send(ServerboundPunchPacket.INSTANCE);
+                }
+                case "interact" -> send(new ServerboundInteractPacket(entities.find(args[0]), InteractionHand.MAIN_HAND, new Vec3(0, 0.5, 0), false));
+                case "use" -> send(new ServerboundUseItemPacket(args[0].equals("off") ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND, ++sequence, at.yRot(), at.xRot()));
+                case "release" -> send(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM, BlockPos.ZERO, Direction.DOWN, 0));
+                case "fly" -> {
+                    var abilities = new Abilities();
+                    abilities.flying = args[0].equals("on");
+                    send(new ServerboundPlayerAbilitiesPacket(abilities));
+                }
+                case "vehicle" -> send(new ServerboundMoveVehiclePacket(PositionAndRotation.of(new Vec3(number(args[0]), number(args[1]), number(args[2])), 0, 0), true));
                 case "respawn" -> send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
                 case "block" -> world.report(position(args));
                 case "pick_block" -> send(new ServerboundPickItemFromBlockPacket(position(args), false));

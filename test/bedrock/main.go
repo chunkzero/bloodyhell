@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,10 @@ import (
 )
 
 const usage = `usage:
-  bot    [-net raknet|nethernet] [-radius n] [-record file] host:port name
+  bot    [-net raknet|nethernet] [-radius n] [-record file] [-issuer url [-bad expired|stranger|audience|stolen]] host:port name
+  issuer host:port   (a stand-in for the account service, until stdin ends)
+  load   host:port players seconds
+  fuzz   host:port seconds seed
   ping   [-net raknet|nethernet] host:port
   decode [-client] [-v]   (hex packets on stdin, one per line)`
 
@@ -36,6 +40,8 @@ func main() {
 	network := flags.String("net", "raknet", "transport: raknet or nethernet")
 	radius := flags.Int("radius", 8, "chunk radius to request")
 	record := flags.String("record", "", "file that gets every packet received, as input for decode")
+	issuer := flags.String("issuer", "", "account service that signs the login")
+	bad := flags.String("bad", "", "what is wrong with the account's token")
 	client := flags.Bool("client", false, "decode packets sent by a client instead of a server")
 	verbose := flags.Bool("v", false, "print the decoded fields")
 	_ = flags.Parse(os.Args[2:])
@@ -43,7 +49,13 @@ func main() {
 
 	switch {
 	case os.Args[1] == "bot" && len(args) == 2:
-		os.Exit(runBot(*network, args[0], args[1], int32(*radius), *record))
+		os.Exit(runBot(*network, args[0], args[1], int32(*radius), *record, *issuer, *bad))
+	case os.Args[1] == "issuer" && len(args) == 1:
+		os.Exit(serveAccounts(args[0]))
+	case os.Args[1] == "load" && len(args) == 3:
+		os.Exit(load(args[0], number(args[1]), number(args[2])))
+	case os.Args[1] == "fuzz" && len(args) == 3:
+		os.Exit(fuzz(args[0], number(args[1]), number(args[2])))
 	case os.Args[1] == "ping" && len(args) == 1:
 		os.Exit(ping(*network, args[0]))
 	case os.Args[1] == "decode" && len(args) == 0:
@@ -51,6 +63,15 @@ func main() {
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	os.Exit(64)
+}
+
+func number(text string) int {
+	n, err := strconv.Atoi(text)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(64)
+	}
+	return n
 }
 
 type fields = map[string]any

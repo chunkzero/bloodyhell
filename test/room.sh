@@ -19,7 +19,7 @@ die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log; exit 1; }
 # Waits until a new line of someone's log matches.
 expect() {
     local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
+    for i in $(seq "${tries:-200}"); do
         if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE "$what"; then echo "ok $who: $what"; return; fi
         sleep 0.05
     done
@@ -32,7 +32,8 @@ act() { for w in java bedrock host carol; do seen[$w]=$(wc -l < "$work/$w.log");
 ${BLOOD:-blood} build bloodyhell.dev.main --dev --export-rt -o .cache/bloodyhell-dev >/dev/null
 touch "$work"/{java,bedrock,host,carol}.log
 .cache/bloodyhell-dev room 2> "$work/host.log" &
-expect host started
+# The first build takes longer than anything after it.
+tries=1200 expect host started
 mkfifo "$work/java" "$work/bedrock"
 test/java/run.sh bot 127.0.0.1:25570 Alice < "$work/java" > "$work/java.log" 2>&1 &
 test/bedrock/run.sh bot -net nethernet 127.0.0.1:25571 Bob < "$work/bedrock" > "$work/bedrock.log" 2>&1 &
@@ -48,7 +49,7 @@ act java 'chat hi from java';          expect bedrock 'hi from java'; expect jav
 act bedrock 'chat hi from bedrock';    expect java 'hi from bedrock'
 act java 'move 3.5 -60 3.5 90 0';      expect bedrock '"entity_moved".*"x":3.5,"y":-60,"yaw":90,"z":3.5'
 act bedrock 'move -2.5 -60 0.5 180 0'; expect java '"entity_moved".*"x":-2.5,"y":-60.0,"z":0.5,"yaw":-?180'
-act java 'sneak on';                   expect bedrock 'SetActorData'
+act java 'sneak on';                   expect bedrock '"sneaking".*"entity_data"'
 act bedrock 'sneak on';                expect java '"entity_data".*CROUCHING'
 act java 'place 2 -61 2 up';           expect bedrock '"minecraft:stone".*"x":2,"y":-60,"z":2'; expect java 'block_ack'
 act bedrock 'break 2 -60 2';           expect java '"x":2,"y":-60,"z":2,"state":"minecraft:air"'

@@ -7,8 +7,6 @@ namespace bedrock.net
 const MAX_DATAGRAM: u64 = 1200
 const MAX_HEAD: u64 = 8192
 const MAX_REQUEST: u64 = 65536
-/// How long a client has to connect after its offer, and how long it may be silent after that.
-const PATIENCE: u64 = 15000
 const MAX_PATHS: u64 = 8
 const MAX_SEGMENTS: u64 = 256
 
@@ -67,6 +65,12 @@ pub struct Options {
     /// Accept clients that don't present an identity.
     pub anonymous: bool = false
     pub max_sessions: u64 = 1024
+    /// Sessions from one IP address.
+    pub per_address: u64 = 16
+    /// Offers answered each second. Checking one takes a millisecond or two, whoever sends it.
+    pub max_offers: u64 = 100
+    /// Milliseconds a client has to connect after its offer, and may be silent after that.
+    pub patience: u64 = 15000
     /// Largest message accepted from a client.
     pub max_message: u64 = 4194304
     /// How many bytes may wait to be sent to one client.
@@ -127,6 +131,9 @@ pub struct Host {
     now: u64
     /// Unix milliseconds when `now` was zero.
     epoch: u64
+    /// Offers since `offers_at`.
+    offers: u64 = 0
+    offers_at: u64 = 0
     sessions: std.SlotMap<Session>
     paths: std.SecureMap<Address, SessionId>
 }
@@ -222,6 +229,12 @@ pub fn Host.request(mut h: Host, bytes: [u8], now: u64) -> Option<Vec<u8>> {
     let body = bytes[end + 4..]
     if body.len() < length { return .None }
     let text = std.bytes.to_str_ascii(body[0..length]) catch { std.Malformed { .. } => return .Some(bad) }
+    if h.now >= h.offers_at + 1000 {
+        h.offers_at = h.now
+        h.offers = 0
+    }
+    if h.offers >= h.options.max_offers { return .Some(respond("503 Service Unavailable", "", "")) }
+    h.offers += 1
     let .Some(offer) = Offer.parse(text) else { return .Some(bad) }
     if offer.token == "" && !h.options.anonymous { return .Some(respond("403 Forbidden", "", "")) }
     .Some(match h.admit(move offer, host) {
@@ -324,6 +337,11 @@ priv fn Host.on_stun(mut h: Host, from: std.sys.SocketAddr, datagram: [u8]) -> O
     let s = h.sessions.values_view()[i]
     if !binding.proven(datagram, s.password) { return .None }
     let known = s.paths.contains(from)
+    if s.paths.is_empty() {
+        let near: u64 = 0
+        for x in h.sessions.values_view() { if x.path is .Some(p) && p.ip() == from.ip() { near += 1 } }
+        if near >= h.options.per_address { return .None }
+    }
     let reply = stun_success(binding.txid, from, s.password)
     if !known {
         // A source address can be forged, so nobody takes one from a client that is connected.
@@ -419,14 +437,14 @@ pub fn Host.tick(mut h: Host, now: u64) {
     for i in 0..h.sessions.len() {
         let all = h.sessions.values_mut()
         let out: Vec<Vec<u8>> = []
-        if (try all[i].tick(h.now, mut out)) is .Err(why) { ended.push((all[i].id, why)) }
+        if (try all[i].tick(h.now, h.options.patience, mut out)) is .Err(why) { ended.push((all[i].id, why)) }
         h.post(i, move out)
     }
     for e in ended { h.end(e.0, e.1) }
 }
 
-priv fn Session.tick(mut s: Session, now: u64, mut out: Vec<Vec<u8>>) fails { Why } {
-    if now - s.heard > PATIENCE || (s.reliable is .None && now - s.since > PATIENCE) { fail Why.Timeout }
+priv fn Session.tick(mut s: Session, now: u64, patience: u64, mut out: Vec<Vec<u8>>) fails { Why } {
+    if now - s.heard > patience || (s.reliable is .None && now - s.since > patience) { fail Why.Timeout }
     s.dtls.tick(now, mut out)
     s.sctp.tick(now)?
     if s.close_by is .Some(by) {

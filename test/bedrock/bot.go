@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/df-mc/dragonfly/server/entity/effect"
 	"github.com/df-mc/dragonfly/server/world"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/google/uuid"
@@ -42,6 +44,8 @@ type bot struct {
 	name   string
 	radius int32
 	record *os.File
+	// account is nil for a player who signs its own login.
+	account *account
 	conn   *minecraft.Conn
 	pool   packet.Pool
 	shield int32
@@ -57,6 +61,8 @@ type bot struct {
 	pitch    float32
 	target   *mgl32.Vec3
 	sneaking bool
+	dead     bool
+	keys     []int // Input flags for as long as they are held.
 	tick     uint64
 	flags    []int                           // Input flags for the next tick only.
 	queue    []func(*packet.PlayerAuthInput) // One action per tick.
@@ -84,10 +90,17 @@ func (t tap) ConvertFromLatest(pk packet.Packet, conn *minecraft.Conn) []packet.
 	if r, ok := pk.(*packet.RequestChunkRadius); ok {
 		r.ChunkRadius, r.MaxChunkRadius = t.b.radius, uint8(t.b.radius)
 	}
+	if l, ok := pk.(*packet.Login); ok && t.b.account != nil {
+		request, err := t.b.account.signIn(l.ConnectionRequest)
+		if err != nil {
+			panic(err)
+		}
+		l.ConnectionRequest = request
+	}
 	return []packet.Packet{pk}
 }
 
-func runBot(network, address, name string, radius int32, record string) int {
+func runBot(network, address, name string, radius int32, record, issuer, bad string) int {
 	world.DefaultBlockRegistry.Finalize()
 	b := &bot{
 		name: name, radius: radius, pool: packet.NewServerPool(), exit: make(chan int, 1), terrain: newTerrain(),
@@ -121,7 +134,7 @@ func runBot(network, address, name string, radius int32, record string) int {
 		DisablePortFollowing:       true,
 	}
 	go func() {
-		conn, err := dialer.Dial(network, address)
+		conn, err := b.dial(dialer, network, address, issuer, bad)
 		if err != nil {
 			b.end(exitError, "error", fields{"message": err.Error()})
 			return
@@ -151,6 +164,16 @@ func runBot(network, address, name string, radius int32, record string) int {
 		_ = b.conn.Close()
 	}
 	return code
+}
+
+func (b *bot) dial(dialer minecraft.Dialer, network, address, issuer, bad string) (*minecraft.Conn, error) {
+	if issuer == "" {
+		return dialer.Dial(network, address)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b.account = &account{issuer: issuer, name: b.name, bad: bad}
+	return dialer.DialContextNetwork(ctx, b.account, address)
 }
 
 // end reports why the session is over. Only the first reason counts.
@@ -224,6 +247,7 @@ func (b *bot) handle(pk packet.Packet) error {
 		}
 	case *packet.ChangeDimension:
 		b.terrain.dimension, b.terrain.columns, b.terrain.actors = pk.Dimension, map[[2]int32][]subChunk{}, map[[3]int32]map[string]any{}
+		b.entities = map[uint64]*entity{}
 		b.pos, b.target, b.screen, b.changing = pk.Position.Sub(mgl32.Vec3{0, eyeHeight}), nil, pk.LoadingScreenID, true
 		b.send(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart, LoadingScreenID: b.screen})
 		emit("dimension", fields{"dimension": pk.Dimension, "x": b.pos[0], "y": b.pos[1], "z": b.pos[2]})
@@ -337,6 +361,59 @@ func (b *bot) handle(pk packet.Packet) error {
 	case *packet.CorrectPlayerMovePrediction:
 		b.move(b.self, pk.Position, pk.Rotation[1], pk.Rotation[0], pk.Rotation[1], "corrected")
 
+	case *packet.SetActorData:
+		if b.known(pk.EntityRuntimeID, "metadata") {
+			emit("entity_data", fields{"id": pk.EntityRuntimeID, "data": metadata(pk.EntityMetadata)})
+		}
+	case *packet.UpdateAttributes:
+		values := fields{}
+		for _, a := range pk.Attributes {
+			if a.Value < a.Min || a.Value > a.Max {
+				warn("attribute %s is %v, outside of %v to %v", a.Name, a.Value, a.Min, a.Max)
+			}
+			values[strings.TrimPrefix(a.Name, "minecraft:")] = a.Value
+			if a.Name == "minecraft:health" && pk.EntityRuntimeID == b.self {
+				b.dead = a.Value <= 0
+			}
+		}
+		if b.known(pk.EntityRuntimeID, "attributes") {
+			emit("attributes", fields{"id": pk.EntityRuntimeID, "values": values})
+		}
+	case *packet.MobEffect:
+		e, ok := effect.ByID(int(pk.EffectType))
+		if !ok {
+			warn("effect %d does not exist", pk.EffectType)
+		}
+		if b.known(pk.EntityRuntimeID, "effect") {
+			emit("effect", fields{"id": pk.EntityRuntimeID, "effect": strings.TrimPrefix(fmt.Sprintf("%T", e), "effect."), "operation": pk.Operation, "amplifier": pk.Amplifier, "ticks": pk.Duration})
+		}
+	case *packet.ActorEvent:
+		if b.known(pk.EntityRuntimeID, "event") {
+			emit("entity_event", fields{"id": pk.EntityRuntimeID, "what": pk.EventType})
+		}
+	case *packet.SetActorLink:
+		l := pk.EntityLink
+		emit("link", fields{"vehicle": l.RiddenEntityUniqueID, "rider": l.RiderEntityUniqueID, "type": l.Type})
+	case *packet.MobArmourEquipment:
+		if b.known(pk.EntityRuntimeID, "armor") {
+			emit("armor", fields{"id": pk.EntityRuntimeID, "helmet": b.items[pk.Helmet.Stack.NetworkID], "chestplate": b.items[pk.Chestplate.Stack.NetworkID]})
+		}
+	case *packet.DeathInfo:
+		emit("died", fields{"cause": pk.Cause, "messages": pk.Messages})
+	case *packet.Respawn:
+		emit("respawn", fields{"state": pk.State, "x": pk.Position[0], "y": pk.Position[1], "z": pk.Position[2]})
+	case *packet.TakeItemActor:
+		emit("taken", fields{"item": pk.ItemEntityRuntimeID, "by": pk.TakerEntityRuntimeID})
+	case *packet.ClientStartItemCooldown:
+		emit("cooldown", fields{"category": pk.Category, "ticks": pk.Duration})
+	case *packet.UpdateAbilities:
+		on, speed := uint32(0), float32(0)
+		for _, l := range pk.AbilityData.Layers {
+			on, speed = on|l.Values, l.FlySpeed
+		}
+		emit("abilities", fields{"mayFly": on&protocol.AbilityMayFly != 0, "flying": on&protocol.AbilityFlying != 0, "invulnerable": on&protocol.AbilityInvulnerable != 0,
+			"flySpeed": speed, "permission": pk.AbilityData.PlayerPermissions, "commands": pk.AbilityData.CommandPermissions})
+
 	case *packet.SetPlayerGameType:
 		b.gameMode = pk.GameType
 		emit("game_mode", fields{"gameMode": pk.GameType})
@@ -355,6 +432,8 @@ func (b *bot) handle(pk packet.Packet) error {
 			messages = append(messages, fields{"success": m.Success, "message": m.Message, "parameters": m.Parameters})
 		}
 		emit("command_output", fields{"successCount": pk.SuccessCount, "messages": messages})
+	case *packet.ScriptMessage:
+		emit("message", fields{"channel": pk.Identifier, "data": string(pk.Data)})
 	case *packet.ClientBoundCloseForm:
 		emit("form_closed", nil)
 	case *packet.ModalFormRequest:
@@ -362,12 +441,6 @@ func (b *bot) handle(pk packet.Packet) error {
 			return fmt.Errorf("ModalFormRequest: form %d is not valid JSON", pk.FormID)
 		}
 		emit("form", fields{"id": pk.FormID, "data": json.RawMessage(pk.FormData)})
-	case *packet.SetActorData:
-		f := fields{"type": nameOf(pk), "id": pk.ID(), "entity": pk.EntityRuntimeID}
-		if name, ok := pk.EntityMetadata[protocol.EntityDataKeyName].(string); ok {
-			f["name"] = name
-		}
-		emit("packet", f)
 	case *packet.PlayerSkin:
 		emit("skin", fields{"uuid": pk.UUID.String(), "skin": pk.Skin.SkinID, "width": pk.Skin.SkinImageWidth, "height": pk.Skin.SkinImageHeight,
 			"bytes": len(pk.Skin.SkinData), "geometry": string(pk.Skin.SkinResourcePatch), "trusted": pk.Skin.Trusted})
@@ -389,6 +462,41 @@ func (b *bot) handle(pk packet.Packet) error {
 		emit("packet", fields{"type": nameOf(pk), "id": pk.ID()})
 	}
 	return nil
+}
+
+func (b *bot) known(id uint64, what string) bool {
+	if b.entities[id] == nil && id != b.self {
+		warn("%s of unknown entity %d", what, id)
+		return false
+	}
+	return true
+}
+
+// metadata names what the tests ask for and leaves everything else a number.
+func metadata(data protocol.EntityMetadata) fields {
+	names := map[uint32]string{
+		protocol.EntityDataKeyVariant: "variant", protocol.EntityDataKeyColorIndex: "color", protocol.EntityDataKeyName: "name", protocol.EntityDataKeyScale: "scale",
+		protocol.EntityDataKeyLeashHolder: "leashHolder", protocol.EntityDataKeySeatOffset: "seat", protocol.EntityDataKeyBedPosition: "bed",
+	}
+	flags := map[uint8]string{
+		protocol.EntityDataFlagOnFire: "onFire", protocol.EntityDataFlagSneaking: "sneaking", protocol.EntityDataFlagRiding: "riding", protocol.EntityDataFlagUsingItem: "usingItem",
+		protocol.EntityDataFlagInvisible: "invisible", protocol.EntityDataFlagBaby: "baby", protocol.EntityDataFlagLeashed: "leashed", protocol.EntityDataFlagSleeping: "sleeping",
+		protocol.EntityDataFlagSwimming: "swimming", protocol.EntityDataFlagGliding: "gliding",
+	}
+	out, on := fields{}, []string{}
+	for key, value := range data {
+		if name, ok := names[key]; ok {
+			out[name] = value
+		}
+	}
+	for bit := uint8(0); bit < 126; bit++ {
+		half, _ := data[[]uint32{protocol.EntityDataKeyFlags, protocol.EntityDataKeyFlagsTwo}[bit/64]].(int64)
+		if name, ok := flags[bit]; ok && half&(1<<(bit%64)) != 0 {
+			on = append(on, name)
+		}
+	}
+	out["flags"] = on
+	return out
 }
 
 func (b *bot) startGame(pk *packet.StartGame) error {
@@ -503,6 +611,7 @@ func (b *bot) step() {
 	}
 	set(true, append(b.flags, packet.InputFlagBlockBreakingDelayEnabled)...)
 	set(b.sneaking, packet.InputFlagSneaking, packet.InputFlagSneakDown, packet.InputFlagSneakCurrentRaw)
+	set(true, b.keys...)
 	b.flags = nil
 	if b.target != nil {
 		speed := float32(walkSpeed)

@@ -1,0 +1,97 @@
+/// Measures `save` on the three worlds of docs/world-format.md: `make DIR`, then `time FILE...` and `memory FILE`.
+/// `dump town|hills FILE` writes one for test/polar.
+namespace savebench
+
+fn ms(from: u64) -> f64 { (std.perf.now_ns() - from).to_f64() / 1e6 }
+
+priv fn server() -> (bloodyhell.Server, bloodyhell.WorldId) {
+    let s = bloodyhell.Server.new()
+    let w = s.add_world(bloodyhell.World {})
+    (s, w)
+}
+
+/// The middle one of several runs.
+priv fn middle(mut runs: Vec<f64>) -> f64 {
+    runs.sort_by { a, b => if a < b { .Less } else { .Greater } }
+    runs[runs.len() / 2]
+}
+
+priv fn make(name: str, dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { save.Error, std.sys.IoError } {
+    let m = match name { "town" => town(), "hills" => hills(64), _ => undump(std.sys.Fs.read("$dir/$name.raw")?) }
+    let (s, w) = server()
+    let f = save.blank(s, w)
+    let t = std.perf.now_ns()
+    for (at, chunk) in m.chunks { f.put(at, save.Stored { chunk: chunk.clone() })? }
+    let bytes = f.pack()?
+    std.sys.Stdio.eprintln("$name: ${m.chunks.len()} chunks, ${bytes.len()} bytes, written whole in ${ms(t)} ms")
+    std.sys.Fs.write("$dir/$name.world", bytes)?
+}
+
+/// `taskset -c 0` shows what one core does.
+priv fn time(path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { save.Error, std.sys.IoError } {
+    let (s, w) = server()
+    let (opening, one, many, change, synced): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [], [], [])
+    let places: Vec<mc.ChunkPos> = []
+    for _ in 0..9u64 {
+        let t = std.perf.now_ns()
+        let f = save.open(path, s, w, save.keep)?
+        opening.push(ms(t))
+        let t = std.perf.now_ns()
+        let all = f.all()?
+        many.push(ms(t))
+        places = [at for (at, _) in all]
+    }
+    let r = std.rand.seeded(1)
+    let f = save.open(path, s, w, save.keep)?
+    for _ in 0..300u64 {
+        let at = places[r.below(places.len())]
+        let t = std.perf.now_ns()
+        let _ = f.read(at)?
+        one.push(ms(t))
+    }
+    // One block in one chunk, on a copy: first in memory, then on the disk, which has to confirm it twice.
+    let copy = "$path.copy"
+    let bytes = std.sys.Fs.read(path)?
+    std.sys.Fs.write(copy, bytes)?
+    for (f, to) in [(save.of_bytes(bytes.clone(), s, w, save.keep)?, 0u8), (save.open(copy, s, w, save.keep)?, 1)] {
+        let f = f.clone()
+        for n in 0..41i32 {
+            let at = places[r.below(places.len())]
+            let .Some(got) = f.read(at)? else { continue }
+            got.chunk.set(3, 20 + n, 5, mc.block.GLOWSTONE)
+            let t = std.perf.now_ns()
+            f.put(at, got)?
+            f.save()?
+            if to == 0 { change.push(ms(t)) } else { synced.push(ms(t)) }
+        }
+    }
+    let after = std.sys.Fs.stat(copy)?.len
+    std.sys.Fs.remove(copy)?
+    std.sys.Stdio.eprintln("$path: ${bytes.len()} bytes, open ${middle(mut opening)}, all ${middle(mut many)}, one chunk ${middle(mut one)}, save a change ${middle(mut change)}, with the disk ${middle(mut synced)} ms; $after bytes after 41 saves")
+}
+
+priv fn show(what: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let status = std.sys.Fs.read_text("/proc/self/status") catch { _ => "" }
+    for line in status.split("\n") { if line.starts_with("VmRSS") || line.starts_with("VmHWM") { std.sys.Stdio.eprintln("$what $line") } }
+}
+
+priv fn memory(path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { save.Error } {
+    let (s, w) = server()
+    show("server")
+    let f = save.open(path, s, w, save.keep)?
+    show("open")
+    let all = f.all()?
+    show("all ${all.len()}")
+}
+
+pub fn main() fails { std.sys.IoError, save.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        match args[0] {
+            "make" => for name in args.view_of()[2..] { make(name, args[1])? },
+            "time" => for path in args.view_of()[1..] { time(path)? },
+            "memory" => memory(args[1])?,
+            _ => std.sys.Fs.write(args[2], dump(if args[1] == "town" { town() } else { hills(64) }).into_vec())?,
+        }
+    }
+}

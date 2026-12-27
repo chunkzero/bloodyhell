@@ -75,7 +75,9 @@ fn own_display(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, d: bl
 /// Names look different to each player with teams, so whoever is in one gets their name tag again after anything that sets it.
 fn Link.tag(mut l: Link, s: bloodyhell.Server, id: bloodyhell.EntityId, u: bloodyhell.Update) {
     let (who, any): (Vec<bloodyhell.EntityId>, bool) = match u {
-        .Show { entity, .. } | .Look { entity } => ([entity], false),
+        .Show { entity, .. } | .Look { entity } | .Leash { entity } | .Effect { entity, .. } | .Attribute { entity, .. } => ([entity], false),
+        .Unride { rider, .. } => ([rider], false),
+        .Ride { vehicle } => (if s.entities.get_view(vehicle) is .Some(v) { v.passengers.clone() } else { return }, false),
         .Display(.Team { members, .. }) => (members.clone(), true),
         _ => return,
     }

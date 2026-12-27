@@ -110,6 +110,7 @@ test "sessions end when nobody is there, and make room for others" {
 test "broken offers are answered" {
     let t = provide { std.sys.SystemFs } { Tape.read()? }
     let h = t.play(0)?
+    h.options.max_offers = 100000
     for b in broken(t.offer) { let _ = h.request(b, 1000) }
     assert h.request(t.offer, 1000) is .Some(answer) && std.bytes.starts_with(answer, b"HTTP/1.1 200")
     assert h.request("GET /v1/join?x=1 HTTP/1.1\r\n\r\n", 1000) is .Some(status) && std.bytes.ends_with(status, b"\"gameType\":0}")

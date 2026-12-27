@@ -286,9 +286,6 @@ priv fn World.border(mut w: World, i: u64, at: mc.ChunkPos) {
     }
 }
 
-/// Whether nothing is left to relight, so that the light in every chunk is final.
-pub fn World.is_lit(w: World) -> bool { w.light && w.lamp.dark.is_empty() && w.lamp.dimmed.is_empty() && w.lamp.lifted.is_empty() }
-
 /// Works off a tick's share. Returns the chunks that can now be shown, and the sections that changed in others.
 fn World.settle_light(mut w: World, sky: bool, rate: u64) -> (Vec<mc.ChunkPos>, Map<mc.ChunkPos, Vec<u64>>) {
     let near = Near { at: mc.ChunkPos { x: std.i32.MAX, z: 0 }, i: .None }

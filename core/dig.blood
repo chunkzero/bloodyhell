@@ -8,11 +8,11 @@ struct Digging { at: mc.BlockPos, since: u64, ticks: u32, stage: i32 }
 pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u32> {
     let p = s.players.get_view(id)?
     let e = s.entities.get_view(id)?
-    if p.mode is .Creative { return .Some(0) }
+    if p.abilities.instant_break { return .Some(0) }
     if p.mode is .Spectator | .Adventure { return .None }
-    let head = s.block(e.world, e.pos.at.add(mc.Vec3.new(0.0, EYES, 0.0)).block())
+    let head = s.block(e.world, e.eyes().block())
     let held = p.holding()
-    let mining = p.mining
+    let mining = e.mining()
     let tool = block.tool(held.item)
     let x = held.more()
     if x.tool is .Some(t) {
@@ -26,6 +26,20 @@ pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u3
     // Clients count this in by themselves.
     for (e, level) in x.enchantments { if e == mc.enchantment.EFFICIENCY { mining.efficiency += level.to_f32() * level.to_f32() + 1.0 } }
     block.break_ticks(tool, mining, e.on_ground, head.has_fluid() && !head.same_kind(mc.block.LAVA))
+}
+
+/// What its attributes and effects make of its digging.
+priv fn Entity.mining(e: Entity) -> mc.Mining {
+    let speed = e.attribute(mc.attribute.BLOCK_BREAK_SPEED).to_f32()
+    let haste: u8 = 0
+    for x in e.life.effects {
+        if x.effect == mc.effect.HASTE || x.effect == mc.effect.CONDUIT_POWER { haste = std.num.max(haste, x.amplifier.saturating_add(1)) }
+        if x.effect == mc.effect.MINING_FATIGUE { speed *= match x.amplifier { 0 => 0.3, 1 => 0.09, 2 => 0.0027, _ => 0.00081 } }
+    }
+    mc.Mining {
+        efficiency: e.attribute(mc.attribute.MINING_EFFICIENCY).to_f32(), speed: speed * (1.0 + 0.2 * haste.to_f32()),
+        underwater: e.attribute(mc.attribute.SUBMERGED_MINING_SPEED).to_f32(),
+    }
 }
 
 /// The player hit a block and may go on to dig it. True for a block that takes no time, which breaks at once or not at all.

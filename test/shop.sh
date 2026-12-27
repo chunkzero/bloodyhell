@@ -17,7 +17,7 @@ die() { echo "FAILED: $1"; tail -n 5 "$work"/*.log; exit 1; }
 # Waits until a new line of someone's log matches.
 expect() {
     local who=$1 what=$2 from=${seen[$1]:-0} i
-    for i in $(seq 200); do
+    for i in $(seq "${tries:-200}"); do
         if tail -n "+$((from + 1))" "$work/$who.log" 2>/dev/null | grep -qE "$what"; then echo "ok $who: $what"; return; fi
         sleep 0.05
     done
@@ -30,7 +30,7 @@ act() { for w in java bedrock host; do seen[$w]=$(wc -l < "$work/$w.log"); done;
 ${BLOOD:-blood} build bloodyhell.dev.main --dev --export-rt -o .cache/bloodyhell-dev >/dev/null
 touch "$work"/{java,bedrock,host}.log
 .cache/bloodyhell-dev shop 2> "$work/host.log" &
-expect host started
+tries=1200 expect host started
 mkfifo "$work/java" "$work/bedrock"
 test/java/run.sh bot 127.0.0.1:25600 Alice < "$work/java" > "$work/java.log" 2>&1 &
 test/bedrock/run.sh bot -net nethernet 127.0.0.1:25601 Bob < "$work/bedrock" > "$work/bedrock.log" 2>&1 &
@@ -76,7 +76,7 @@ act java 'close'
 
 # Items with everything on them, worn, held in the other hand and thrown out.
 act java 'command kit';                 expect java '"slot":38,.*custom_data.*Coat.*Warm.*protection'
-act java 'click 38 0 quick_move';       expect bedrock 'MobArmourEquipment'
+act java 'click 38 0 quick_move';       expect bedrock '"chestplate":"minecraft:leather_chestplate"'
 act java 'key swap_item_with_offhand';  expect java '"slot":45,"item":"3 minecraft:emerald"'
 act java 'key swap_item_with_offhand';  expect java '"slot":36,"item":"3 minecraft:emerald"'
 act java 'click 6 0 pickup'
@@ -84,7 +84,7 @@ act java 'click -999 0 pickup';         expect java 'Dropped 1 leather_chestplat
 act java 'key drop_item';               expect java 'Dropped 1 emerald'
 act bedrock 'command kit';              expect bedrock 'leather_chestplate.*Coat.*slot":2'
 act bedrock 'inventory';                expect bedrock '"opened"'
-act bedrock 'request place own/2 armor/1 1'; expect bedrock '"ok":true'; expect java 'set_equipment'
+act bedrock 'request place own/2 armor/1 1'; expect bedrock '"ok":true'; expect java '"equipment"'
 act bedrock 'close'
 act bedrock 'offhand';                  expect bedrock '"item":"7 minecraft:emerald","slot":0,"window":119'
 

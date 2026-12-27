@@ -6,8 +6,8 @@ A Minecraft server library in [Blood](https://github.com/anomalyco/blood), for J
 
 ## State
 
-Both editions can join, see each other move, chat, and build, in offline mode: nobody's account is checked yet. This was tested with protocol-level clients, not with the real games.
+Both editions can join, see each other move, chat, and build. A game chooses how players log in: unchecked, with their Mojang or Microsoft account, or for Java through Velocity, BungeeCord or a PROXY protocol. This was tested with protocol-level clients and stand-ins for the account services, not with the real games or accounts.
 
-Bedrock connections use Blood's own TLS and crypto packages, which nobody has audited.
+Encryption and account checks, for both editions, use Blood's own TLS and crypto packages and a small AES of ours for Java, which isn't constant-time. Nobody has audited any of it.
 
 `just gen` once, then `just dev room` starts [an example](examples/room/room.blood) on ports 25570 (Java) and 25571 (Bedrock).

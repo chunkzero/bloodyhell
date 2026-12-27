@@ -12,8 +12,8 @@ The toolchain is pinned to Blood 0.0.25: `export PATH=$HOME/.blood/toolchains/v0
 | `just share PATH` | links another checkout's downloads into this one |
 | `blood check`, `blood test PACKAGE` | |
 | `just dev room` | runs `examples/room` and reloads it on save |
-| `test/room.sh` | a Java and a Bedrock client play in the room, across a reload. About 15 s |
-| `test/shop.sh` | the same two buy in a shop and click in shared windows, in `examples/shop` |
+| `test/NAME.sh` | a Java and a Bedrock client play `examples/NAME`; `room` also reloads its code under them. 5 to 45 s each |
+| `test/alone COMMAND` | runs it in a network of its own, so checkouts can test at the same time |
 | `test/java/run.sh`, `test/bedrock/run.sh` | the independent clients and packet decoders behind it |
 
 ## Modules
@@ -25,15 +25,19 @@ Each may use only what is listed. The core knows neither edition, and the editio
 | `mc/` | `mc` | bytes, NBT, text, positions | |
 | `data/` | `mc.data` | blocks, items, entity kinds and other registries | `mc` |
 | `core/` | `bloodyhell` | the server: worlds, entities, players, events | `mc`, `mc.data` |
+| `save/` | `save` | worlds in files, `docs/world-format.md`. The core doesn't know it | `mc`, `mc.data`, `bloodyhell` |
+| `anvil/` | `anvil` | vanilla's worlds, read and written, and Polar files, read. Used like `save/` | `mc`, `mc.data`, `bloodyhell` |
 | `java/wire/`, `bedrock/wire/` | `java.wire`, `bedrock.wire` | every packet as a type, from `*.schema` | `mc` |
 | `bedrock/net/` | `bedrock.net` | NetherNet: signaling, ICE, DTLS, SCTP | |
 | `java/`, `bedrock/` | `java`, `bedrock` | the front end: connections, core updates to packets, packets to core calls | all above of its own edition |
+| `web/` | `web` | HTTPS requests off the tick, for games that check accounts | |
+| `kit/` | `bloodyhell.kit` | a server without sockets, for a game's tests | `mc`, `mc.data`, `bloodyhell` |
 | `dev/` | `bloodyhell.dev` | the live reload host | |
 | `gen/` | `gen` | the generator, a workspace of its own | `mc` |
 
 ## Rules
 
-- A turn is `front.receive`, `server.tick`, `front.flush`, `server.clear`. The core posts an `Update` once and players hold places in the list; a front end encodes each update once for all its players.
+- A turn is `front.receive`, `server.tick`, `front.flush`, `server.clear`. Rest with `bedrock.rest(server.rest())`: a plain sleep loses Bedrock datagrams. The core posts an `Update` once and players hold places in the list; a front end encodes each update once for all its players.
 - Events are matched, not registered: a running game's state has to be plain data (`std.Storable`), or it can't survive a reload.
 - Nothing from a client may trap, because a trap ends the server. Read with the `Option` readers, bound every count, and check indexes.
 - Unsafe code only in `dev/host.blood`. Say so in the report if that ever changes.

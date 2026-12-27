@@ -164,6 +164,21 @@ pub fn Server.set_chunk(mut s: Server, w: WorldId, at: mc.ChunkPos, move c: Chun
     if !lit { s.post(s.onlookers(w, at), .Chunk { world: source, at }) }
 }
 
+/// The loaded chunks whose blocks changed since the game gave them or this told of them. Save them: from now on they
+/// count as unchanged.
+pub fn Server.take_edited(mut s: Server, w: WorldId) -> Vec<mc.ChunkPos> {
+    let out: Vec<mc.ChunkPos> = []
+    let _ = s.worlds.modify(s.source(w)) { world =>
+        world.chunks.for_each_mut { at, c =>
+            if c.edited {
+                c.edited = false
+                out.push(at)
+            }
+        }
+    }
+    out
+}
+
 /// Notes that a chunk is no longer what it was when it was last encoded.
 fn World.mark(mut w: World, i: u64) {
     w.lamp.changes += 1

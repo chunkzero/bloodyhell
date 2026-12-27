@@ -92,7 +92,8 @@ pub fn Entity.bounds(e: Entity) -> Bounds { e.form().moved(e.pos.at) }
 
 pub fn Entity.eyes(e: Entity) -> mc.Vec3 {
     let size = e.size ?? mc.data.SIZES[e.kind.id]
-    mc.Vec3 { y: e.pos.at.y + size.eyes.to_f64(), ..e.pos.at }
+    let up = if e.kind == mc.entity.PLAYER { match e.shown_pose() { .Standing => 1.62, .Sneaking => 1.27, .Sleeping => 0.2, _ => 0.4 } } else { size.eyes.to_f64() }
+    mc.Vec3 { y: e.pos.at.y + up * e.attribute(mc.attribute.SCALE), ..e.pos.at }
 }
 
 fn Entity.form(e: Entity) -> Bounds { Bounds.of(e.size ?? mc.data.SIZES[e.kind.id]) }
@@ -328,6 +329,8 @@ fn Server.step<G: Game>(mut s: Server, mut g: G) {
     let es = s.entities.values_view_mut()
     for e in mut es {
         let .Some(m) = e.motion else { continue }
+        // What it rides moves it.
+        if e.vehicle.is_some() { continue }
         if e.velocity != e.told { pushed.push(e.id) }
         if m.shot { shots.push(e.id) } else if blocks_of(s.worlds, e.world) is .Some(w) { e.advance(w, m) }
     }
@@ -348,7 +351,7 @@ priv fn Entity.advance(mut e: Entity, w: World, m: Motion) {
     e.on_ground = r.on_ground
     e.velocity = mc.Vec3 {
         x: if r.x.is_some() { 0.0 } else { fade(e.velocity.x * glide) },
-        y: (if r.y.is_some() { 0.0 } else { fade(e.velocity.y * m.fall) }) - m.gravity,
+        y: (if r.y.is_some() { 0.0 } else { fade(e.velocity.y * m.fall) }) - (if e.no_gravity { 0.0 } else { m.gravity }),
         z: if r.z.is_some() { 0.0 } else { fade(e.velocity.z * glide) },
     }
     e.told = e.velocity
@@ -379,7 +382,7 @@ priv fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId) {
     let way = v.scale(if wall is .Some(h) { h.part } else { 1.0 })
     let passed: Vec<EntityId> = []
     loop {
-        let near = s.hit_entity(world, form.moved(at), way) { x => x.id != id && mc.data.LAWS[x.kind.id].living && !passed.contains(x.id) && !s.is_spectator(x.id) }
+        let near = s.hit_entity(world, form.moved(at), way) { x => x.id != id && mc.data.LAWS[x.kind.id].living && !x.life.dead && !passed.contains(x.id) && !s.is_spectator(x.id) }
         let (hit, target) = if near is .Some(h) && h.on is .Entity(t) { (Hit { at: at.add(h.at), ..h }, Option.Some(t)) } else if wall is .Some(h) { (Hit { at: at.add(h.at), ..h }, Option<EntityId>.None) } else { break }
         let stays = g.on(mut s, .Hit { shot: id, hit }) is .Allow
         // The game may have removed it, sent it elsewhere or turned it.
@@ -405,7 +408,7 @@ priv fn Server.fly<G: Game>(mut s: Server, mut g: G, id: EntityId) {
         e.pos = heading(at.add(v), v)
         e.motion = .Some(m)
         e.on_ground = false
-        e.velocity = mc.Vec3 { x: v.x * m.glide, y: v.y * m.fall - m.gravity, z: v.z * m.glide }
+        e.velocity = mc.Vec3 { x: v.x * m.glide, y: v.y * m.fall - (if e.no_gravity { 0.0 } else { m.gravity }), z: v.z * m.glide }
         e.told = e.velocity
     }
 }
@@ -415,7 +418,7 @@ priv fn Server.is_spectator(s: Server, id: EntityId) -> bool { if s.players.get_
 const DEGREES: f64 = 57.29577951308232
 
 /// Shots count their angles the other way around than what walks.
-priv fn heading(at: mc.Vec3, v: mc.Vec3) -> mc.Pos {
+fn heading(at: mc.Vec3, v: mc.Vec3) -> mc.Pos {
     mc.Pos { at, yaw: (std.f64.atan2(v.x, v.z) * DEGREES).to_f32(), pitch: (std.f64.atan2(v.y, flat(v)) * DEGREES).to_f32() }
 }
 
@@ -443,12 +446,12 @@ pub fn Server.shoot(mut s: Server, id: EntityId, to: mc.Vec3, speed: f64 = 1.6, 
 /// Random numbers that are the same when a game is run again.
 fn Server.dice(s: Server, id: EntityId) -> std.rand.Rng { std.rand.seeded(s.ticks.wrapping_mul(0x9e3779b97f4a7c15) ^ id.raw.to_u64()) }
 
-/// Shows a move of something that isn't a player and stays in its chunk, which is nearly every move there
+/// Shows a move of something that isn't a player, is for everyone to see, and stays in its chunk, which is nearly every move there
 /// is. False if it was neither.
 fn Server.glide(mut s: Server, id: EntityId) -> bool {
     let .Some(e) = s.entities.get_view(id) else { return true }
     let at = e.pos.at.block().chunk()
-    if e.kind == mc.entity.PLAYER || e.seen.at.block().chunk() != at { return false }
+    if e.kind == mc.entity.PLAYER || !(e.audience is .Everyone) || e.seen.at.block().chunk() != at { return false }
     let u = Update.Move { entity: id, from: e.seen, to: e.pos, on_ground: e.on_ground }
     let pos = e.pos
     if s.worlds.get_view(e.world) is .Some(w) && w.chunks.get_view(at) is .Some(c) && !c.viewers.is_empty() {

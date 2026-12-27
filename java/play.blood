@@ -8,14 +8,36 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .MovePlayerRot(m) => l.moved(mut s, id, .None, .Some((m.yaw, m.pitch)), m.flags.on_ground),
         .MovePlayerStatusOnly(m) => l.moved(mut s, id, .None, .None, m.flags.on_ground),
         .AcceptTeleportation(a) => l.teleports = std.num.max(l.teleports, std.num.min(a.teleport, l.sent_teleports)),
-        .PlayerInput(i) => if s.entities.get_view(id) is .Some(e) { s.posed(id, i.input.sneak, e.sprinting) },
-        .PlayerCommand(c) => if c.command is .StartSprinting | .StopSprinting && s.entities.get_view(id) is .Some(e) {
-            s.posed(id, e.sneaking, c.command is .StartSprinting)
+        .PlayerInput(i) => {
+            let k = i.input
+            if s.entities.get_view(id) is .Some(e) { s.posed(id, k.sneak && e.vehicle.is_none(), e.sprinting) }
+            s.pressed(mut g, id, bloodyhell.Keys { forward: k.forward, back: k.backward, left: k.left, right: k.right, jump: k.jump, sneak: k.sneak, sprint: k.sprint })
+        }
+        .PlayerCommand(c) => if s.entities.get_view(id) is .Some(e) {
+            match c.command {
+                .StartSprinting | .StopSprinting => s.posed(id, e.sneaking, c.command is .StartSprinting),
+                .LeaveBed => s.leave_bed(mut g, id),
+                // Asked again in the air, it means to stop.
+                .StartFallFlying => s.wants_glide(mut g, id, !e.gliding),
+                _ => (),
+            }
+        },
+        .PlayerAbilities(a) => s.wants_flight(mut g, id, a.abilities.flying),
+        .MoveVehicle(m) => s.steer(mut g, id, mc.Pos.new(m.x, m.y, m.z, m.yaw, m.pitch)),
+        .Attack(a) => s.attack(mut g, id, entity(a.entity)),
+        .Interact(i) => s.interact(mut g, id, entity(i.entity), hand(i.hand), .Some(mc.Vec3.new(i.at.x, i.at.y, i.at.z))),
+        .ClientCommand(c) => if c.command is .Respawn { s.respawn(mut g, id) },
+        .KeepAlive(k) => if l.asked != 0 && k.id == (l.age - l.age % KEEP_ALIVE).to_i64() {
+            s.measured(id, ((std.perf.now_ns() - l.asked) / 1_000_000).to_u32())
+            l.asked = 0
         },
         .ClientInformation(c) => {
             l.view = c.info.view_distance.to_i32()
             l.resized = true
+            s.prefer(mut g, id, settings(c.info))
         }
+        .ConfigurationAcknowledged(_) => if s.players.get_view(id) is .Some(p) && p.suspended { l.configure() },
+        .CustomPayload(c) => { let _ = g.on(mut s, .Message { player: id, channel: c.channel.clone(), data: c.data.clone() }) }
         .Punch(_) => s.swing(id),
         .SetCarriedItem(c) => s.hold(id, c.slot.to_u16().to_u32()),
         .Chat(c) => s.chat(mut g, id, c.message),
@@ -32,6 +54,8 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
                 }
                 .Finish => s.dig(mut g, id, at),
                 .Cancel => s.stop_digging(id),
+                .ReleaseItem => s.release(mut g, id),
+                .CancelUse => { let _ = s.stop_using(id) }
                 _ => (),
             }
             l.held_action(mut s, mut g, id, a.action)
@@ -43,7 +67,10 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
             if s.players.get_view(id) is .Some(p) { l.window.dirty.push(.Own(p.held)) }
             l.done = std.num.max(l.done, u.sequence)
         }
-        .UseItem(u) => l.done = std.num.max(l.done, u.sequence),
+        .UseItem(u) => {
+            s.use_item(mut g, id, hand(u.hand))
+            l.done = std.num.max(l.done, u.sequence)
+        }
         .SetCreativeModeSlot(c) => l.create(mut s, mut g, id, c),
         .ContainerClick(c) => l.click(mut s, mut g, id, c),
         .ContainerClose(_) => {
@@ -62,7 +89,6 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
         .SelectTrade(t) => s.input(mut g, id, .Trade { index: t.trade }),
         .SetBeacon(b) => s.input(mut g, id, .Beacon { primary: effect(b.primary), secondary: effect(b.secondary) }),
         .BundleItemSelected(b) => l.window.picked = if b.item >= 0 && l.window.spot(b.slot) is .Some(at) { .Some((at, b.item.to_u32())) } else { .None },
-        .KeepAlive(k) => l.kept(mut s, id, k.id),
         .ResourcePack(p) => s.pack_answered(mut g, id, p.id, match p.status {
             .Accepted => .Accepted, .Declined => .Declined, .Downloaded => .Downloaded, .Loaded => .Loaded, .Discarded => .Removed,
             .FailedDownload | .InvalidUrl | .FailedReload => .Failed,
@@ -72,18 +98,23 @@ fn play<G: bloodyhell.Game + Tap>(mut l: Link, mut s: bloodyhell.Server, mut g: 
     }
 }
 
-/// The answer to a keep alive, whose id is the turn it was sent in.
-priv fn Link.kept(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, sent: i64) {
-    if sent < 0 || sent > l.age.to_i64() { return }
-    let latency = (l.age - sent.to_u32()) * 50
-    if s.players.get_view(id) is .Some(p) && p.listing.latency != latency { s.edit_listing(id) { x => x.latency = latency } }
-}
-
 priv fn Link.moved(l: Link, mut s: bloodyhell.Server, id: bloodyhell.EntityId, at: Option<mc.Vec3>, look: Option<(f32, f32)>, on_ground: bool) {
     if l.teleports != l.sent_teleports { return }
     let .Some(e) = s.entities.get_view(id) else { return }
     let (yaw, pitch) = look ?? (e.pos.yaw, e.pos.pitch)
     s.moved(id, mc.Pos { at: at ?? e.pos.at, yaw, pitch }, on_ground)
+}
+
+/// Clients can send any number, but no entity has 0.
+priv fn entity(id: i32) -> bloodyhell.EntityId { bloodyhell.EntityId { raw: std.num.max(id, 0).to_u32() } }
+
+priv fn hand(h: java.wire.Hand) -> bloodyhell.Hand { if h is .Main { .Main } else { .Off } }
+
+fn settings(i: java.wire.ClientInfo) -> bloodyhell.Settings {
+    let k = i.skin
+    let parts: u8 = 0
+    for (on, bit) in [(k.cape, 1u8), (k.jacket, 2), (k.left_sleeve, 4), (k.right_sleeve, 8), (k.left_pants, 16), (k.right_pants, 32), (k.hat, 64)] { if on { parts |= bit } }
+    bloodyhell.Settings { language: if i.locale.len() <= 16 { i.locale.clone() } else { "en_us" }, left_handed: i.main_hand is .Left, skin_parts: parts }
 }
 
 priv fn face(f: java.wire.Face) -> mc.Face {

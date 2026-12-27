@@ -1,19 +1,16 @@
-/// A world of vanilla's, played by both editions and saved back. `WORLD=~/.minecraft/saves/Home just dev saved`
+/// A world of vanilla's, played by both editions and saved back. Its folder is the argument.
 namespace saved
 
 pub struct Game {
     world: bloodyhell.WorldId
-    store: anvil.Store
+    file: anvil.File
     spawn: mc.Pos
-}
-
-/// Everything that outlives a turn.
-pub struct App {
-    pub server: bloodyhell.Server
-    pub game: Game
-    pub java: java.Front
-    pub bedrock: bedrock.Front
-    pub over: bool = false
+    /// What lives in the loaded chunks, as it was saved: this game doesn't bring it to life, but shouldn't lose it.
+    living: Map<mc.ChunkPos, Vec<mc.Nbt>> = Map.new()
+    /// When to look for changes, or try again after the disk refused.
+    next: u64 = 0
+    trouble: Vec<str> = []
+    over: bool = false
 }
 
 impl java.Tap for Game {}
@@ -31,10 +28,10 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
             s.spawn(player, g.world, g.spawn)
             s.set_slot(player, 0, bloodyhell.Stack { item: mc.item.OAK_STAIRS, count: 64 })
         }
-        .NeedChunk { at, .. } => g.store.want(at),
-        .Unload { at, .. } => g.store.keep(s, at),
-        .Command { line, .. } => if line == "save" {
-            g.store.keep_all(s)
+        .NeedChunk { world, at } => if g.file.has(at) { g.file.want(at) } else { s.set_chunk(world, at, bloodyhell.Chunk.blank()) },
+        .Unload { at, .. } => if s.chunk(g.world, at) is .Some(c) && c.edited() { g.keep(s, at) },
+        .Command { line, .. } => if line == "stop" {
+            g.over = true
             return .Deny
         },
         _ => (),
@@ -42,72 +39,62 @@ fn Game.happened(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> 
     .Allow
 }
 
-fn open(world: str) -> App needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError, anvil.Error } {
-    let level = anvil.read_level(world)?
-    let server = bloodyhell.Server.new()
-    let w = server.add_world(bloodyhell.World { light: true, joins: true, keep_edited: false, time: level.time })
-    if level.raining { server.set_weather(w, 1.0) }
-    let store = anvil.Store { world: w, dir: "${anvil.folder(world, "overworld")?}/region" }
-    let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25676) })?
-    let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25677), identity: [1; 48] })?
-    App { server, game: Game { world: w, store, spawn: level.spawn }, java, bedrock }
+/// Hands a chunk to the file.
+fn Game.keep(mut g: Game, s: bloodyhell.Server, at: mc.ChunkPos) {
+    let .Some(c) = s.chunk(g.world, at) else { return }
+    if (try g.file.put(at, anvil.Stored { chunk: c.to_owned(), entities: g.living.get_cloned(at) ?? [] })) is .Err(e) { g.trouble.push("$e") }
 }
 
-/// Says why it can't.
-fn start() -> Option<App> needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let world = std.sys.Env.var_non_empty("WORLD") ?? "world"
-    try { .Some(open(world)?) } catch {
-        std.sys.IoError { path, kind } => {
-            std.sys.Stdio.eprintln("saved: $path: ${kind.message()}")
-            .None
-        }
-        e => {
-            std.sys.Stdio.eprintln("saved: $world: $e")
-            .None
+/// Brings what players wait for and saves a little, once a turn.
+fn Game.files(mut g: Game, mut s: bloodyhell.Server) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    for l in g.file.load(anvil.keep) {
+        match l.found {
+            .Ok(.Some(c)) => {
+                s.set_chunk(g.world, l.at, c.chunk.clone())
+                if !c.entities.is_empty() { g.living.insert(l.at, c.entities.clone()) }
+            }
+            // Vanilla has only begun to make it.
+            .Ok(.None) | .Err(.Unfinished) => s.set_chunk(g.world, l.at, bloodyhell.Chunk.blank()),
+            // It stays missing, or the next change would replace what may still be rescued.
+            .Err(e) => g.trouble.push("${l.at.x} ${l.at.z}: $e"),
         }
     }
-}
-
-fn App.turn(mut a: App) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
-    a.java.receive(mut a.server, mut a.game)
-    a.bedrock.receive(mut a.server, mut a.game)
-    a.server.tick(mut a.game)
-    if a.server.ticks % 6000 == 0 { a.game.store.keep_all(a.server) }
-    for why in a.game.store.sync(mut a.server, anvil.same, { _ => bloodyhell.Chunk.blank() }) { std.sys.Stdio.eprintln("saved: $why") }
-    a.java.flush(a.server, mut a.game)
-    a.bedrock.flush(a.server, mut a.game)
-    a.server.clear()
-    std.sys.Clock.sleep(a.server.rest())
-}
-
-pub fn main() {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(app) = start() else { return }
-        while !app.over { app.turn() }
+    if s.ticks >= g.next {
+        if s.ticks % 100 == 0 { for at in s.take_edited(g.world) { g.keep(s, at) } }
+        let _ = g.file.work() catch { e => {
+            g.trouble.push("$e")
+            g.next = s.ticks + 100
+            false
+        } }
     }
+    for t in std.mem.take(mut g.trouble) { std.sys.Stdio.eprintln("saved: $t") }
 }
 
-/// How the live reload host drives the same game. See `dev/host.blood`.
-@export("bloodyhell_turn")
-pub fn turn(app: u64, op: u64) -> u64 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        if op == 0 {
-            let .Some(a) = start() else { return 0 }
-            return std.hot.box_new(a)
+pub fn main() fails { std.sys.IoError, anvil.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let folder = if args.is_empty() { "world" } else { args[0].clone() }
+        let level = anvil.read_level(folder)?
+        let server = bloodyhell.Server.new()
+        let world = server.add_world(bloodyhell.World { light: true, joins: true, keep_edited: false, time: level.time })
+        if level.raining { server.set_weather(world, 1.0) }
+        let file = anvil.open(anvil.folder(folder, "overworld")?, server, world)?
+        let game = Game { world, file, spawn: level.spawn }
+        let java = java.open(java.Options { at: std.sys.SocketAddr.localhost(25676) })?
+        let bedrock = bedrock.open(bedrock.Options { at: std.sys.SocketAddr.localhost(25677), identity: [1; 48] })?
+        while !game.over {
+            java.receive(mut server, mut game)
+            bedrock.receive(mut server, mut game)
+            server.tick(mut game)
+            game.files(mut server)
+            java.flush(server, mut game)
+            bedrock.flush(server, mut game)
+            server.clear()
+            bedrock.rest(server.rest())
         }
-        let .Claimed(a) = std.hot.try_box_claim<App>(app) else { return 0 }
-        if op == 1 { a.turn() }
-        if op == 2 {
-            a.game.store.keep_all(a.server)
-            for why in a.game.store.sync(mut a.server, anvil.same, { _ => bloodyhell.Chunk.blank() }) { std.sys.Stdio.eprintln("saved: $why") }
-            a.java.close()
-            a.bedrock.close()
-        }
-        std.hot.box_put(app, a)
-        if op == 2 {
-            std.hot.box_drop<App>(app)
-            return 0
-        }
+        for at in server.take_edited(world) { game.keep(server, at) }
+        game.file.save()?
+        java.close()
+        bedrock.close()
     }
-    app
 }

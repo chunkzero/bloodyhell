@@ -4,31 +4,31 @@ namespace anvil
 pub struct Polar {
     pub min_y: i32
     pub sections: u32
-    pub chunks: Vec<(mc.ChunkPos, bloodyhell.Chunk)>
-    /// What the program that wrote it kept with the world. The same of a chunk is in its `data`.
+    pub chunks: Vec<(mc.ChunkPos, Stored)>
+    /// What the program that wrote it kept with the world. That of a chunk is in its `data`, and entities, if it has them.
     pub data: Vec<u8>
 }
 
-/// Version 7 and 8, which differ in how fine biomes are. `rename` and `biomes` are those of `to_chunk` and `Shape`; `most`
+/// Version 7 and 8, which differ in how fine biomes are. `upgrade` is that of `File.load`, `s` has your biomes, and `most`
 /// is how many bytes it may unpack to.
-pub fn read_polar(file: [u8], rename: fn(str) -> str, biomes: Vec<str> = [], most: u64 = 268_435_456) -> Polar fails { Error } {
+pub fn read_polar(file: [u8], s: bloodyhell.Server, upgrade: fn(u32, Name) -> Name, most: u64 = 268_435_456) -> Polar fails { Error } {
     let r = std.bytes.Reader.new(file)
-    if r.u32_be() != .Some(0x506f6c72) { fail .Broken("not a Polar file") }
+    if r.u32_be() != .Some(0x506f6c72) { fail Error.Damaged { what: "not a Polar file" } }
     let version = (r.u16_be() ?? 0).to_i32()
-    if version != 7 && version != 8 { fail .Version(version) }
+    if version != 7 && version != 8 { fail Error.Version { version } }
     let made = mc.get_varint(mut r) ?? 0
-    if made > VERSION { fail .Version(made) }
+    if made < 0 || made.to_i64() > mc.data.VERSION.to_i64() { fail Error.Version { version: made } }
     let how = r.u8() ?? 255
     let size = (mc.get_varint(mut r) ?? -1).to_i64()
-    if size < 0 || size.to_u64() > most { fail .Broken("too long") }
+    if size < 0 || size.to_u64() > most { fail Error.Damaged { what: "too long" } }
     let rest = r.take(r.remaining()) ?? []
     let plain = match how {
         0 => std.slice.to_vec(rest),
-        1 => std.compress.zstd.decompress(rest, size.to_u64()) catch { _ => fail .Broken("bad zstd data") },
-        _ => fail .Compression(how),
+        1 => std.compress.zstd.decompress(rest, size.to_u64()) catch { _ => fail Error.Damaged { what: "bad zstd data" } },
+        _ => fail Error.Compression { id: how },
     }
     let r = std.bytes.Reader.new(plain)
-    (world(mut r, most / 64, Names { shape: Shape { biomes: biomes.clone() }, rename })?) ?? fail .Broken("cut off or damaged")
+    (world(mut r, most / 64, Names { version: made.to_u32(), upgrade, biomes: [b.name.clone() for b in s.biomes] })?) ?? fail Error.Damaged { what: "cut off or damaged" }
 }
 
 /// An empty section is a byte in the file and much more in memory, so there can only be so many.
@@ -40,7 +40,8 @@ priv fn world(mut r: std.bytes.Reader, sections: u64, move names: Names) -> Opti
     if n.to_i64() * w.sections.to_i64() > sections.to_i64() { return .None }
     for _ in 0..mc.get_count(r, n.to_i64())? {
         let at = mc.ChunkPos { x: mc.get_varint(mut r)?, z: mc.get_varint(mut r)? }
-        w.chunks.push((at, (column(mut r, mut names, w.min_y, w.sections)?)?))
+        let chunk = (column(mut r, mut names, w.min_y, w.sections)?)?
+        w.chunks.push((at, Stored { chunk, lit: !chunk.light.is_empty(), version: names.version }))
     }
     .Some(w)
 }
@@ -75,11 +76,11 @@ priv fn column(mut r: std.bytes.Reader, mut names: Names, min_y: i32, sections: 
             continue
         }
         let ids: Vec<u16> = []
-        for name in strings(mut r)? { ids.push(names.block(name)?) }
+        for name in strings(mut r)? { ids.push(names.id(Name.parse(.Block, name))?) }
         let data = if ids.len() > 1 { longs(mut r)? } else { [] }
         c.sections[i] = bloodyhell.Section.of(spread(ids, data, 1)?)
         let ids: Vec<u16> = []
-        for name in strings(mut r)? { ids.push(names.biome(name)?) }
+        for name in strings(mut r)? { ids.push(names.id(Name.parse(.Biome, name))?) }
         let data = if ids.len() > 1 { longs(mut r)? } else { [] }
         c.sections[i].set_biomes(spread(ids, data, 1)?)
         glow.push(cells(mut r)?)

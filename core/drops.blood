@@ -1,0 +1,69 @@
+/// Things that lie or fly around: items, experience and projectiles.
+namespace bloodyhell
+
+/// Drops an item. `collect` doesn't pick it up in its first half second.
+pub fn Server.drop_item(mut s: Server, world: WorldId, at: mc.Vec3, stack: Stack, velocity: mc.Vec3 = mc.Vec3 {}) -> EntityId {
+    s.add_moving(mc.entity.ITEM, world, mc.Pos { at }, velocity, [.Item(stack.clone())])
+}
+
+pub fn Server.drop_experience(mut s: Server, world: WorldId, at: mc.Vec3, points: u16) -> EntityId {
+    s.add_moving(mc.entity.EXPERIENCE_ORB, world, mc.Pos { at }, mc.Vec3 {}, [.Experience(points.to_i32())])
+}
+
+/// Lets something fly from an entity's eyes the way it looks, for `Event.Hit` to tell what it meets. An arrow
+/// from a full bow has a speed of 3 blocks per tick, a snowball 1.5. To aim at a place, use `shoot`.
+pub fn Server.launch(mut s: Server, by: EntityId, kind: mc.EntityKind, speed: f64) -> Option<EntityId> {
+    let e = s.entities.get_view(by)?
+    let (world, v, eyes) = (e.world, e.pos.direction().scale(speed), e.eyes())
+    let at = mc.Vec3 { y: eyes.y - 0.1, ..eyes }
+    let motion = Motion { shot: true, ..Motion.of(kind) }
+    let pos = heading(at, v)
+    .Some(s.add_whole(Entity { id: EntityId { raw: 0 }, kind, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity: v, told: v, motion: .Some(motion), owner: .Some(by) }))
+}
+
+priv fn Server.add_moving(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, velocity: mc.Vec3, move details: Vec<Detail>) -> EntityId {
+    s.add_whole(Entity { id: EntityId { raw: 0 }, kind, uuid: std.Uuid.nil(), world, pos, seen: pos, velocity, told: velocity, motion: .Some(Motion.of(kind)), details })
+}
+
+pub fn Entity.stack(e: Entity) -> Stack {
+    for d in e.details { if d is .Item(x) { return x.clone() } }
+    Stack {}
+}
+
+/// Lets players pick up the items and experience next to them, as far as the game doesn't deny `.Pickup`.
+/// Call it every tick if you want that.
+pub fn Server.collect<G: Game>(mut s: Server, mut g: G) {
+    for id in s.everyone() {
+        let .Some(e) = s.entities.get_view(id) else { continue }
+        if e.life.dead || (s.players.get_view(id) is .Some(p) && p.mode is .Spectator) { continue }
+        for found in s.near(e.world, e.pos.at, 1.5) {
+            let .Some(x) = s.entities.get_view(found) else { continue }
+            let (stack, orb) = (x.stack(), x.kind == mc.entity.EXPERIENCE_ORB)
+            if (x.kind != mc.entity.ITEM && !orb) || !x.audience.includes(id) || s.ticks < x.born + 10 { continue }
+            let points = 0i32
+            for d in x.details { if d is .Experience(n) { points = n } }
+            if g.on(mut s, .Pickup { player: id, entity: found, item: stack.clone() }) is .Deny || !s.entities.contains(found) { continue }
+            let left = if orb { Stack {} } else { stack.counted(stack.count - s.give(.Player(id), stack, stack.count.to_u32()).to_u8()) }
+            if !orb && left == stack { continue }
+            if orb { s.give_experience(id, std.num.max(points, 0).to_u32()) }
+            s.post(s.viewers(found), .Taken { entity: found, by: id, count: if orb { 1 } else { stack.count - left.count } })
+            if left.is_empty() { s.remove_entity(found) } else { let _ = s.set_detail(found, .Item(left)) }
+        }
+    }
+}
+
+/// Puts equal items that lie together into one. Call it now and then if you want that.
+pub fn Server.merge_items(mut s: Server) {
+    for id in s.of_kind(mc.entity.ITEM) {
+        let .Some(e) = s.entities.get_view(id) else { continue }
+        for other in s.near(e.world, e.pos.at, 0.75) {
+            let .Some(a) = s.entities.get_view(id) else { break }
+            let .Some(b) = s.entities.get_view(other) else { continue }
+            let (x, y) = (a.stack(), b.stack())
+            let together = x.count.to_u32() + y.count.to_u32()
+            if other == id || b.kind != mc.entity.ITEM || !x.matches(y) || together > x.limit().to_u32() { continue }
+            s.remove_entity(other)
+            let _ = s.set_detail(id, .Item(x.counted(together.to_u8())))
+        }
+    }
+}
