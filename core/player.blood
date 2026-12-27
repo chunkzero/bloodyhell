@@ -1,0 +1,206 @@
+namespace bloodyhell
+
+@derive(Copy, Eq)
+pub enum GameMode { Survival, Creative, Adventure, Spectator }
+
+pub struct Player {
+    pub id: EntityId
+    pub edition: Edition
+    pub name: str
+    pub uuid: std.Uuid
+    /// What they get to see this turn, as places in `Server.updates`.
+    pub mail: Vec<u32> = []
+    pub mode: GameMode = .Survival
+    /// 0 to 8 are the hotbar, up to 35 the rest, then boots to helmet, then the off hand.
+    pub slots: Vec<Stack>
+    pub held: u32 = 0
+    /// How far they see, in chunks.
+    pub view: i32 = 8
+    /// Chunks they have yet to get, the nearest last.
+    queue: Vec<mc.ChunkPos> = []
+    center: mc.ChunkPos = mc.ChunkPos { x: 0, z: 0 }
+}
+
+pub const SLOTS: u64 = 41
+
+/// How many chunks a player gets each tick.
+const CHUNK_RATE: u64 = 12
+
+@derive(Copy, Eq)
+pub struct Stack { pub item: mc.Item = mc.item.AIR, pub count: u8 = 0 }
+
+pub fn Stack.is_empty(s: Stack) -> bool { s.count == 0 || s.item == mc.item.AIR }
+
+/// Front ends call this when someone has logged in. `None` means they were refused.
+pub fn Server.join<G: Game>(mut s: Server, mut g: G, edition: Edition, name: str, uuid: std.Uuid) -> Option<EntityId> {
+    let id = EntityId { raw: s.next }
+    s.next += 1
+    s.players.insert(id, Player { id, edition, name: name.clone(), uuid, slots: Vec.filled(SLOTS, Stack {}) })
+    if g.on(mut s, .Join { player: id }) is .Deny || !s.entities.contains(id) {
+        s.leave(mut g, id)
+        return .None
+    }
+    .Some(id)
+}
+
+/// Front ends call this when a connection is gone.
+pub fn Server.leave<G: Game>(mut s: Server, mut g: G, id: EntityId) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let uuid = p.uuid
+    if s.entities.contains(id) {
+        let _ = g.on(mut s, .Quit { player: id })
+        s.forget_view(id)
+        s.remove_entity(id)
+        s.post(s.everyone(), .ListRemove { player: id, uuid })
+    }
+    let _ = s.players.remove(id)
+}
+
+/// Puts a player into a world: once when they join, and again to change worlds.
+pub fn Server.spawn(mut s: Server, id: EntityId, world: WorldId, at: mc.Pos) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let uuid = p.uuid
+    let first = !s.entities.contains(id)
+    if first {
+        for other in s.everyone() { if s.entities.contains(other) { s.post([id], .ListAdd { player: other }) } }
+    } else {
+        s.forget_view(id)
+        s.remove_entity(id)
+    }
+    s.post([id], .Enter { world, at })
+    if first { s.post(s.everyone(), .ListAdd { player: id }) }
+    s.insert_entity(Entity { id, kind: mc.entity.PLAYER, uuid, world, pos: at, seen: at })
+    s.look_from(id, at.at.block().chunk())
+}
+
+pub fn Server.say(mut s: Server, to: [EntityId], text: mc.Text) { s.post(to, .Say { text: text.clone() }) }
+
+/// The player is told why, and the front end then ends the connection.
+pub fn Server.kick(mut s: Server, id: EntityId, why: mc.Text) { s.post([id], .Kick { why: why.clone() }) }
+
+pub fn Server.set_mode(mut s: Server, id: EntityId, mode: GameMode) {
+    let _ = s.players.modify(id) { p => p.mode = mode }
+    s.post([id], .Mode { mode })
+}
+
+pub fn Server.set_slot(mut s: Server, id: EntityId, index: u32, stack: Stack) {
+    if index.to_u64() >= SLOTS { return }
+    let worn = index >= 36
+    let _ = s.players.modify(id) { p =>
+        p.slots[index] = stack
+        worn = worn || p.held == index
+    }
+    s.post([id], .Slot { index })
+    if worn { s.post(s.viewers(id), .Worn { entity: id }) }
+}
+
+pub fn Player.holding(p: Player) -> Stack { p.slots[p.held] }
+
+/// Starts over with the chunks around a new center: far ones go, missing ones are queued.
+fn Server.look_from(mut s: Server, id: EntityId, center: mc.ChunkPos) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let world = e.world
+    let .Some(p) = s.players.get_view(id) else { return }
+    let (old, view) = (p.center, p.view)
+    let queue: Vec<mc.ChunkPos> = []
+    if s.worlds.get_view(world) is .Some(w) {
+        for x in -view..=view { for z in -view..=view {
+            let at = mc.ChunkPos { x: center.x + x, z: center.z + z }
+            let has = if w.chunks.get_view(at) is .Some(c) { c.viewers.contains(id) } else { false }
+            if !has { queue.push(at) }
+        } }
+    }
+    queue.sort_by { a, b => b.distance(center).cmp(a.distance(center)) }
+    let _ = s.players.modify(id) { p =>
+        p.center = center
+        p.queue = std.mem.take(mut queue)
+    }
+    s.post([id], .Center { at: center })
+    if old != center {
+        for x in -view..=view { for z in -view..=view {
+            let at = mc.ChunkPos { x: old.x + x, z: old.z + z }
+            if at.distance(center) > view { s.unwatch(id, world, at) }
+        } }
+    }
+}
+
+/// Stops showing a chunk and what is in it.
+priv fn Server.unwatch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPos) {
+    let hidden: Vec<EntityId> = []
+    let had = false
+    let _ = s.worlds.modify(world) { w =>
+        let _ = w.chunks.modify(at) { c =>
+            had = c.viewers.contains(id)
+            if had {
+                c.viewers.retain { v => v != id }
+                hidden = c.entities.clone()
+            }
+        }
+    }
+    if !had { return }
+    for e in hidden { if e != id { s.post([id], .Hide { entity: e }) } }
+    s.post([id], .DropChunk { at })
+}
+
+fn Server.forget_view(mut s: Server, id: EntityId) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    let world = e.world
+    let .Some(p) = s.players.get_view(id) else { return }
+    let (center, view) = (p.center, p.view)
+    for x in -view..=view { for z in -view..=view { s.unwatch(id, world, mc.ChunkPos { x: center.x + x, z: center.z + z }) } }
+}
+
+/// Gives each player the next chunks they are missing, and asks the game for those nobody loaded.
+fn Server.stream<G: Game>(mut s: Server, mut g: G) {
+    for id in s.everyone() {
+        let .Some(e) = s.entities.get_view(id) else { continue }
+        let (world, here) = (e.world, e.seen.at.block().chunk())
+        let .Some(p) = s.players.get_view(id) else { continue }
+        if p.center != here { s.look_from(id, here) }
+        let queue: Vec<mc.ChunkPos> = []
+        let _ = s.players.modify(id) { p => queue = std.mem.take(mut p.queue) }
+        let given: u64 = 0
+        let later: Vec<mc.ChunkPos> = []
+        while given < CHUNK_RATE && queue.try_pop() is .Some(at) {
+            if s.needs_asking(world, at) { let _ = g.on(mut s, .NeedChunk { world, at }) }
+            if s.watch(id, world, at) { given += 1 } else { later.push(at) }
+        }
+        later.reverse()
+        queue.append_move(later)
+        let _ = s.players.modify(id) { p => p.queue = std.mem.take(mut queue) }
+    }
+}
+
+priv fn Server.needs_asking(mut s: Server, world: WorldId, at: mc.ChunkPos) -> bool {
+    let ask = false
+    let _ = s.worlds.modify(world) { w =>
+        let i = w.chunks.ensure(at, Chunk {})
+        w.chunks.with_value_mut(i) { c =>
+            ask = c.sections.is_empty() && !c.asked
+            c.asked = true
+        }
+    }
+    ask
+}
+
+/// Shows a chunk and what is in it. False if it isn't loaded.
+priv fn Server.watch(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPos) -> bool {
+    let found = false
+    let inside: Vec<EntityId> = []
+    let _ = s.worlds.modify(world) { w =>
+        let _ = w.chunks.modify(at) { c =>
+            found = !c.sections.is_empty()
+            if found {
+                c.viewers.push(id)
+                inside = c.entities.clone()
+            }
+        }
+    }
+    if !found { return false }
+    s.post([id], .Chunk { world, at })
+    for e in inside {
+        if e == id { continue }
+        if s.entities.get_view(e) is .Some(x) { s.post([id], .Show { entity: e, at: x.seen }) }
+    }
+    true
+}

@@ -1,0 +1,120 @@
+namespace bloodyhell.tests
+
+/// A flat room that refuses whatever `deny` names.
+struct Room { world: bloodyhell.WorldId, deny: str, asked: u64 }
+
+impl bloodyhell.Game for Room {
+    fn on(mut g: Room, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        let what = ""
+        match e {
+            .Join { player } => s.spawn(player, g.world, mc.Pos.new(0.5, 1.0, 0.5)),
+            .NeedChunk { world, at } => {
+                g.asked += 1
+                let c = bloodyhell.World {}.blank()
+                for x in 0..16i32 { for z in 0..16i32 { c.set(x, 64, z, mc.block.STONE) } }
+                s.set_chunk(world, at, c)
+            }
+            .Break { .. } => what = "break",
+            .Move { .. } => what = "move",
+            _ => (),
+        }
+        if !what.is_empty() && what == g.deny { .Deny } else { .Allow }
+    }
+}
+
+// Not a player, so a failed join fails the checks after it.
+const NOBODY: bloodyhell.EntityId = bloodyhell.EntityId { raw: 0 }
+
+priv fn start(mut s: bloodyhell.Server) -> Room {
+    let world = s.add_world(bloodyhell.World {})
+    Room { world, deny: "", asked: 0 }
+}
+
+/// The names of what a player was sent this turn.
+priv fn seen(s: bloodyhell.Server, id: bloodyhell.EntityId) -> Vec<str> {
+    let .Some(p) = s.players.get_view(id) else { return [] }
+    [match s.updates[i] {
+        .Enter { .. } => "enter", .Teleport { .. } => "teleport", .Chunk { .. } => "chunk", .DropChunk { .. } => "drop",
+        .Center { .. } => "center", .Block { block, .. } => block.name(), .Say { text } => text.to_plain(),
+        .ListAdd { .. } => "list", .ListRemove { .. } => "unlist", .Show { .. } => "show", .Hide { .. } => "hide",
+        .Move { .. } => "move", .Look { .. } => "look", _ => "other",
+    } for i in p.mail]
+}
+
+/// Runs turns until everyone has all their chunks.
+priv fn load(mut s: bloodyhell.Server, mut g: Room) {
+    for _ in 0..40u64 {
+        s.tick(mut g)
+        s.clear()
+    }
+}
+
+test "players see each other join, move between chunks and leave" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
+    load(mut s, mut g)
+    assert g.asked == 17 * 17
+    let b = s.join(mut g, .Bedrock, "b", std.Uuid.nil()) ?? NOBODY
+    assert seen(s, a) == ["list", "show"]
+    assert seen(s, b).slice(0, 3) == ["list", "enter", "list"]
+    load(mut s, mut g)
+    s.moved(b, mc.Pos.new(3.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    assert seen(s, a) == ["move"] && seen(s, b).is_empty()
+    s.clear()
+    s.moved(b, mc.Pos.new(200.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    assert seen(s, a) == ["hide"]
+    assert seen(s, b).count { x => x == "hide" } == 1 && seen(s, b).count { x => x == "drop" } == 12 * 17
+    s.clear()
+    s.moved(b, mc.Pos.new(1.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    assert seen(s, a) == ["show"]
+    s.clear()
+    s.leave(mut g, b)
+    assert seen(s, a) == ["hide", "unlist"]
+}
+
+test "breaking and placing reach both, and a refusal only the one who tried" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
+    let b = s.join(mut g, .Bedrock, "b", std.Uuid.nil()) ?? NOBODY
+    load(mut s, mut g)
+    let floor = mc.BlockPos.new(2, 0, 2)
+    s.dig(mut g, a, floor)
+    assert s.block(g.world, floor).is_air()
+    assert seen(s, b) == ["air"]
+    s.clear()
+    s.set_slot(a, 0, bloodyhell.Stack { item: mc.item.OAK_PLANKS, count: 1 })
+    s.clear()
+    s.use_block(mut g, a, mc.BlockPos.new(3, 0, 2), .Up)
+    assert s.block(g.world, mc.BlockPos.new(3, 1, 2)) == mc.block.OAK_PLANKS
+    assert seen(s, b) == ["oak_planks", "other"]
+    s.clear()
+    s.use_block(mut g, a, mc.BlockPos.new(4, 0, 2), .Up)
+    assert s.block(g.world, mc.BlockPos.new(4, 1, 2)).is_air()
+    s.clear()
+    g.deny = "break"
+    s.dig(mut g, a, mc.BlockPos.new(3, 0, 2))
+    assert seen(s, a) == ["stone"] && seen(s, b).is_empty()
+    s.clear()
+    s.dig(mut g, a, mc.BlockPos.new(2147483647, -2147483648, 90))
+    s.dig(mut g, a, mc.BlockPos.new(90, 0, 90))
+    assert seen(s, a).is_empty()
+}
+
+test "a refused step puts the player back" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s)
+    let a = s.join(mut g, .Java, "a", std.Uuid.nil()) ?? NOBODY
+    load(mut s, mut g)
+    g.deny = "move"
+    s.moved(a, mc.Pos.new(5.0, 1.0, 0.5), true)
+    s.tick(mut g)
+    assert seen(s, a) == ["teleport"]
+    s.moved(a, mc.Pos.new(0.0 / 0.0, 1.0, 0.5), true)
+    let e = s.entities.get(a)?
+    assert e.pos == mc.Pos.new(0.5, 1.0, 0.5)
+}

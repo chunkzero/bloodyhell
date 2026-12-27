@@ -1,0 +1,106 @@
+namespace bloodyhell
+
+pub struct Entity {
+    pub id: EntityId
+    pub kind: mc.EntityKind
+    pub uuid: std.Uuid
+    pub world: WorldId
+    pub pos: mc.Pos
+    pub on_ground: bool = false
+    pub sneaking: bool = false
+    pub sprinting: bool = false
+    pub on_fire: bool = false
+    pub invisible: bool = false
+    pub glowing: bool = false
+    /// Shown above it. A player's own name is shown without this.
+    pub name: Option<mc.Text> = .None
+    /// Where players last saw it.
+    seen: mc.Pos
+}
+
+/// Adds an entity to a world and shows it to whoever is near.
+pub fn Server.add_entity(mut s: Server, kind: mc.EntityKind, world: WorldId, pos: mc.Pos, uuid: std.Uuid = std.Uuid.nil()) -> EntityId {
+    let id = EntityId { raw: s.next }
+    s.next += 1
+    s.insert_entity(Entity { id, kind, uuid, world, pos, seen: pos })
+    id
+}
+
+fn Server.insert_entity(mut s: Server, move e: Entity) {
+    let (id, world, pos) = (e.id, e.world, e.pos)
+    s.entities.insert(id, e)
+    s.file(id, world, pos.at.block().chunk(), true)
+    s.post(s.viewers(id), .Show { entity: id, at: pos })
+}
+
+pub fn Server.remove_entity(mut s: Server, id: EntityId) {
+    let to = s.viewers(id)
+    let .Some(e) = s.entities.remove(id) else { return }
+    s.file(id, e.world, e.seen.at.block().chunk(), false)
+    s.post(to, .Hide { entity: id })
+}
+
+/// Changes how an entity looks and tells whoever sees it. False if there is no such entity.
+pub fn Server.edit_entity(mut s: Server, id: EntityId, f: (mut Entity) -> ()) -> bool {
+    let found = s.entities.modify(id) { e => f(mut e) }
+    if found { s.post(s.viewers(id), .Look { entity: id }) }
+    found
+}
+
+/// Moves anything, players included, within its world.
+pub fn Server.teleport(mut s: Server, id: EntityId, to: mc.Pos) {
+    let _ = s.entities.modify(id) { e => e.pos = to }
+    s.post([id], .Teleport { at: to })
+}
+
+/// Players who see this entity, not counting itself.
+pub fn Server.viewers(s: Server, id: EntityId) -> Vec<EntityId> {
+    let .Some(e) = s.entities.get_view(id) else { return [] }
+    let .Some(w) = s.worlds.get_view(e.world) else { return [] }
+    let .Some(c) = w.chunks.get_view(e.seen.at.block().chunk()) else { return [] }
+    c.viewers.filter { v => v != id }
+}
+
+/// Players who see this place.
+pub fn Server.watchers(s: Server, world: WorldId, at: mc.BlockPos) -> Vec<EntityId> {
+    let .Some(w) = s.worlds.get_view(world) else { return [] }
+    let .Some(c) = w.chunks.get_view(at.chunk()) else { return [] }
+    c.viewers.clone()
+}
+
+/// Notes that an entity is in a chunk, or no longer is.
+fn Server.file(mut s: Server, id: EntityId, world: WorldId, at: mc.ChunkPos, here: bool) {
+    let _ = s.worlds.modify(world) { w =>
+        let i = w.chunks.ensure(at, Chunk {})
+        w.chunks.with_value_mut(i) { c =>
+            if here { c.entities.push(id) } else { c.entities.retain { e => e != id } }
+        }
+    }
+}
+
+/// Shows the movement of this tick. An entity that changes chunks appears to those who now see it and
+/// disappears for those who no longer do.
+fn Server.settle<G: Game>(mut s: Server, mut g: G) {
+    let moved: Vec<EntityId> = []
+    for e in s.entities.values_view() { if e.pos != e.seen { moved.push(e.id) } }
+    for id in moved {
+        let .Some(e) = s.entities.get_cloned(id) else { continue }
+        if s.players.contains(id) && g.on(mut s, .Move { player: id, from: e.seen, to: e.pos }) is .Deny { s.teleport(id, e.seen) }
+        // The game may have moved it again, or removed it.
+        let .Some(now) = s.entities.get_cloned(id) else { continue }
+        if now.world != e.world || now.pos == e.seen { continue }
+        let (from, to) = (e.seen.at.block().chunk(), now.pos.at.block().chunk())
+        let before = s.viewers(id)
+        let _ = s.entities.modify(id) { x => x.seen = now.pos }
+        if from != to {
+            s.file(id, e.world, from, false)
+            s.file(id, e.world, to, true)
+        }
+        let after = s.viewers(id)
+        s.post(before.filter { v => after.contains(v) }, .Move { entity: id, from: e.seen, to: now.pos, on_ground: now.on_ground })
+        if from != to {
+            s.post(before.filter { v => !after.contains(v) }, .Hide { entity: id })
+            s.post(after.filter { v => !before.contains(v) }, .Show { entity: id, at: now.pos })
+        }
+    }
+}

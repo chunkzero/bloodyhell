@@ -1,0 +1,129 @@
+namespace bloodyhell
+
+@derive(Copy, Eq, Hash)
+pub struct WorldId { pub raw: u32 }
+
+@derive(Copy, Eq)
+pub enum Dimension { Overworld, Nether, End }
+
+pub struct World {
+    pub id: WorldId = WorldId { raw: 0 }
+    pub dimension: Dimension = .Overworld
+    /// The lowest block, a multiple of 16.
+    pub min_y: i32 = -64
+    /// How many sections of 16 blocks there are above it.
+    pub sections: u32 = 24
+    pub biome: str = "plains"
+    /// 0 is sunrise, 6000 noon.
+    pub time: i64 = 6000
+    chunks: Map<mc.ChunkPos, Chunk> = Map.new()
+}
+
+/// A column of blocks, and who is in it or looking at it.
+pub struct Chunk {
+    /// From the bottom up. Empty while the chunk isn't loaded.
+    pub sections: Vec<Section> = []
+    asked: bool = false
+    viewers: Vec<EntityId> = []
+    entities: Vec<EntityId> = []
+}
+
+/// 16 by 16 by 16 blocks. Most sections are all one block, and those take no memory for it.
+pub struct Section {
+    fill: mc.Block
+    /// State ids by y, then z, then x. Empty while every block is `fill`.
+    blocks: Vec<u16> = []
+}
+
+pub fn Section.filled(block: mc.Block) -> Section { Section { fill: block } }
+
+priv fn at(x: i32, y: i32, z: i32) -> u64 { ((y & 15) << 8 | (z & 15) << 4 | (x & 15)).to_u64() }
+
+pub fn Section.get(s: Section, x: i32, y: i32, z: i32) -> mc.Block {
+    if s.blocks.is_empty() { s.fill } else { mc.Block { id: s.blocks[at(x, y, z)] } }
+}
+
+pub fn Section.set(mut s: Section, x: i32, y: i32, z: i32, block: mc.Block) {
+    if s.blocks.is_empty() {
+        if s.fill == block { return }
+        s.blocks = Vec.filled(4096, s.fill.id)
+    }
+    s.blocks[at(x, y, z)] = block.id
+}
+
+/// The one block a section is made of, if it is.
+pub fn Section.uniform(s: Section) -> Option<mc.Block> { if s.blocks.is_empty() { .Some(s.fill) } else { .None } }
+
+/// State ids by y, then z, then x. Empty when the section is `uniform`.
+pub fn Section.ids(s: Section) -> view Vec<u16> from { s } { s.blocks }
+
+/// An empty chunk that fits a world.
+pub fn World.blank(w: World) -> Chunk { Chunk { sections: Vec.from_fn(w.sections.to_u64()) { _ => Section.filled(mc.block.AIR) } } }
+
+pub fn Chunk.set(mut c: Chunk, x: i32, layer: i32, z: i32, block: mc.Block) {
+    if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() { c.sections[(layer >> 4).to_u64()].set(x, layer, z, block) }
+}
+
+pub fn World.chunk(w: World, at: mc.ChunkPos) -> Option<view Chunk> from { w } {
+    let c = w.chunks.get_view(at)?
+    if c.sections.is_empty() { .None } else { .Some(c) }
+}
+
+/// Air outside the world and in chunks that aren't loaded.
+pub fn World.block(w: World, p: mc.BlockPos) -> mc.Block {
+    let layer = p.y - w.min_y
+    let .Some(c) = w.chunk(p.chunk()) else { return mc.block.AIR }
+    if layer < 0 || (layer >> 4).to_u64() >= c.sections.len() { return mc.block.AIR }
+    c.sections[(layer >> 4).to_u64()].get(p.x, layer, p.z)
+}
+
+pub fn Server.add_world(mut s: Server, move w: World) -> WorldId {
+    let id = WorldId { raw: s.next }
+    s.next += 1
+    w.id = id
+    s.worlds.insert(id, w)
+    id
+}
+
+pub fn Server.block(s: Server, w: WorldId, p: mc.BlockPos) -> mc.Block {
+    if s.worlds.get_view(w) is .Some(world) { world.block(p) } else { mc.block.AIR }
+}
+
+/// Changes a block for everyone. False outside the world and in chunks that aren't loaded.
+pub fn Server.set_block(mut s: Server, w: WorldId, p: mc.BlockPos, block: mc.Block) -> bool {
+    let to: Vec<EntityId> = []
+    let done = false
+    let _ = s.worlds.modify(w) { world =>
+        let layer = p.y - world.min_y
+        let _ = world.chunks.modify(p.chunk()) { c =>
+            if layer >= 0 && (layer >> 4).to_u64() < c.sections.len() {
+                c.set(p.x, layer, p.z, block)
+                to = c.viewers.clone()
+                done = true
+            }
+        }
+    }
+    s.post(to, .Block { at: p, block })
+    done
+}
+
+/// Loads or replaces a chunk, and shows it to whoever is near.
+pub fn Server.set_chunk(mut s: Server, w: WorldId, at: mc.ChunkPos, move c: Chunk) {
+    let to: Vec<EntityId> = []
+    let _ = s.worlds.modify(w) { world =>
+        let i = world.chunks.ensure(at, Chunk {})
+        world.chunks.with_value_mut(i) { old =>
+            to = old.viewers.clone()
+            old.sections = std.mem.take(mut c.sections)
+        }
+    }
+    s.post(to, .Chunk { world: w, at })
+}
+
+test "a section stores blocks only once they differ" {
+    let s = Section.filled(mc.block.AIR)
+    s.set(1, 2, 3, mc.block.AIR)
+    assert s.uniform() == .Some(mc.block.AIR)
+    s.set(15, 15, 15, mc.block.STONE)
+    assert s.get(15, 15, 15) == mc.block.STONE && s.get(0, 0, 0) == mc.block.AIR
+}

@@ -1,0 +1,78 @@
+/// The game server both editions share. It knows nothing about packets: what players should see comes out
+/// as `Update`s, and what they do comes in through functions such as `Server.moved`.
+///
+/// A program runs it in turns: let the front ends receive, `tick`, let the front ends send, `clear`.
+namespace bloodyhell
+
+@derive(Copy, Eq, Hash)
+pub struct EntityId { pub raw: u32 }
+
+@derive(Copy, Eq)
+pub enum Edition { Java, Bedrock }
+
+pub struct Server {
+    pub ticks: u64
+    /// Everything players were sent this turn. Each player's `mail` holds places in here.
+    pub updates: Vec<Update>
+    pub worlds: Map<WorldId, World>
+    pub entities: Map<EntityId, Entity>
+    pub players: Map<EntityId, Player>
+    next: u32
+}
+
+pub fn Server.new() -> Server {
+    Server { ticks: 0, updates: [], worlds: Map.new(), entities: Map.new(), players: Map.new(), next: 1 }
+}
+
+/// Something one or more players should see. Front ends turn it into packets of their edition.
+pub enum Update {
+    /// Your own place in a world, when you first get one and when you change worlds.
+    Enter { world: WorldId, at: mc.Pos }
+    Teleport { at: mc.Pos }
+    Chunk { world: WorldId, at: mc.ChunkPos }
+    DropChunk { at: mc.ChunkPos }
+    /// The chunk around which others get loaded.
+    Center { at: mc.ChunkPos }
+    Block { at: mc.BlockPos, block: mc.Block }
+    ListAdd { player: EntityId }
+    ListRemove { player: EntityId, uuid: std.Uuid }
+    Show { entity: EntityId, at: mc.Pos }
+    Hide { entity: EntityId }
+    Move { entity: EntityId, from: mc.Pos, to: mc.Pos, on_ground: bool }
+    /// Something about how it looks changed: sneaking, its name, being on fire.
+    Look { entity: EntityId }
+    Swing { entity: EntityId }
+    /// What it holds or wears changed.
+    Worn { entity: EntityId }
+    Slot { index: u32 }
+    Mode { mode: GameMode }
+    Say { text: mc.Text }
+    ActionBar { text: mc.Text }
+    Kick { why: mc.Text }
+    /// A packet of one edition, already encoded. The other edition skips it.
+    Raw { edition: Edition, bytes: Vec<u8> }
+}
+
+/// Sends one update to these players, in order with everything else they get.
+pub fn Server.post(mut s: Server, to: [EntityId], move u: Update) {
+    if to.len() == 0 { return }
+    let at = s.updates.len().to_u32()
+    s.updates.push(u)
+    for id in to { let _ = s.players.modify(id) { p => p.mail.push(at) } }
+}
+
+/// Forgets what was sent. Call it once the front ends have.
+pub fn Server.clear(mut s: Server) {
+    s.updates.clear()
+    let ps = s.players.values_view_mut()
+    for p in mut ps { p.mail.clear() }
+}
+
+pub fn Server.everyone(s: Server) -> Vec<EntityId> { s.players.keys() }
+
+pub fn Server.tick<G: Game>(mut s: Server, mut g: G) {
+    s.ticks += 1
+    let _ = g.on(mut s, .Tick)
+    s.settle(mut g)
+    s.stream(mut g)
+}

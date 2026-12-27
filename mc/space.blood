@@ -1,0 +1,82 @@
+namespace mc
+
+@derive(Copy, Eq)
+pub struct Vec3 { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+
+pub fn Vec3.new(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
+
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+pub fn Vec3.scale(a: Vec3, by: f64) -> Vec3 { Vec3 { x: a.x * by, y: a.y * by, z: a.z * by } }
+
+pub fn Vec3.length(a: Vec3) -> f64 { std.f64.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) }
+
+pub fn Vec3.distance(a: Vec3, b: Vec3) -> f64 { a.sub(b).length() }
+
+/// The block this point is in.
+pub fn Vec3.block(a: Vec3) -> BlockPos {
+    BlockPos { x: std.f64.floor(a.x).to_i32(), y: std.f64.floor(a.y).to_i32(), z: std.f64.floor(a.z).to_i32() }
+}
+
+/// Where something stands and looks. `yaw` 0 looks south, 90 west; `pitch` 90 looks down.
+@derive(Copy, Eq)
+pub struct Pos { pub at: Vec3, pub yaw: f32 = 0.0, pub pitch: f32 = 0.0 }
+
+pub fn Pos.new(x: f64, y: f64, z: f64, yaw: f32 = 0.0, pitch: f32 = 0.0) -> Pos { Pos { at: Vec3 { x, y, z }, yaw, pitch } }
+
+/// The world border's outermost place. Every sum of coordinates inside it is safe.
+const FAR: f64 = 30_000_000.0
+
+/// Whether a position a client sent can be used at all.
+pub fn Pos.is_sane(p: Pos) -> bool {
+    for v in [p.at.x, p.at.y, p.at.z] { if !(v >= -FAR && v <= FAR) { return false } }
+    p.yaw.is_finite() && p.pitch.is_finite()
+}
+
+@derive(Copy, Eq, Hash)
+pub struct BlockPos { pub x: i32, pub y: i32, pub z: i32 }
+
+pub fn BlockPos.new(x: i32, y: i32, z: i32) -> BlockPos { BlockPos { x, y, z } }
+
+pub fn BlockPos.is_sane(p: BlockPos) -> bool {
+    for v in [p.x, p.y, p.z] { if v < -30_000_000 || v > 30_000_000 { return false } }
+    true
+}
+
+pub fn BlockPos.chunk(p: BlockPos) -> ChunkPos { ChunkPos { x: p.x >> 4, z: p.z >> 4 } }
+
+pub fn BlockPos.center(p: BlockPos) -> Vec3 { Vec3 { x: p.x.to_f64() + 0.5, y: p.y.to_f64() + 0.5, z: p.z.to_f64() + 0.5 } }
+
+/// The block next to a face.
+pub fn BlockPos.next(p: BlockPos, f: Face) -> BlockPos {
+    match f {
+        .Down => BlockPos { y: p.y - 1, ..p },
+        .Up => BlockPos { y: p.y + 1, ..p },
+        .North => BlockPos { z: p.z - 1, ..p },
+        .South => BlockPos { z: p.z + 1, ..p },
+        .West => BlockPos { x: p.x - 1, ..p },
+        .East => BlockPos { x: p.x + 1, ..p },
+    }
+}
+
+/// In the order both editions number them.
+@derive(Copy, Eq)
+pub enum Face { Down, Up, North, South, West, East }
+
+pub fn Face.from_id(id: i32) -> Option<Face> {
+    .Some(match id { 0 => .Down, 1 => .Up, 2 => .North, 3 => .South, 4 => .West, 5 => .East, _ => return .None })
+}
+
+@derive(Copy, Eq, Hash)
+pub struct ChunkPos { pub x: i32, pub z: i32 }
+
+/// Steps between two chunks when a diagonal counts as one.
+pub fn ChunkPos.distance(a: ChunkPos, b: ChunkPos) -> i32 { std.num.max((a.x - b.x).abs(), (a.z - b.z).abs()) }
+
+test "blocks below zero round down" {
+    assert Vec3.new(-0.5, -64.0, 15.9).block() == BlockPos.new(-1, -64, 15)
+    assert BlockPos.new(-1, 0, 16).chunk() == ChunkPos { x: -1, z: 1 }
+    assert !Pos.new(0.0 / 0.0, 0.0, 0.0).is_sane()
+}

@@ -1,0 +1,31 @@
+namespace bloodyhell
+
+/// Your game. Its state is plain data and its code is a `match`, so both can change while it runs.
+pub trait Game {
+    /// Called for everything that happens. `Deny` stops what can be stopped and is ignored otherwise.
+    fn on(mut g: Self, mut s: Server, e: Event) -> Reply;
+}
+
+@derive(Copy, Eq)
+pub enum Reply { Allow, Deny }
+
+pub enum Event {
+    /// Twenty times a second.
+    Tick
+    /// Someone logged in. They have to be given a place with `spawn` before this returns; `Deny` refuses them.
+    Join { player: EntityId }
+    /// Someone left. They are still there while this runs.
+    Quit { player: EntityId }
+    Chat { player: EntityId, text: str }
+    /// A line after `/`, without it.
+    Command { player: EntityId, line: str }
+    /// Once a tick at most. `Deny` puts them back.
+    Move { player: EntityId, from: mc.Pos, to: mc.Pos }
+    Break { player: EntityId, at: mc.BlockPos, block: mc.Block }
+    /// `block` is what is about to appear at `at`. To place something else, deny it and call `set_block`.
+    Place { player: EntityId, at: mc.BlockPos, block: mc.Block }
+    /// A click on a block. `Deny` also keeps the held block from being placed.
+    Use { player: EntityId, at: mc.BlockPos, face: mc.Face }
+    /// A player is near a chunk that isn't loaded. Give it with `set_chunk`, now or later.
+    NeedChunk { world: WorldId, at: mc.ChunkPos }
+}

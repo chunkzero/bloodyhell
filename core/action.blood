@@ -1,0 +1,89 @@
+/// What players do. Front ends call these with what a client claims, so nothing here is trusted.
+namespace bloodyhell
+
+/// How far a block can be from a player who touches it.
+const REACH: f64 = 7.0
+
+pub fn Server.moved(mut s: Server, id: EntityId, to: mc.Pos, on_ground: bool) {
+    if !to.is_sane() { return }
+    let _ = s.entities.modify(id) { e =>
+        e.pos = to
+        e.on_ground = on_ground
+    }
+}
+
+/// Only tells others when something changed.
+pub fn Server.posed(mut s: Server, id: EntityId, sneaking: bool, sprinting: bool) {
+    let .Some(e) = s.entities.get_view(id) else { return }
+    if e.sneaking == sneaking && e.sprinting == sprinting { return }
+    let _ = s.edit_entity(id) { e =>
+        e.sneaking = sneaking
+        e.sprinting = sprinting
+    }
+}
+
+pub fn Server.swing(mut s: Server, id: EntityId) { s.post(s.viewers(id), .Swing { entity: id }) }
+
+pub fn Server.hold(mut s: Server, id: EntityId, slot: u32) {
+    if slot > 8 { return }
+    let _ = s.players.modify(id) { p => p.held = slot }
+    s.post(s.viewers(id), .Worn { entity: id })
+}
+
+pub fn Server.chat<G: Game>(mut s: Server, mut g: G, id: EntityId, text: str) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let line = mc.Text.of("<${p.name}> $text")
+    if g.on(mut s, .Chat { player: id, text: text.clone() }) is .Allow { s.say(s.everyone(), line) }
+}
+
+pub fn Server.command<G: Game>(mut s: Server, mut g: G, id: EntityId, line: str) {
+    if g.on(mut s, .Command { player: id, line: line.clone() }) is .Allow { s.say([id], mc.Text.of("Unknown command: $line").colored(0xff5555)) }
+}
+
+/// Whether a player can reach a block of a loaded chunk, and in which world.
+priv fn Server.reach(s: Server, id: EntityId, at: mc.BlockPos) -> Option<WorldId> {
+    let e = s.entities.get_view(id)?
+    if !at.is_sane() || at.center().distance(e.pos.at) > REACH { return .None }
+    if s.worlds.get_view(e.world)?.chunk(at.chunk()).is_none() { return .None }
+    .Some(e.world)
+}
+
+/// The player finished breaking a block. If it stays, they are shown so.
+pub fn Server.dig<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos) {
+    let .Some(w) = s.reach(id, at) else { return }
+    let block = s.block(w, at)
+    let kept = block.is_air() || g.on(mut s, .Break { player: id, at, block }) is .Deny || !s.set_block(w, at, mc.block.AIR)
+    if kept { s.post([id], .Block { at, block: s.block(w, at) }) }
+}
+
+/// The player clicked a block, which places what they hold unless the game says no.
+pub fn Server.use_block<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos, face: mc.Face) {
+    let .Some(w) = s.reach(id, at) else { return }
+    let used = g.on(mut s, .Use { player: id, at, face })
+    let to = if s.block(w, at).kind().replaceable { at } else { at.next(face) }
+    if used is .Allow { s.place(mut g, id, w, to) }
+    // The client has already guessed the outcome, so it is told either way.
+    for p in [at, to] { s.post([id], .Block { at: p, block: s.block(w, p) }) }
+}
+
+priv fn Server.place<G: Game>(mut s: Server, mut g: G, id: EntityId, w: WorldId, at: mc.BlockPos) {
+    let .Some(p) = s.players.get_view(id) else { return }
+    let stack = p.holding()
+    let (slot, mode) = (p.held, p.mode)
+    if stack.is_empty() || mode is .Adventure | .Spectator { return }
+    let .Some(block) = mc.Block.find(stack.item.name()) else { return }
+    if !s.block(w, at).kind().replaceable || (block.is_solid() && s.is_occupied(w, at)) { return }
+    if g.on(mut s, .Place { player: id, at, block }) is .Deny || !s.set_block(w, at, block) { return }
+    if mode is .Survival { s.set_slot(id, slot, Stack { count: stack.count - 1, ..stack }) }
+}
+
+/// Whether someone stands where a full block would go.
+priv fn Server.is_occupied(s: Server, w: WorldId, at: mc.BlockPos) -> bool {
+    let (x, y, z) = (at.x.to_f64(), at.y.to_f64(), at.z.to_f64())
+    for id in s.players.keys_view() {
+        let .Some(e) = s.entities.get_view(id) else { continue }
+        let p = e.pos.at
+        if e.world == w && p.x > x - 0.3 && p.x < x + 1.3 && p.z > z - 0.3 && p.z < z + 1.3 && p.y > y - 1.8 && p.y < y + 1.0 { return true }
+    }
+    false
+}
