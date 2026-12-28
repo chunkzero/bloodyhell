@@ -160,6 +160,8 @@ test "vanilla's items change attributes by themselves, unless the stack says oth
     let own = bloodyhell.ItemModifier { attribute: mc.attribute.ATTACK_DAMAGE, id: "t:own", amount: 1.0, worn: .MainHand }
     s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).wearing(bloodyhell.Extra { modifiers: [own] }))
     assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage + 1.0
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.DIAMOND_SWORD).wearing(bloodyhell.Extra { without: [mc.component.ATTRIBUTE_MODIFIERS] }))
+    assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage
     s.set_slot(a, 0, bloodyhell.Stack {})
     assert s.attribute(a, mc.attribute.ATTACK_DAMAGE) == damage
 }
