@@ -106,6 +106,18 @@ test "cracks go when who dug dies or leaves the world" {
     }
 }
 
+test "the game hears of hits with a tool that never breaks anything, and nobody sees cracks" {
+    let (k, a, b) = hall()
+    let at = mc.BlockPos.new(1, 0, 1)
+    k.server.set_slot(a, 0, bloodyhell.Stack.of(mc.item.WOODEN_PICKAXE).with { x => x.tool = .Some(bloodyhell.Tool { speed: 0.0 }) })
+    let _ = k.got(b)
+    assert !k.server.touch(mut k.game, a, at, .Up) && k.server.is_digging(a, at)
+    k.turn(40)
+    k.server.dig(mut k.game, a, at)
+    assert !k.server.is_digging(a, at) && !k.server.block(k.game.game.world, at).is_air()
+    assert k.game.events.any { e => e is .Touch { .. } } && !k.got(b).any { u => u is .Crack { .. } }
+}
+
 test "a denied step doesn't undo where the game put the player instead" {
     let (k, a, _) = hall()
     k.game.game.frozen = true
