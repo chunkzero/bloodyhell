@@ -1,0 +1,65 @@
+namespace java
+
+struct Dice { state: u64 }
+
+fn Dice.roll(mut d: Dice, below: u64) -> u64 {
+    d.state = d.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (d.state >> 33) % below
+}
+
+fn Dice.bytes(mut d: Dice, count: u64) -> Vec<u8> {
+    let o: Vec<u8> = []
+    for _ in 0..count { o.push(d.roll(256).to_u8()) }
+    o
+}
+
+// `Cipher.encrypt` is checked against NIST's example.
+test "many connections encrypt as each would alone, over several turns, and decrypt again" {
+    let d = Dice { state: 7 }
+    for links in [1u64, 3, 4, 5, 16, 17, 40] {
+        let alone: Vec<Cipher> = []
+        let together: Vec<Cipher> = []
+        let back: Vec<Cipher> = []
+        for _ in 0..links {
+            let c = Cipher.new(d.bytes(16), d.bytes(16))
+            alone.push(c.clone())
+            together.push(c.clone())
+            back.push(c)
+        }
+        for turn in 0..4u64 {
+            let work: Vec<Sealing> = []
+            let plain: Vec<Vec<u8>> = []
+            for i in 0..links {
+                // Some have nothing to send, and some have bytes before it that are done.
+                let size = if d.roll(5) == 0 { 0 } else { d.roll(if turn == 0 { 400 } else { 40 }) }
+                let text = d.bytes(size)
+                let at = d.roll(3)
+                let whole = std.bytes.Bytes.zeroed(at)
+                whole.push_bytes(text)
+                plain.push(text)
+                work.push(Sealing { link: i, cipher: together[i].clone(), text: whole, at })
+            }
+            seal_all(mut work)
+            assert work.len() == links
+            for w in work {
+                let i = w.link
+                let expected = plain[i].clone()
+                alone[i].encrypt(mut expected)
+                let head = w.text.len() - expected.len()
+                assert w.at == w.text.len() && w.text.view_range(head, w.at) == expected
+                for b in w.text.view_range(0, head) { assert b == 0 }
+                assert w.cipher.last == alone[i].last
+                together[i] = w.cipher.clone()
+                // It arrives in pieces.
+                let from: u64 = 0
+                while from < expected.len() {
+                    let to = std.num.min(from + 1 + d.roll(50), expected.len())
+                    back[i].decrypt(mut expected[from..to])
+                    from = to
+                }
+                assert expected == plain[i]
+                assert back[i].last == alone[i].last
+            }
+        }
+    }
+}

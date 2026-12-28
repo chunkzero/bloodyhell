@@ -1,6 +1,8 @@
 /// The key exchange that turns on encryption, and the cipher after it. `std.crypto` has the hard parts, but
 /// no AES in CFB8 mode. The one here looks things up in tables, so it isn't safe from someone who can
-/// measure this machine's cache.
+/// measure this machine's cache. Every connection's round keys come from the tables, and so
+/// does what it encrypts while fewer than `FEWEST` connections have something left to send. All other
+/// encryption, and all decryption, is in `lanes.blood`, which has no tables.
 namespace java
 
 const SBOX: [u8; 256] = sbox()
@@ -87,23 +89,12 @@ priv fn Cipher.took(mut c: Cipher, sent: u8) {
     c.last[3] = c.last[3] << 8 | sent.to_u32()
 }
 
-fn Cipher.encrypt(mut c: Cipher, plain: [u8]) -> Vec<u8> {
-    let o: Vec<u8> = Vec.with_capacity(plain.len())
-    for b in plain {
-        let sent = b ^ c.next()
+fn Cipher.encrypt(mut c: Cipher, mut text: [u8]) {
+    for i in 0..text.len() {
+        let sent = text[i] ^ c.next()
         c.took(sent)
-        o.push(sent)
+        text[i] = sent
     }
-    o
-}
-
-fn Cipher.decrypt(mut c: Cipher, sent: [u8]) -> Vec<u8> {
-    let o: Vec<u8> = Vec.with_capacity(sent.len())
-    for b in sent {
-        o.push(b ^ c.next())
-        c.took(b)
-    }
-    o
 }
 
 /// What comes before an X25519 key in its X.509 form.
@@ -194,9 +185,16 @@ test "the cipher matches NIST's example (SP 800-38A, F.3.7)" {
     let plain = hex("6bc1bee22e409f96e93d7e117393172aae2d")
     let sent = hex("3b79424c9c0dd436bace9e0ed4586a4f32b9")
     let out = Cipher.new(key, iv)
-    assert out.encrypt(plain) == sent
+    let text = plain.clone()
+    out.encrypt(mut text)
+    assert text == sent
     let back = Cipher.new(key, iv)
-    assert back.decrypt(sent) == plain
+    back.decrypt(mut text)
+    assert text == plain
+    let work: Vec<Sealing> = []
+    for i in 0..FEWEST { work.push(Sealing { link: i, cipher: Cipher.new(key, iv), text: std.bytes.Bytes.from_vec(plain.clone()), at: 0 }) }
+    seal_all(mut work)
+    for w in work { assert w.text.view_of() == sent }
 }
 
 // Made with the 26.4.1 server's own classes from the secrets 0101... and 0202...
@@ -206,7 +204,9 @@ test "the key exchange matches vanilla" {
     assert public_key([1; 32]) == hex("302a300506032b656e032100a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209")
     let .Some(k) = agree([1; 32], 1234567890123, "Alice", client, signature) else { assert false; return }
     assert k.session == "J5A5UV75EH137N1IQB1BMAS595B4M36NE4BJIK8S"
-    assert k.output.encrypt(b"hello, world") == hex("3ee62dde1beff11ff7dd6c3d")
+    let text = std.slice.to_vec(b"hello, world")
+    k.output.encrypt(mut text)
+    assert text == hex("3ee62dde1beff11ff7dd6c3d")
     assert k.input.keys[0] == 0xed16b25a && k.input.last == [0xeefacbd0u32, 0xa555d2dd, 0xe26fdf7b, 0x46819ee2]
     signature[0] = 0
     assert agree([1; 32], 1234567890123, "Alice", client, signature) is .None
