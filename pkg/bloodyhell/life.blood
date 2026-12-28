@@ -109,7 +109,7 @@ pub fn Server.remove_modifier(mut s: Server, id: EntityId, kind: mc.Attribute, n
 }
 
 /// Lets what something holds and wears change its attributes, by the modifiers in `Extra` or else those that the item has
-/// by itself.
+/// by itself, unless they were taken away.
 fn Server.geared(mut s: Server, id: EntityId) {
     let g = s.gear(id)
     let new: Vec<(mc.Attribute, Modifier)> = []
@@ -118,7 +118,7 @@ fn Server.geared(mut s: Server, id: EntityId) {
         place += 1
         if stack.is_empty() { continue }
         let replaced = stack.more().modifiers
-        if replaced.is_empty() { for i in mc.data.OWN[stack.item.id]..mc.data.OWN[stack.item.id + 1] {
+        if replaced.is_empty() && !stack.more().without.contains(mc.component.ATTRIBUTE_MODIFIERS) { for i in mc.data.OWN[stack.item.id]..mc.data.OWN[stack.item.id + 1] {
             let (kind, on, amount, total, name) = mc.data.MODIFIERS[i].clone()
             if on == 0 || on == place { new.push((mc.Attribute { id: kind }, Modifier { name, amount, how: if total { .MultiplyTotal } else { .Add } })) }
         } }
