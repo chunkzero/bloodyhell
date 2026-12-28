@@ -2,14 +2,15 @@
 namespace bloodyhell
 
 @derive(Copy)
-struct Digging { at: mc.BlockPos, since: u64, ticks: u32, stage: i32 }
+/// Without `ticks` the block never breaks, so nobody sees cracks.
+struct Digging { at: mc.BlockPos, since: u64, ticks: Option<u32>, stage: i32 }
 
 /// How long this player takes for a block with what they hold, where they are.
 pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u32> {
     let p = s.players.get_view(id)?
     let e = s.entities.get_view(id)?
     if p.abilities.instant_break { return .Some(0) }
-    if p.mode is .Spectator || (p.mode is .Adventure && !p.holding().more().breaks.any({ b => b.same_kind(block) })) { return .None }
+    if !p.may_hit(block) { return .None }
     let head = s.block(e.world, e.eyes().block())
     let held = p.holding()
     let mining = e.mining()
@@ -28,6 +29,11 @@ pub fn Server.break_ticks(s: Server, id: EntityId, block: mc.Block) -> Option<u3
     block.break_ticks(tool, mining, e.on_ground, head.has_fluid() && !head.same_kind(mc.block.LAVA))
 }
 
+/// Whether they can hit a block at all, even one that never breaks.
+priv fn Player.may_hit(p: Player, block: mc.Block) -> bool {
+    match p.mode { .Spectator => false, .Adventure => p.abilities.instant_break || p.holding().more().breaks.any { b => b.same_kind(block) }, _ => true }
+}
+
 /// What its attributes and effects make of its digging.
 priv fn Entity.mining(e: Entity) -> mc.Mining {
     let speed = e.attribute(mc.attribute.BLOCK_BREAK_SPEED).to_f32()
@@ -42,24 +48,25 @@ priv fn Entity.mining(e: Entity) -> mc.Mining {
     }
 }
 
-/// The player hit a block and may go on to dig it. True for a block that takes no time, which breaks at once or not at all.
+/// The player hit a block and may go on to dig it. The game hears of it even if the block never breaks. True for a block that takes no time, which breaks at once or not at all.
 pub fn Server.touch<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPos, face: mc.Face) -> bool {
     s.stop_digging(id)
     let .Some(w) = s.reach(id, at) else { return false }
     let block = s.block(w, at)
-    let .Some(ticks) = s.break_ticks(id, block) else { return false }
+    if !(if s.players.get_view(id) is .Some(p) { p.may_hit(block) } else { false }) { return false }
+    let ticks = s.break_ticks(id, block)
     let since = s.ticks
     if block.is_air() { return false }
     if g.on(mut s, .Touch { player: id, at, face }) is .Deny {
         s.correct(id, at)
-        return ticks == 0
+        return ticks == .Some(0)
     }
-    if ticks == 0 {
+    if ticks == .Some(0) {
         s.dig(mut g, id, at)
         return true
     }
     let _ = s.players.modify(id) { p => p.digging = .Some(Digging { at, since, ticks, stage: 0 }) }
-    s.post(s.onlookers(w, at.chunk()), .Crack { entity: id, at, stage: 0, ticks })
+    if ticks is .Some(ticks) { s.post(s.onlookers(w, at.chunk()), .Crack { entity: id, at, stage: 0, ticks }) }
     false
 }
 
@@ -71,7 +78,7 @@ pub fn Server.stop_digging(mut s: Server, id: EntityId) {
     let .Some(p) = s.players.get_view(id) else { return }
     let .Some(d) = p.digging else { return }
     let _ = s.players.modify(id) { p => p.digging = .None }
-    if d.ticks > 0 && s.entities.get_view(id) is .Some(e) { s.post(s.onlookers(e.world, d.at.chunk()), .Crack { entity: id, at: d.at, stage: -1, ticks: 0 }) }
+    if d.ticks.is_some() && s.entities.get_view(id) is .Some(e) { s.post(s.onlookers(e.world, d.at.chunk()), .Crack { entity: id, at: d.at, stage: -1, ticks: 0 }) }
 }
 
 /// The player let go of the block they dug.
@@ -95,7 +102,7 @@ pub fn Server.dig<G: Game>(mut s: Server, mut g: G, id: EntityId, at: mc.BlockPo
     let done = match (s.break_ticks(id, block), digging) {
         (.None, _) => false
         // The client's ticks and these don't line up, and it may have landed or surfaced on the way.
-        (.Some(ticks), .Some(d)) if d.at == at => (s.ticks - d.since) * 10 + 10 >= std.num.min(ticks, d.ticks).to_u64() * 7
+        (.Some(ticks), .Some(d)) if d.at == at => (s.ticks - d.since) * 10 + 10 >= std.num.min(ticks, d.ticks ?? ticks).to_u64() * 7
         (.Some(ticks), _) => ticks == 0
     }
     let kept = !done || block.is_air() || g.on(mut s, .Break { player: id, at, block }) is .Deny || !s.set_block(w, at, mc.block.AIR)
@@ -107,11 +114,12 @@ fn Server.crack(mut s: Server) {
     for id in s.everyone() {
         let .Some(p) = s.players.get_view(id) else { continue }
         let .Some(d) = p.digging else { continue }
-        let stage = std.num.min((s.ticks - d.since) * 10 / std.num.max(d.ticks, 1).to_u64(), 9).to_i32()
         let .Some(w) = s.reach(id, d.at) else {
             s.stop_digging(id)
             continue
         }
+        let .Some(ticks) = d.ticks else { continue }
+        let stage = std.num.min((s.ticks - d.since) * 10 / std.num.max(ticks, 1).to_u64(), 9).to_i32()
         if stage == d.stage { continue }
         let _ = s.players.modify(id) { p => p.digging = .Some(Digging { stage, ..d }) }
         s.post(s.onlookers(w, d.at.chunk()), .Crack { entity: id, at: d.at, stage, ticks: 0 })

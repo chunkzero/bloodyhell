@@ -34,6 +34,8 @@ pub fn Block.break_ticks(b: Block, tool: (bool, f32), mining: Mining = Mining {}
     speed *= mining.speed
     if underwater { speed *= mining.underwater }
     if !on_ground { speed /= 5.0 }
+    // A tool this slow doesn't even break what breaks at a touch.
+    if !(speed > 0.0) { return .None }
     let damage = speed / hardness / (if drops { 30.0 } else { 100.0 })
     if hardness == 0.0 || damage >= 1.0 { return .Some(0) }
     if !(damage > 0.000001) { return .None }
@@ -47,5 +49,6 @@ test "breaking takes as long as in the game" {
     assert mc.block.DIRT.break_ticks(mc.block.DIRT.tool(mc.item.AIR)) == .Some(15)
     assert mc.block.OBSIDIAN.break_ticks(mc.block.OBSIDIAN.tool(mc.item.DIAMOND_PICKAXE)) == .Some(188)
     assert mc.block.BEDROCK.break_ticks(mc.block.BEDROCK.tool(mc.item.DIAMOND_PICKAXE)) is .None && mc.block.SHORT_GRASS.break_ticks(mc.block.SHORT_GRASS.tool(mc.item.AIR)) == .Some(0)
+    assert mc.block.SHORT_GRASS.break_ticks((true, 0.0)) is .None && mc.block.STONE.break_ticks((true, 0.0)) is .None
     assert mc.block.STONE.break_ticks(mc.block.STONE.tool(mc.item.DIAMOND_PICKAXE), Mining { efficiency: 26.0, speed: 1.4 }) == .Some(0)
 }
