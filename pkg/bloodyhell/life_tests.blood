@@ -207,6 +207,18 @@ test "food is eaten up after its time, and a cooldown keeps an item from use" {
     assert g.got.slice(3, g.got.len()) == ["use", "release 5"]
 }
 
+test "armor whose use is refused leaves the hand and the body as they were" {
+    let s = bloodyhell.Server.new()
+    let (g, a, _) = arena(mut s)
+    s.set_slot(a, 0, bloodyhell.Stack.of(mc.item.LEATHER_CHESTPLATE))
+    s.clear()
+    g.deny = "use"
+    s.use_item(mut g, a, .Main)
+    let told: Vec<u32> = []
+    for u in s.updates { if u is .Slot { index } { told.push(index) } }
+    assert told == [0, 38]
+}
+
 test "items merge, wait, and fill the inventory" {
     let s = bloodyhell.Server.new()
     let (g, a, b) = arena(mut s)

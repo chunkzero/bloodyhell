@@ -63,8 +63,9 @@ pub fn Server.use_item<G: Game>(mut s: Server, mut g: G, id: EntityId, hand: Han
     let now = s.ticks
     let waits = p.cooldowns.any({ c => c.0 == item.item && c.1 > now })
     if waits || g.on(mut s, .UseItem { player: id, hand, item: item.clone() }) is .Deny {
-        // The client may have started already.
+        // The client may have started already, or have put it on.
         s.post([id], .Slot { index: slot })
+        if item.worn_in() >= 36 && item.worn_in() < OFF_HAND { s.post([id], .Slot { index: item.worn_in() }) }
         return s.post([id], .Look { entity: id })
     }
     let .Some(p) = s.players.get_view(id) else { return }
