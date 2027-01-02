@@ -54,6 +54,8 @@ struct Lamp {
     lifted: std.VecDeque<Glint> = std.VecDeque.new()
     /// Sections whose light changed this tick.
     fresh: Vec<(mc.ChunkPos, u64)> = []
+    /// Some of it comes from a whole chunk that is new or was replaced, or is late. Clients can't work that out.
+    told: bool = false
 }
 
 @derive(Copy)
@@ -241,12 +243,14 @@ priv fn World.kindle(mut w: World, i: u64, at: mc.ChunkPos, sky: bool) {
         c.dark = false
     }
     w.mark(i)
+    w.lamp.told = true
     w.border(i, at)
 }
 
 /// Takes back what a lit chunk gave its neighbors, before it is replaced.
 fn World.dim(mut w: World, i: u64, at: mc.ChunkPos) {
     let c = w.chunks.values_view()[i]
+    if !c.light.is_empty() { w.lamp.told = true }
     for n in 0..c.light.len() { for sky in [false, true] {
         if (if sky { c.light[n].sky.uniform() } else { c.light[n].block.uniform() }) == .Some(0) { continue }
         for k in 0..4096i32 {
@@ -286,8 +290,17 @@ priv fn World.border(mut w: World, i: u64, at: mc.ChunkPos) {
     }
 }
 
-/// Works off a tick's share. Returns the chunks that can now be shown, and the sections that changed in others.
-fn World.settle_light(mut w: World, sky: bool, rate: u64) -> (Vec<mc.ChunkPos>, Map<mc.ChunkPos, Vec<u64>>) {
+/// What a tick's share of the work led to.
+struct Shone {
+    /// Chunks that can now be shown.
+    ready: Vec<mc.ChunkPos> = []
+    /// The sections that changed in others.
+    changed: Map<mc.ChunkPos, Vec<u64>> = Map.new()
+    told: bool = false
+}
+
+/// Works off a tick's share.
+fn World.settle_light(mut w: World, sky: bool, rate: u64) -> Shone {
     let near = Near { at: mc.ChunkPos { x: std.i32.MAX, z: 0 }, i: .None }
     let ready: Vec<mc.ChunkPos> = []
     let left = rate
@@ -318,7 +331,9 @@ fn World.settle_light(mut w: World, sky: bool, rate: u64) -> (Vec<mc.ChunkPos>, 
         w.mark(i)
         if !ready.contains(at) { changed.push_entry(at, n) }
     }
-    (ready, changed)
+    let told = w.lamp.told
+    w.lamp.told = false
+    Shone { ready, changed, told }
 }
 
 /// Gives back the memory of light that is the same everywhere.
@@ -330,21 +345,44 @@ priv fn Glow.tidy(mut g: Glow) {
     g = Glow { fill: first & 15 }
 }
 
+/// Who can't work out how a changed block in or near a chunk lights it: a client does so itself, but not without
+/// all chunks around.
+priv fn Server.unaware(s: Server, w: WorldId, at: mc.ChunkPos) -> Vec<EntityId> {
+    let all = s.onlookers(w, at)
+    let out: Vec<EntityId> = []
+    for x in -1..=1i32 { for z in -1..=1i32 {
+        let near = mc.ChunkPos { x: at.x + x, z: at.z + z }
+        if near == at || s.chunk(w, near) is .None { continue }
+        let there = s.onlookers(w, near)
+        for id in all { if !there.contains(id) && !out.contains(id) { out.push(id) } }
+    } }
+    out
+}
+
+/// Light that is still to come when a turn ends is told to everyone: someone may just have been sent the chunk with the
+/// new block but the old light.
+fn Server.owe_light(mut s: Server) {
+    let worlds = s.worlds.values_view_mut()
+    for w in mut worlds { if !w.lamp.dimmed.is_empty() || !w.lamp.lifted.is_empty() { w.lamp.told = true } }
+}
+
 /// Lights new chunks and what changed, and shows it.
 fn Server.shine(mut s: Server) {
     for id in s.worlds.keys() {
         let .Some(w) = s.worlds.get_view(id) else { continue }
         if w.lamp.dark.is_empty() && w.lamp.dimmed.is_empty() && w.lamp.lifted.is_empty() && w.lamp.fresh.is_empty() { continue }
         let sky = s.dimension(w.dimension).sky_light
-        let done: (Vec<mc.ChunkPos>, Map<mc.ChunkPos, Vec<u64>>) = ([], Map.new())
+        let done = Shone {}
         let _ = s.worlds.modify(id) { w => done = w.settle_light(sky, LIGHT_RATE) }
         // Only those who already had the chunk when it was replaced see it here.
-        for at in done.0 { s.post(s.onlookers(id, at), .Chunk { world: id, at }) }
-        for (at, sections) in done.1.into_entries() {
+        for at in done.ready { s.post(s.onlookers(id, at), .Chunk { world: id, at }) }
+        for (at, sections) in done.changed.into_entries() {
             // From the bottom up, as the packets have them.
             let up = sections.clone()
             up.sort()
-            s.post(s.onlookers(id, at), .Light { world: id, at, sections: up })
+            let to = if done.told { s.onlookers(id, at) } else { s.unaware(id, at) }
+            if to.is_empty() { continue }
+            s.post(to, .Light { world: id, at, sections: up })
         }
     }
 }

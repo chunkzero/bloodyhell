@@ -96,7 +96,6 @@ final class Bot extends Link {
     private int loadingTicks;
     private BlockPos breaking;
     private int breakTicks;
-    private boolean skyLight;
     private Component heard;
 
     Bot(String host, int port, String name, Map<String, String> options) {
@@ -462,8 +461,7 @@ final class Bot extends Link {
         if (info.dimension() != dimension) {
             dimension = info.dimension();
             var type = info.dimensionType().value();
-            world = new World(registries, type.minY(), type.height(), viewDistance);
-            skyLight = type.hasSkyLight();
+            world = new World(registries, type.minY(), type.height(), viewDistance, type.hasSkyLight());
             entities = new Entities();
         }
         setGameMode(info.gameType());
@@ -698,7 +696,7 @@ final class Bot extends Link {
                 case "recipe" -> send(new ServerboundPlaceRecipePacket(window.id(), new RecipeDisplayId(Integer.parseInt(args[0])), args.length > 1));
                 case "block" -> world.report(position(args));
                 case "pick_block" -> send(new ServerboundPickItemFromBlockPacket(position(args), false));
-                case "light" -> world.compareLight(skyLight);
+                case "light" -> world.compareLight();
                 default -> throw new IllegalArgumentException("unknown command");
             }
         } catch (Exception e) {

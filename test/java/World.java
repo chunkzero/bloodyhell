@@ -11,20 +11,31 @@ import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.*;
 import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.lighting.LightEngine;
 import net.minecraft.world.ticks.ProtoChunkTicks;
 import net.minecraft.world.level.storage.TagValueInput;
 
-/** The chunks received so far. Problems that the real client passes over in silence become warnings. */
+/** The chunks received so far, lit by vanilla's engine the way the real client does it: the server's light is put in, and changed blocks are worked out. Problems that the real client passes over in silence become warnings. */
 final class World {
-    private record Column(LevelChunkSection[] sections, Map<BlockPos, CompoundTag> blockEntities, DataLayer[] sky, DataLayer[] block) { }
+    private record Column(LevelChunkSection[] sections, Map<BlockPos, CompoundTag> blockEntities, ProtoChunk chunk) { }
 
     final int minY, height;
     private final RegistryAccess registries;
     private final PalettedContainerFactory containers;
     private final Map<ChunkPos, Column> columns = new HashMap<>();
+    private final boolean sky;
+    private final LevelLightEngine engine;
     private int centerX, centerZ, radius;
 
-    World(RegistryAccess registries, int minY, int height, int viewDistance) {
+    World(RegistryAccess registries, int minY, int height, int viewDistance, boolean sky) {
+        this.sky = sky;
+        engine = new LevelLightEngine(new LightChunkGetter() {
+            @Override public LightChunk getChunkForLighting(int x, int z) {
+                Column column = columns.get(new ChunkPos(x, z));
+                return column == null ? null : column.chunk;
+            }
+            @Override public BlockGetter getLevel() { return EmptyBlockGetter.INSTANCE; }
+        }, true, sky);
         this.registries = registries;
         this.minY = minY;
         this.height = height;
@@ -63,10 +74,11 @@ final class World {
             warn("client ignored chunk " + x + "," + z + ": out of view range " + radius + " around chunk " + centerX + "," + centerZ);
             return;
         }
-        var column = new Column(new LevelChunkSection[height >> 4], new HashMap<>(), new DataLayer[(height >> 4) + 2], new DataLayer[(height >> 4) + 2]);
+        var at = new ChunkPos(x, z);
+        var read = new LevelChunkSection[height >> 4];
         FriendlyByteBuf buffer = data.getReadBuffer();
-        for (int i = 0; i < column.sections.length; i++) {
-            var section = column.sections[i] = new LevelChunkSection(containers);
+        for (int i = 0; i < read.length; i++) {
+            var section = read[i] = new LevelChunkSection(containers);
             int from = buffer.readerIndex();
             try {
                 section.read(buffer);
@@ -85,13 +97,32 @@ final class World {
         data.getHeightmaps().forEach((type, raw) -> {
             if (raw.length != longs) warn("client ignored heightmap " + type + " of chunk " + x + "," + z + ": " + raw.length + " longs, expected " + longs);
         });
-        columns.put(new ChunkPos(x, z), column);
+        var column = new Column(read, new HashMap<>(), proto(at, read));
+        columns.put(at, column);
         data.forEachBlockEntityTag(x, z, (pos, type, tag) -> setBlockEntity(pos.immutable(), type, tag));
         light(x, z, light);
+        // Those above and below the world may be left out.
+        int all = read.length;
+        if (light.blockYMask().cardinality() + light.emptyBlockYMask().cardinality() < all || sky && light.skyYMask().cardinality() + light.emptySkyYMask().cardinality() < all)
+            warn("chunk " + x + "," + z + " came without some of its light");
+        for (int i = 0; i < read.length; i++) engine.updateSectionStatus(SectionPos.of(at, (minY >> 4) + i), read[i].hasOnlyAir());
+    }
+
+    private ProtoChunk proto(ChunkPos pos, LevelChunkSection[] sections) {
+        var chunk = new ProtoChunk(pos, UpgradeData.EMPTY, sections, new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), LevelHeightAccessor.create(minY, height), containers, null);
+        chunk.initializeLightSources();
+        return chunk;
     }
 
     void unload(ChunkPos pos) {
         columns.remove(pos);
+        engine.setLightEnabled(pos, false);
+        for (int i = -1; i <= height >> 4; i++) {
+            var section = SectionPos.of(pos, (minY >> 4) + i);
+            engine.queueSectionData(LightLayer.BLOCK, section, null);
+            engine.queueSectionData(LightLayer.SKY, section, null);
+            if (i >= 0 && i < height >> 4) engine.updateSectionStatus(section, true);
+        }
     }
 
     void light(int x, int z, ClientboundLightUpdatePacketData light) {
@@ -100,17 +131,19 @@ final class World {
             warn("light for chunk " + x + "," + z + ", which is not loaded");
             return;
         }
-        light(column.sky, light.skyYMask(), light.emptySkyYMask(), light.skyUpdates());
-        light(column.block, light.blockYMask(), light.emptyBlockYMask(), light.blockUpdates());
+        var pos = new ChunkPos(x, z);
+        light(pos, LightLayer.SKY, light.skyYMask(), light.emptySkyYMask(), light.skyUpdates());
+        light(pos, LightLayer.BLOCK, light.blockYMask(), light.emptyBlockYMask(), light.blockUpdates());
+        engine.setLightEnabled(pos, true);
     }
 
-    private static void light(DataLayer[] layers, BitSet filled, BitSet empty, List<byte[]> updates) {
-        if (filled.cardinality() != updates.size() || Math.max(filled.length(), empty.length()) > layers.length)
-            throw new IllegalStateException("Light masks " + filled + " and " + empty + " do not fit " + updates.size() + " arrays and " + layers.length + " sections");
+    private void light(ChunkPos pos, LightLayer layer, BitSet filled, BitSet empty, List<byte[]> updates) {
+        if (filled.cardinality() != updates.size() || Math.max(filled.length(), empty.length()) > (height >> 4) + 2)
+            throw new IllegalStateException("Light masks " + filled + " and " + empty + " do not fit " + updates.size() + " arrays and " + ((height >> 4) + 2) + " sections");
         Iterator<byte[]> next = updates.iterator();
-        for (int i = 0; i < layers.length; i++)
-            if (filled.get(i)) layers[i] = new DataLayer(next.next().clone());
-            else if (empty.get(i)) layers[i] = new DataLayer();
+        for (int i = 0; i < (height >> 4) + 2; i++)
+            if (filled.get(i) || empty.get(i))
+                engine.queueSectionData(layer, SectionPos.of(pos, (minY >> 4) + i - 1), filled.get(i) ? new DataLayer(next.next().clone()) : new DataLayer());
     }
 
     void setBiomes(ChunkPos pos, FriendlyByteBuf buffer) {
@@ -132,7 +165,14 @@ final class World {
             return;
         }
         Column column = column(pos.getX() >> 4, pos.getZ() >> 4);
-        column.sections[pos.getY() - minY >> 4].setBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, state);
+        LevelChunkSection section = column.sections[pos.getY() - minY >> 4];
+        boolean wasAir = section.hasOnlyAir();
+        section.setBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, state);
+        if (wasAir != section.hasOnlyAir()) engine.updateSectionStatus(pos, section.hasOnlyAir());
+        if (LightEngine.hasDifferentLightProperties(old, state)) {
+            column.chunk.getSkyLightSources().update(column.chunk, pos.getX() & 15, pos.getY(), pos.getZ() & 15);
+            engine.checkBlock(pos);
+        }
         if (!old.is(state.getBlock())) column.blockEntities.remove(pos);
         Peer.emit("block_change", "x", pos.getX(), "y", pos.getY(), "z", pos.getZ(), "state", BlockStateParser.serialize(state));
     }
@@ -159,37 +199,28 @@ final class World {
         }
         Column column = column(pos.getX() >> 4, pos.getZ() >> 4);
         CompoundTag tag = column.blockEntities.get(pos);
+        engine.runLightUpdates();
         var biome = column.sections[pos.getY() - minY >> 4].getBiome(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
         Peer.emit("block", "x", pos.getX(), "y", pos.getY(), "z", pos.getZ(), "loaded", true,
                 "state", BlockStateParser.serialize(state), "stateId", Block.getId(state), "biome", biome.getRegisteredName(),
-                "skyLight", light(column.sky, pos), "blockLight", light(column.block, pos), "blockEntity", tag == null ? null : tag.toString());
+                "skyLight", engine.getLayerListener(LightLayer.SKY).getLightValue(pos), "blockLight", engine.getLayerListener(LightLayer.BLOCK).getLightValue(pos), "blockEntity", tag == null ? null : tag.toString());
     }
 
-    /** Null when the server never sent light for that section. */
-    private Integer light(DataLayer[] layers, BlockPos pos) {
-        DataLayer layer = layers[(pos.getY() - minY >> 4) + 1];
-        return layer == null ? null : layer.get(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
-    }
-
-    /** Lights the received blocks with vanilla's engine and compares, in chunks whose neighbors are all here. */
-    void compareLight(boolean sky) {
-        var bounds = LevelHeightAccessor.create(minY, height);
+    /** Lights the received blocks from scratch and compares, in chunks whose neighbors are all here. */
+    void compareLight() {
+        engine.runLightUpdates();
         Map<ChunkPos, ProtoChunk> chunks = new HashMap<>();
-        columns.forEach((pos, column) -> {
-            var chunk = new ProtoChunk(pos, UpgradeData.EMPTY, column.sections, new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), bounds, containers, null);
-            chunk.initializeLightSources();
-            chunks.put(pos, chunk);
-        });
-        var engine = new LevelLightEngine(new LightChunkGetter() {
+        columns.forEach((pos, column) -> chunks.put(pos, proto(pos, column.sections)));
+        var fresh = new LevelLightEngine(new LightChunkGetter() {
             @Override public LightChunk getChunkForLighting(int x, int z) { return chunks.get(new ChunkPos(x, z)); }
             @Override public BlockGetter getLevel() { return EmptyBlockGetter.INSTANCE; }
         }, true, sky);
         chunks.forEach((pos, chunk) -> {
             for (int i = 0; i < chunk.getSections().length; i++)
-                if (!chunk.getSections()[i].hasOnlyAir()) engine.updateSectionStatus(SectionPos.of(pos, (minY >> 4) + i), false);
+                if (!chunk.getSections()[i].hasOnlyAir()) fresh.updateSectionStatus(SectionPos.of(pos, (minY >> 4) + i), false);
         });
-        chunks.keySet().forEach(engine::propagateLightSources);
-        engine.runLightUpdates();
+        chunks.keySet().forEach(fresh::propagateLightSources);
+        fresh.runLightUpdates();
         int compared = 0, wrong = 0, lit = 0;
         String first = null;
         var at = new BlockPos.MutableBlockPos();
@@ -200,12 +231,12 @@ final class World {
             if (!inside) continue;
             compared++;
             for (LightLayer layer : sky ? LightLayer.values() : new LightLayer[] {LightLayer.BLOCK}) {
-                var listener = engine.getLayerListener(layer);
-                DataLayer[] ours = layer == LightLayer.SKY ? entry.getValue().sky : entry.getValue().block;
+                var listener = fresh.getLayerListener(layer);
+                var ours = engine.getLayerListener(layer);
                 for (int i = 0; i < height; i++)
                     for (int k = 0; k < 256; k++) {
                         at.set(pos.getMinBlockX() + (k & 15), minY + i, pos.getMinBlockZ() + (k >> 4));
-                        int want = listener.getLightValue(at), got = ours[(i >> 4) + 1] == null ? -1 : ours[(i >> 4) + 1].get(k & 15, i & 15, k >> 4);
+                        int want = listener.getLightValue(at), got = ours.getLightValue(at);
                         if (want != 0 && want != 15) lit++;
                         if (want == got) continue;
                         wrong++;
