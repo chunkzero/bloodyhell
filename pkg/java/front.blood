@@ -95,6 +95,8 @@ struct Link {
     seals: Option<Cipher> = .None
     /// How much of `output` is as it goes over the wire.
     sealed: u64 = 0
+    /// Bytes sent that the player's `sent_bytes` doesn't have yet.
+    written: u64 = 0
     host: str = ""
     address: Option<std.sys.IpAddr> = .None
     proxied: bool = false
@@ -215,6 +217,10 @@ pub fn Front.receive<G: bloodyhell.Game + Tap>(mut f: Front, mut s: bloodyhell.S
             s.set_view(id, f.links[i].view)
             f.links[i].resized = false
         }
+        if f.links[i].player is .Some(id) && f.links[i].written > 0 {
+            let n = std.mem.take(mut f.links[i].written)
+            let _ = s.players.modify(id) { p => p.sent_bytes += n }
+        }
         if f.links[i].player is .Some(id) { s.set_pace(id, if f.links[i].batches < f.links[i].max_batches { f.links[i].pace } else { 0.0 }) }
     }
     f.drop_closed(mut s, mut g)
@@ -279,7 +285,9 @@ pub fn Front.flush<G: bloodyhell.Game + Tap>(mut f: Front, s: bloodyhell.Server,
 }
 
 priv fn Front.send(mut f: Front, i: u64) needs { std.sys.Net } {
-    f.timing.bytes_out += f.links[i].write()
+    let n = f.links[i].write()
+    f.timing.bytes_out += n
+    f.links[i].written += n
     if f.links[i].output.len() > f.options.limits.waiting { f.links[i].closing = true }
 }
 
