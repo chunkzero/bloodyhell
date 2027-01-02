@@ -67,6 +67,14 @@ act bedrock 'break 7 100 5 3';  sleep 0.5; shows java '7 100 5' '"state":"minecr
 act bedrock 'break 7 101 5 13'; expect java '"crack"'; expect java '"x":7,"y":101,"z":5,"state":"minecraft:air"'
 act java light; expect java '"light","chunks":[1-9][0-9]+,.*"wrong":0[,}]'
 
+# A lamp goes out just outside of what a client sees, whose last chunk it lit. The client knows only from the server.
+act java 'move -200.5 130 4.5 0 0'; expect java '"chunk_unloaded","x":0,"z":0'
+# New chunks still change the light, and then everyone is told all of it.
+expect java '"chunk","x":-25,"z":-12|"chunk","x":-25,"z":12'; sleep 1
+act java 'command undo'; shows bedrock '0 103 4' 'minecraft:air'
+act java 'move 2.5 130 2.5 0 0';    expect java '"chunk","x":0,"z":0'; expect java '"chunk","x":12,"z":0'
+act java light; expect java '"light","chunks":[1-9][0-9]+,.*"wrong":0[,}]'
+
 # A world of another height.
 act java 'command tall';    expect java '"spawned".*"y":1\.0'
 act bedrock 'command tall'; expect bedrock '"dimension":1000,"event":"dimension"'

@@ -71,7 +71,7 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.Entity
         .Survival => s.set_mode(player, .Survival),
         .Tall => s.spawn(player, g.tall, mc.Pos.new(0.5, 1.0, 0.5)),
         .Land => s.spawn(player, g.land, mc.Pos.new(0.5, 100.0, 0.5)),
-        // A lit room of stone, all at once.
+        // A lit room of stone with a lamp outside, all at once.
         .Build => {
             let blocks: Vec<bloodyhell.BlockChange> = []
             for x in -3..=3i32 { for y in -1..=4i32 { for z in -3..=3i32 {
@@ -79,6 +79,7 @@ fn Game.command(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.Entity
                 blocks.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x + x, at.y + y, at.z + z), block: if wall { mc.block.STONE } else { mc.block.AIR } })
             } } }
             blocks.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x, at.y + 3, at.z), block: mc.block.GLOWSTONE })
+            blocks.push(bloodyhell.BlockChange { at: mc.BlockPos.new(at.x - 4, at.y + 3, at.z), block: mc.block.GLOWSTONE })
             g.undo = s.set_blocks(g.land, blocks)
         }
         .Undo => { let _ = s.set_blocks(g.land, g.undo) }

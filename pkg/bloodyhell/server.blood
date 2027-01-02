@@ -191,6 +191,7 @@ pub fn Server.mail(s: Server, to: Edition) -> Map<EntityId, std.BitSet> {
 /// Forgets what was sent. Call it once the front ends have.
 pub fn Server.clear(mut s: Server) {
     s.updates.clear()
+    s.owe_light()
     for (world, at) in std.mem.take(mut s.noted) { let _ = s.worlds.modify(world) { w => let _ = w.chunks.modify(at) { c => c.news.clear_all() } } }
     let ps = s.players.values_view_mut()
     for p in mut ps {

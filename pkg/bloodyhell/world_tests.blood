@@ -84,6 +84,41 @@ test "light after many changes is what it would be from scratch" {
     }
 }
 
+/// The chunks whose light a player is sent in one tick.
+priv fn relit(mut s: bloodyhell.Server, mut g: Land, id: bloodyhell.EntityId) -> Vec<mc.ChunkPos> {
+    s.tick(mut g)
+    let out: Vec<mc.ChunkPos> = []
+    if s.mail(.Java).get_view(id) is .Some(m) { for i in m.to_vec() { if s.updates[i] is .Light { at, .. } { out.push(at) } } }
+    s.clear()
+    out
+}
+
+test "players are sent the light they can't work out" {
+    let s = bloodyhell.Server.new()
+    let g = start(mut s, bloodyhell.World { light: true })
+    for x in -3..=3i32 { for z in -3..=3i32 { s.set_chunk(g.world, mc.ChunkPos { x, z }, land(mc.ChunkPos { x, z })) } }
+    let a = join(mut s, mut g, "a")
+    s.set_view(a, 2)
+    run(mut s, mut g, 40)
+    // They have all around the one in the middle.
+    assert s.set_block(g.world, mc.BlockPos.new(7, 64, 7), mc.block.GLOWSTONE)
+    assert relit(mut s, mut g, a).is_empty()
+    // They don't see what is behind the last one.
+    let edge = mc.ChunkPos { x: 2, z: 0 }
+    assert s.set_block(g.world, mc.BlockPos.new(39, 64, 7), mc.block.GLOWSTONE)
+    let got = relit(mut s, mut g, a)
+    assert got.contains(edge) && !got.contains(mc.ChunkPos { x: 1, z: 0 })
+    // Someone may have been sent the chunk between the change and its light.
+    assert s.set_block(g.world, mc.BlockPos.new(7, 64, 7), mc.block.STONE)
+    s.clear()
+    assert relit(mut s, mut g, a).contains(mc.ChunkPos { x: 0, z: 0 })
+    // A whole chunk that is replaced changes the light around it.
+    assert s.set_block(g.world, mc.BlockPos.new(15, 64, 7), mc.block.GLOWSTONE)
+    run(mut s, mut g, 1)
+    s.set_chunk(g.world, mc.ChunkPos { x: 0, z: 0 }, land(mc.ChunkPos { x: 0, z: 0 }))
+    assert relit(mut s, mut g, a).contains(mc.ChunkPos { x: 1, z: 0 })
+}
+
 test "a chunk nobody sees goes, unless it was built on or the game keeps it" {
     let s = bloodyhell.Server.new()
     let g = start(mut s, bloodyhell.World { unload_after: 40 })
