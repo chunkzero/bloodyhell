@@ -63,6 +63,8 @@ pub struct Player {
     /// They were put somewhere else this turn, so what they say about where they are is outdated.
     sent: bool = false
     center: mc.ChunkPos = mc.ChunkPos { x: 0, z: 0 }
+    /// The bytes they were sent so far over Java's protocol, as they left this process.
+    pub sent_bytes: u64 = 0
     /// How many chunks they get each tick, and what is left over from the last ones.
     pace: f32 = 12.0
     quota: f32 = 0.0
